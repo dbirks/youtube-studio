@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A · Editing bay — review</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F12}
+a{color:#ECEDEF;text-decoration:none}a:hover{color:#FFFFFF}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height: 100vh; width: 100%; background: #0E0F12; color: #ECEDEF; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-direction: column">
+  <header style="height: 56px; display: flex; align-items: center; gap: 16px; padding: 0 20px; border-bottom: 1px solid #23262E; flex-wrap: wrap">
+    <span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 600; letter-spacing: 0.04em">STUDIO</span>
+    <span style="color: #5D616B">/</span>
+    <span style="font-size: 14px; color: #9EA2AC">Projects</span>
+    <span style="color: #5D616B">/</span>
+    <span style="font-size: 14px; font-weight: 600">KV cache growth</span>
+    <div style="flex: 1"></div>
+    <a href="#" style="display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border: 1px solid #2A2E37; border-radius: 18px; font-size: 13px; color: #C9CCD3"><span style="width: 8px; height: 8px; border-radius: 4px; background: #7FB2FF"></span>4 tasks running</a>
+    <button aria-label="Search" style="width: 40px; height: 40px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#C9CCD3" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg></button>
+  </header>
+
+  <div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 0">
+    <nav style="flex: 0 0 240px; border-right: 1px solid #23262E; padding: 16px 12px; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box">
+      <a href="#" style="display: flex; justify-content: space-between; align-items: center; height: 40px; padding: 0 12px; border-radius: 8px; font-size: 14px; color: #C9CCD3">Inbox <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #9EA2AC">3</span></a>
+      <a href="#" style="display: flex; align-items: center; height: 40px; padding: 0 12px; border-radius: 8px; font-size: 14px; color: #ECEDEF; background: #1D2027">Projects</a>
+      <a href="#" style="display: flex; align-items: center; height: 40px; padding: 0 12px; border-radius: 8px; font-size: 14px; color: #C9CCD3">Library</a>
+      <a href="#" style="display: flex; align-items: center; height: 40px; padding: 0 12px; border-radius: 8px; font-size: 14px; color: #C9CCD3">Publishing</a>
+      <a href="#" style="display: flex; align-items: center; height: 40px; padding: 0 12px; border-radius: 8px; font-size: 14px; color: #C9CCD3">Settings</a>
+      <div style="height: 1px; background: #23262E; margin: 12px 0"></div>
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99; padding: 0 12px 6px">ACTIVE</span>
+      <a href="#" style="display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 8px; background: #1D2027; border: 1px solid #343842">
+        <span style="font-size: 14px; font-weight: 600">KV cache growth</span>
+        <span style="font-size: 12px; color: #9EA2AC">4 candidates ready</span>
+      </a>
+      <a href="#" style="display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 8px">
+        <span style="font-size: 14px; color: #ECEDEF">Speculative decoding</span>
+        <span style="font-size: 12px; color: #9EA2AC">Researching · 3 tasks</span>
+      </a>
+      <a href="#" style="display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 8px">
+        <span style="font-size: 14px; color: #ECEDEF">Quantization</span>
+        <span style="font-size: 12px; color: #FFB08F">A question for you</span>
+      </a>
+      <a href="#" style="display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 8px">
+        <span style="font-size: 14px; color: #ECEDEF">Prefill vs decode</span>
+        <span style="font-size: 12px; color: #9EA2AC">Idea from Tuesday's note</span>
+      </a>
+    </nav>
+
+    <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; padding: 20px 28px 0; gap: 16px; box-sizing: border-box">
+      <div style="display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span style="font-size: 22px; font-weight: 600">Growing shelf</span>
+          <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #9EA2AC">rev 3 · 0:52 · ready 12 min ago · latest</span>
+        </div>
+        <div style="flex: 1"></div>
+        <button style="height: 40px; padding: 0 16px; border-radius: 8px; border: 1px solid #343842; background: #16181D; font-size: 14px">Compare</button>
+        <button style="height: 40px; padding: 0 16px; border-radius: 8px; border: 1px solid #343842; background: #16181D; font-size: 14px">History</button>
+        <button style="height: 40px; padding: 0 16px; border-radius: 8px; border: 1px solid #ECEDEF; background: #ECEDEF; color: #0E0F12; font-size: 14px; font-weight: 600">Approve for publishing…</button>
+      </div>
+
+      <div style="display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap">
+        <div style="display: flex; flex-direction: column; gap: 12px">
+          <div style="width: 304px; height: 540px; border-radius: 12px; overflow: hidden; border: 1px solid #2A2E37">
+            <dc-import name="Clip" variant="{{ 0 }}" hint-size="304px,540px"></dc-import>
+          </div>
+          <div style="display: flex; align-items: center; gap: 10px; width: 304px">
+            <button aria-label="Pause" style="width: 40px; height: 40px; border-radius: 20px; border: 0; background: #ECEDEF; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="3.5" height="12" fill="#0E0F12"></rect><rect x="9.5" y="2" width="3.5" height="12" fill="#0E0F12"></rect></svg></button>
+            <div style="flex: 1; height: 24px; position: relative; display: flex; align-items: center">
+              <div style="position: absolute; left: 0; right: 0; height: 4px; border-radius: 2px; background: #2A2E37"></div>
+              <div style="position: absolute; left: 0; width: 27%; height: 4px; border-radius: 2px; background: #ECEDEF"></div>
+              <div style="position: absolute; left: 22%; width: 2px; height: 12px; background: #5D616B"></div>
+              <div style="position: absolute; left: 48%; width: 2px; height: 12px; background: #5D616B"></div>
+              <div style="position: absolute; left: 77%; width: 2px; height: 12px; background: #5D616B"></div>
+            </div>
+            <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #C9CCD3">0:14 / 0:52</span>
+          </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 200px">
+          <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99">CANDIDATES · ← → TO SWITCH</span>
+          <a href="#" style="display: flex; gap: 12px; align-items: center; padding: 8px; border-radius: 10px; background: #1D2027; border: 1px solid #ECEDEF">
+            <div style="width: 45px; height: 80px; border-radius: 6px; overflow: hidden; flex: none"><dc-import name="Clip" variant="{{ 0 }}" show-caption="{{ false }}" hint-size="45px,80px"></dc-import></div>
+            <div style="display: flex; flex-direction: column; gap: 3px"><span style="font-size: 14px; font-weight: 600">Growing shelf</span><span style="font-size: 12px; color: #9EA2AC">0:52 · watching</span></div>
+          </a>
+          <a href="#" style="display: flex; gap: 12px; align-items: center; padding: 8px; border-radius: 10px; border: 1px solid #23262E">
+            <div style="width: 45px; height: 80px; border-radius: 6px; overflow: hidden; flex: none"><dc-import name="Clip" variant="{{ 1 }}" show-caption="{{ false }}" hint-size="45px,80px"></dc-import></div>
+            <div style="display: flex; flex-direction: column; gap: 3px"><span style="font-size: 14px">Bytes per token</span><span style="font-size: 12px; color: #9EA2AC">0:41 · ready</span></div>
+          </a>
+          <a href="#" style="display: flex; gap: 12px; align-items: center; padding: 8px; border-radius: 10px; border: 1px solid #23262E">
+            <div style="width: 45px; height: 80px; border-radius: 6px; overflow: hidden; flex: none"><dc-import name="Clip" variant="{{ 2 }}" show-caption="{{ false }}" hint-size="45px,80px"></dc-import></div>
+            <div style="display: flex; flex-direction: column; gap: 3px"><span style="font-size: 14px">Prefill vs decode</span><span style="font-size: 12px; color: #9EA2AC">1:08 · ready</span></div>
+          </a>
+          <a href="#" style="display: flex; gap: 12px; align-items: center; padding: 8px; border-radius: 10px; border: 1px dashed #343842">
+            <div style="width: 45px; height: 80px; border-radius: 6px; background: #16181D; flex: none; display: flex; align-items: center; justify-content: center; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #9EA2AC">68%</div>
+            <div style="display: flex; flex-direction: column; gap: 3px"><span style="font-size: 14px; color: #C9CCD3">Where memory goes</span><span style="font-size: 12px; color: #9EA2AC">Rendering · captions next</span></div>
+          </a>
+        </div>
+      </div>
+
+      <div style="margin-top: auto; display: flex; align-items: center; gap: 16px; padding: 16px 0 20px; border-top: 1px solid #23262E; flex-wrap: wrap">
+        <button aria-label="Start a review session" style="width: 64px; height: 64px; border-radius: 32px; border: 0; background: #FF6A3D; display: flex; align-items: center; justify-content: center; flex: none"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#1A0A04" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></button>
+        <div style="display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 240px">
+          <span style="font-size: 15px; font-weight: 500">Talk while you watch</span>
+          <span style="font-size: 13px; color: #9EA2AC">Pause, seek and switch candidates freely. Each remark is pinned to what is on screen:</span>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap; font-family: 'IBM Plex Mono', monospace; font-size: 12px">
+            <span style="padding: 3px 8px; border-radius: 4px; background: #1D2027; color: #C9CCD3">Growing shelf</span>
+            <span style="padding: 3px 8px; border-radius: 4px; background: #1D2027; color: #C9CCD3">rev 3</span>
+            <span style="padding: 3px 8px; border-radius: 4px; background: #1D2027; color: #C9CCD3">0:14 · scene 2</span>
+            <span style="padding: 3px 8px; border-radius: 4px; background: #1D2027; color: #C9CCD3">Mental model panel</span>
+          </div>
+        </div>
+        <a href="#" style="font-size: 14px; color: #C9CCD3; text-decoration: underline">Type instead</a>
+      </div>
+    </main>
+
+    <aside style="flex: 0 0 400px; border-left: 1px solid #23262E; background: #121418; display: flex; flex-direction: column; box-sizing: border-box">
+      <div style="display: flex; gap: 0; padding: 12px 12px 0; border-bottom: 1px solid #23262E; flex-wrap: wrap">
+        <a href="#" style="padding: 10px 8px 12px; font-size: 13px; font-weight: 600; border-bottom: 2px solid #ECEDEF">Mental model</a>
+        <a href="#" style="padding: 10px 8px 12px; font-size: 13px; color: #9EA2AC">Evidence</a>
+        <a href="#" style="padding: 10px 8px 12px; font-size: 13px; color: #9EA2AC">Script</a>
+        <a href="#" style="padding: 10px 8px 12px; font-size: 13px; color: #9EA2AC">Scenes</a>
+        <a href="#" style="padding: 10px 8px 12px; font-size: 13px; color: #9EA2AC">Notes</a>
+      </div>
+      <div style="padding: 20px; display: flex; flex-direction: column; gap: 20px">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99">THE OBJECT</span>
+          <p style="margin: 0; font-size: 15px; line-height: 1.55">A shelf with one row per token, repeated in every layer. Decoding never removes a row, so memory grows in a straight line with context length.</p>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99">WHERE IT STOPS MATCHING</span>
+          <p style="margin: 0; font-size: 14px; line-height: 1.55; color: #C9CCD3">Paged allocators reserve fixed blocks, not single rows. Sliding-window layers do drop old rows.</p>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99">CLAIMS</span>
+          <div style="display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.45"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; padding: 2px 6px; border-radius: 4px; border: 1px solid #4E8A62; color: #9FD9B1; flex: none">source</span><span>Bytes per token = 2 × layers × KV heads × head dim × dtype size.</span></div>
+          <div style="display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.45"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; padding: 2px 6px; border-radius: 4px; border: 1px solid #4E8A62; color: #9FD9B1; flex: none">source</span><span>GQA shares KV heads, shrinking the shelf by the group factor.</span></div>
+          <div style="display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.45"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; padding: 2px 6px; border-radius: 4px; border: 1px solid #8A6A3A; color: #F2C98A; flex: none">assumed</span><span>Example model: 32 layers, 8 KV heads, FP16.</span></div>
+        </div>
+        <div style="padding: 14px 16px; border-radius: 10px; background: #1D2027; display: flex; flex-direction: column; gap: 10px">
+          <span style="font-size: 13px; color: #9EA2AC">Director</span>
+          <span style="font-size: 14px; line-height: 1.5">I picked FP16 for the example numbers. Switch to FP8 to match what you run at home?</span>
+          <div style="display: flex; gap: 8px"><button style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #ECEDEF; background: transparent; font-size: 13px">Use FP8</button><button style="height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid #343842; background: transparent; font-size: 13px">Keep FP16</button></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

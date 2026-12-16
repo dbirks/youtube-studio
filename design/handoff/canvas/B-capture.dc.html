@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>B · Phone capture</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#2441B0}a:hover{color:#162C80}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #FBF8F2; color: #1F1C17; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+  <div style="padding: 56px 22px 16px; border-bottom: 1px solid #DDD5C5; display: flex; flex-direction: column; gap: 12px; background: #F5F1E8">
+    <div style="display: flex; align-items: center; justify-content: space-between">
+      <span style="font-family: 'Newsreader', Georgia, serif; font-style: italic; font-size: 20px">New note</span>
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #6A6357">Wed, Dec 16 · 5:18 PM</span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px">
+      <span style="width: 10px; height: 10px; border-radius: 5px; background: #C8402A; flex: none"></span>
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 15px; font-weight: 500">12:41</span>
+      <div style="flex: 1; height: 28px; display: flex; align-items: center; gap: 2px" aria-hidden="true">
+        <sc-for list="{{bars}}" as="b" hint-placeholder-count="40">
+          <div style="width: 3px; border-radius: 1px; height: {{b.h}}px; background: {{b.c}}"></div>
+        </sc-for>
+      </div>
+    </div>
+    <span style="font-size: 12px; color: #4A443B">Saved through 12:36. Safe to lose signal; it catches up.</span>
+  </div>
+
+  <div style="flex: 1; min-height: 0; padding: 20px 22px; display: flex; flex-direction: column; gap: 16px; overflow: hidden">
+    <div style="display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px">
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #6A6357; padding-top: 5px">10:58</span>
+      <p style="margin: 0; font-family: 'Newsreader', Georgia, serif; font-size: 18px; line-height: 1.5">So the thing I keep getting wrong is why the cache never shrinks at the end of a turn.</p>
+    </div>
+    <div style="display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px">
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #6A6357; padding-top: 5px">11:40</span>
+      <p style="margin: 0; font-family: 'Newsreader', Georgia, serif; font-size: 18px; line-height: 1.5">Also check how vLLM pages it. I think the blocks are sixteen tokens?</p>
+    </div>
+    <div style="display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px">
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #6A6357; padding-top: 5px">12:22</span>
+      <p style="margin: 0; font-family: 'Newsreader', Georgia, serif; font-size: 18px; line-height: 1.5">And separately, something on speculative decoding, where the draft model is <span style="color: #8A8274">basically guessing ahead and</span></p>
+    </div>
+    <p style="margin: 0 0 0 52px; font-family: 'Newsreader', Georgia, serif; font-style: italic; font-size: 15px; line-height: 1.45; color: #2441B0">Margin: sounds like a new page, “Speculative decoding”, plus a question for the KV cache page.</p>
+  </div>
+
+  <div style="padding: 14px 22px 32px; border-top: 1px solid #DDD5C5; display: flex; align-items: center; gap: 12px; background: #F5F1E8">
+    <button style="height: 48px; padding: 0 16px; border-radius: 24px; border: 1px solid #B9AF9C; background: transparent; font-size: 15px">Pause</button>
+    <a href="#" style="font-size: 15px; white-space: nowrap">Type</a>
+    <div style="flex: 1"></div>
+    <button style="height: 56px; padding: 0 20px; border-radius: 28px; border: 0; background: #C8402A; color: #FFFFFF; font-size: 16px; font-weight: 600; white-space: nowrap; display: flex; align-items: center; gap: 10px"><span style="width: 14px; height: 14px; border-radius: 3px; background: #FFFFFF"></span>Finish note</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const bars = [];
+    for (let i = 0; i < 46; i++) {
+      const h = 3 + Math.round(Math.abs(Math.sin(i * 1.3) * Math.cos(i * 0.37)) * 22);
+      bars.push({ h, c: i > 40 ? '#C8402A' : '#B9AF9C' });
+    }
+    return { bars };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Phone home</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F12}
+a{color:#ECEDEF;text-decoration:none}a:hover{color:#FFFFFF}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0E0F12; color: #ECEDEF; font-family: 'IBM Plex Sans', system-ui, sans-serif; overflow: hidden; display: flex; flex-direction: column; padding: 56px 16px 28px; gap: 14px; position: relative">
+  <div style="display: flex; align-items: center; justify-content: space-between"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 600; letter-spacing: 0.04em">STUDIO</span><span style="display: flex; align-items: center; gap: 6px; font-size: 13px; color: #C9CCD3"><span style="width: 8px; height: 8px; border-radius: 4px; background: #7FB2FF"></span>4 running</span></div>
+  <a href="R2-phone-panel.dc.html" style="display: flex; gap: 14px; padding: 14px; border-radius: 14px; background: #16181D; border: 1px solid #343842">
+    <div style="width: 90px; height: 160px; border-radius: 8px; overflow: hidden; flex: none"><dc-import name="Clip" variant="{{ 0 }}" show-caption="{{ false }}" hint-size="90px,160px"></dc-import></div>
+    <div style="display: flex; flex-direction: column; gap: 6px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99">READY FOR YOU</span><span style="font-size: 18px; font-weight: 600">KV cache growth</span><span style="font-size: 14px; color: #C9CCD3; line-height: 1.45">3 candidates. Start with Growing shelf.</span><span style="margin-top: auto; font-size: 14px; font-weight: 600">Watch ›</span></div>
+  </a>
+  <a href="#" style="display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: 12px; border: 1px solid #23262E">
+    <span style="font-size: 13px; color: #FFB08F">2 questions · not blocking</span>
+    <span style="font-size: 14px; line-height: 1.45">Quantization: INT4 weight-only or W8A8 for the example?</span>
+  </a>
+  <a href="#" style="display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: 12px; border: 1px solid #23262E">
+    <span style="font-size: 13px; color: #A9C8FF">Idea from the director</span>
+    <span style="font-size: 14px; line-height: 1.45">Why a long prompt delays the first token.</span>
+  </a>
+  <a href="#" style="display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 12px; border: 1px solid #23262E"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99">DIRECTOR · LAST MESSAGE</span><span style="font-size: 14px; line-height: 1.45; color: #C9CCD3">Re-rendering the 3 ready candidates with FP8. About 6 min.</span></a>
+  <div style="margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 8px"><a href="R2-phone-silence.dc.html" aria-label="New voice note" style="width: 80px; height: 80px; border-radius: 40px; background: #FF6A3D; display: flex; align-items: center; justify-content: center"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#1A0A04" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></a><span style="font-size: 13px; color: #9EA2AC">Tap to talk</span></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

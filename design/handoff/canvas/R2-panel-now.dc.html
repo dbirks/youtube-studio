@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Panel 4 · What's on screen now</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F12}
+a{color:#ECEDEF;text-decoration:none}a:hover{color:#FFFFFF}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 900px; height: 720px; box-sizing: border-box; background: #0E0F12; color: #ECEDEF; font-family: 'IBM Plex Sans', system-ui, sans-serif; padding: 24px; display: flex; flex-direction: column; gap: 16px; overflow: hidden">
+  <div style="display: flex; align-items: baseline; gap: 12px">
+    <span style="font-size: 20px; font-weight: 600">Growing shelf</span>
+    <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #9EA2AC">rev 3 · 0:52 · latest</span>
+  </div>
+  <div style="display: flex; gap: 28px; align-items: flex-start; flex: none">
+    <div style="display: flex; flex-direction: column; gap: 12px; flex: none">
+      <div style="width: 304px; height: 540px; border-radius: 12px; overflow: hidden; border: 1px solid #2A2E37"><dc-import name="Clip" variant="{{ 0 }}" hint-size="304px,540px"></dc-import></div>
+      <div style="display: flex; align-items: center; gap: 10px; width: 304px">
+        <button aria-label="Pause" style="width: 40px; height: 40px; border-radius: 20px; border: 0; background: #ECEDEF; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="3.5" height="12" fill="#0E0F12"></rect><rect x="9.5" y="2" width="3.5" height="12" fill="#0E0F12"></rect></svg></button>
+        <div style="flex: 1; height: 4px; border-radius: 2px; background: #2A2E37; position: relative"><div style="position: absolute; left: 0; top: 0; width: 27%; height: 4px; border-radius: 2px; background: #ECEDEF"></div></div>
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #C9CCD3">0:14 / 0:52</span>
+      </div>
+    </div>
+    <div style="flex: 1; min-width: 0; height: 592px; border-radius: 12px; background: #121418; border: 1px solid #23262E; overflow: hidden; display: flex; flex-direction: column">
+      <div style="padding: 16px 20px; border-bottom: 1px solid #23262E; display: flex; align-items: center; gap: 10px; flex: none">
+        <span style="width: 8px; height: 8px; border-radius: 4px; background: #ECEDEF"></span>
+        <span style="font-size: 14px; font-weight: 600">Now · scene 2 of 4 · Rows stack up</span>
+        <div style="flex: 1"></div><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #9EA2AC">0:12–0:25</span>
+      </div>
+      <div style="padding: 18px 20px; display: flex; flex-direction: column; gap: 20px">
+        <div style="display: flex; flex-direction: column; gap: 8px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99">SAYING</span><p style="margin: 0; font-size: 19px; line-height: 1.45">“So each new token adds one row to the cache.”</p></div>
+        <div style="display: flex; flex-direction: column; gap: 8px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99">SHOWING</span><p style="margin: 0; font-size: 14px; line-height: 1.55; color: #C9CCD3">Six columns of slabs, one per token; the newest slab is highlighted and labelled “token 6”.</p></div>
+        <div style="display: flex; flex-direction: column; gap: 8px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99">WHERE THE PICTURE SIMPLIFIES</span><p style="margin: 0; font-size: 14px; line-height: 1.55; color: #C9CCD3">One slab stands for a row in every layer at once. Real allocators reserve 16-token blocks, so memory steps up rather than growing by one row.</p></div>
+        <div style="display: flex; flex-direction: column; gap: 10px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99">CLAIMS IN THIS SCENE</span>
+          <div style="display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.45"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; padding: 2px 6px; border-radius: 4px; border: 1px solid #4E8A62; color: #9FD9B1; flex: none; white-space: nowrap">source</span><span>One K and one V row per token per layer. <a href="#" style="color: #A9C8FF; text-decoration: underline">vLLM docs</a></span></div>
+        </div>
+      </div>
+      <div style="margin-top: auto; padding: 12px 20px; border-top: 1px solid #23262E; display: flex; gap: 16px; font-size: 13px; flex: none">
+        <a href="#" style="color: #C9CCD3; text-decoration: underline">Mental model</a><a href="#" style="color: #C9CCD3; text-decoration: underline">All evidence</a><a href="#" style="color: #C9CCD3; text-decoration: underline">Full script</a><a href="#" style="color: #C9CCD3; text-decoration: underline">Scenes</a>
+      </div>
+    </div>
+  </div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":900,"height":720}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

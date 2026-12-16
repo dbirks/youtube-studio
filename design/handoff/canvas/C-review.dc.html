@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>C · Phone review</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#E7E8EB;text-decoration:none}a:hover{color:#FFFFFF}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #101114; color: #E7E8EB; font-family: 'IBM Plex Mono', ui-monospace, monospace; display: flex; flex-direction: column; overflow: hidden">
+  <div style="position: relative; width: 390px; height: 693px; flex: none; overflow: hidden; border-bottom: 2px solid #050506; box-sizing: border-box">
+    <dc-import name="Clip" variant="{{ 0 }}" hint-size="390px,693px"></dc-import>
+    <a href="#" style="position: absolute; top: 52px; left: 12px; height: 44px; padding: 0 12px; display: flex; align-items: center; background: #101114; border: 2px solid #050506; font-size: 13px">← floor</a>
+    <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: #2A2C33"><div style="width: 27%; height: 6px; background: #E7E8EB"></div></div>
+  </div>
+  <div style="flex: 1; display: flex; align-items: center; gap: 8px; padding: 4px 16px 8px">
+    <svg viewBox="0 0 150 150" style="width: 120px; height: 120px; flex: none" role="img" aria-label="Candidate stack: growing shelf selected, 4 in total">
+      <sc-for list="{{faces}}" as="f" hint-placeholder-count="12">
+        <polygon points="{{f.p}}" fill="{{f.c}}" stroke="#050506" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="{{f.dash}}"></polygon>
+      </sc-for>
+    </svg>
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 4px">
+      <span style="font-size: 15px; font-weight: 600">growing shelf</span>
+      <span style="font-size: 12px; color: #9599A3">rev 3 · tap a slab</span>
+            <a href="#" style="font-size: 12px; color: #B9BCC4; text-decoration: underline; height: 32px; display: flex; align-items: center">model · evidence</a>
+    </div>
+    <button aria-label="Talk about this slab" style="width: 60px; height: 60px; border-radius: 4px; border: 2px solid #050506; background: #FFB547; box-shadow: 3px 3px 0 #050506; flex: none; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#1A1204" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const U = 22, ox = 75, oy = 120;
+    const pt = (x, y, z) => [ox + (x - y) * U, oy + (x + y) * U / 2 - z * U];
+    const s = (a) => a.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+    const faces = [];
+    const tops = ['#FFB547', '#D7D9DE', '#D7D9DE', '#101114'];
+    for (let k = 0; k < 4; k++) {
+      const x = -1, y = -1, w = 2, d = 2, z = k * 1.0, t = z + 0.35; const wire = k === 3; const dash = wire ? '5 4' : 'none';
+      faces.push({ p: s([pt(x + w, y, z), pt(x + w, y + d, z), pt(x + w, y + d, t), pt(x + w, y, t)]), c: wire ? '#101114' : '#787C86', dash });
+      faces.push({ p: s([pt(x, y + d, z), pt(x + w, y + d, z), pt(x + w, y + d, t), pt(x, y + d, t)]), c: wire ? '#101114' : '#A4A7AF', dash });
+      faces.push({ p: s([pt(x, y, t), pt(x + w, y, t), pt(x + w, y + d, t), pt(x, y + d, t)]), c: tops[k], dash });
+    }
+    return { faces };
+  }
+}
+</script>
+</body>
+</html>

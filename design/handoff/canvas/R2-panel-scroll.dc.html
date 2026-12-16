@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Panel 2 · One scroll</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F12}
+a{color:#ECEDEF;text-decoration:none}a:hover{color:#FFFFFF}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 900px; height: 720px; box-sizing: border-box; background: #0E0F12; color: #ECEDEF; font-family: 'IBM Plex Sans', system-ui, sans-serif; padding: 24px; display: flex; flex-direction: column; gap: 16px; overflow: hidden">
+  <div style="display: flex; align-items: baseline; gap: 12px">
+    <span style="font-size: 20px; font-weight: 600">Growing shelf</span>
+    <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #9EA2AC">rev 3 · 0:52 · latest</span>
+  </div>
+  <div style="display: flex; gap: 28px; align-items: flex-start; flex: none">
+    <div style="display: flex; flex-direction: column; gap: 12px; flex: none">
+      <div style="width: 304px; height: 540px; border-radius: 12px; overflow: hidden; border: 1px solid #2A2E37"><dc-import name="Clip" variant="{{ 0 }}" hint-size="304px,540px"></dc-import></div>
+      <div style="display: flex; align-items: center; gap: 10px; width: 304px">
+        <button aria-label="Pause" style="width: 40px; height: 40px; border-radius: 20px; border: 0; background: #ECEDEF; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="3.5" height="12" fill="#0E0F12"></rect><rect x="9.5" y="2" width="3.5" height="12" fill="#0E0F12"></rect></svg></button>
+        <div style="flex: 1; height: 4px; border-radius: 2px; background: #2A2E37; position: relative"><div style="position: absolute; left: 0; top: 0; width: 27%; height: 4px; border-radius: 2px; background: #ECEDEF"></div></div>
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #C9CCD3">0:14 / 0:52</span>
+      </div>
+    </div>
+    <div style="flex: 1; min-width: 0; height: 592px; border-radius: 12px; background: #121418; border: 1px solid #23262E; overflow: hidden; display: flex; flex-direction: column">
+      <div style="display: flex; gap: 6px; padding: 12px 14px; border-bottom: 1px solid #23262E; flex: none; flex-wrap: wrap"><a href="#" style="height: 32px; padding: 0 12px; border-radius: 16px; display: flex; align-items: center; font-size: 13px; border: 1px solid #2A2E37; color: #C9CCD3">Model</a><a href="#" style="height: 32px; padding: 0 12px; border-radius: 16px; display: flex; align-items: center; font-size: 13px; border: 1px solid #2A2E37; color: #C9CCD3">Claims</a><a href="#" style="height: 32px; padding: 0 12px; border-radius: 16px; display: flex; align-items: center; font-size: 13px; background: #ECEDEF; color: #0E0F12; font-weight: 600">Script</a><a href="#" style="height: 32px; padding: 0 12px; border-radius: 16px; display: flex; align-items: center; font-size: 13px; border: 1px solid #2A2E37; color: #C9CCD3">Scenes</a><a href="#" style="height: 32px; padding: 0 12px; border-radius: 16px; display: flex; align-items: center; font-size: 13px; border: 1px solid #2A2E37; color: #C9CCD3">Notes</a></div>
+      <div style="padding: 18px 20px; display: flex; flex-direction: column; gap: 22px">
+        <div style="display: flex; flex-direction: column; gap: 8px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99">MODEL</span><p style="margin: 0; font-size: 14px; line-height: 1.5">A shelf with one row per token, in every layer. It only grows during a request.</p></div>
+        <div style="display: flex; flex-direction: column; gap: 10px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99">CLAIMS · 3</span><div style="display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.45"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; padding: 2px 6px; border-radius: 4px; border: 1px solid #4E8A62; color: #9FD9B1; flex: none; white-space: nowrap">source</span><span>Bytes per token = 2 × layers × KV heads × head dim × dtype size.</span></div>
+        <div style="display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.45"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; padding: 2px 6px; border-radius: 4px; border: 1px solid #4E8A62; color: #9FD9B1; flex: none; white-space: nowrap">source</span><span>GQA shares KV heads, shrinking the shelf by the group factor.</span></div>
+        <div style="display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.45"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; padding: 2px 6px; border-radius: 4px; border: 1px solid #4E8A62; color: #9FD9B1; flex: none; white-space: nowrap">assumed</span><span>Example model: 32 layers, 8 KV heads, FP16.</span></div></div>
+        <div style="display: flex; flex-direction: column; gap: 4px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99">SCRIPT · FOLLOWS PLAYBACK</span><div style="display: flex; gap: 12px; padding: 6px 8px; border-radius: 6px; "><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #8B8F99; width: 32px; flex: none; padding-top: 2px">0:00</span><span style="font-size: 14px; line-height: 1.45; color: #C9CCD3">Every token you add has to be remembered.</span></div><div style="display: flex; gap: 12px; padding: 6px 8px; border-radius: 6px; "><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #8B8F99; width: 32px; flex: none; padding-top: 2px">0:06</span><span style="font-size: 14px; line-height: 1.45; color: #C9CCD3">Each layer keeps a key and a value for it.</span></div><div style="display: flex; gap: 12px; padding: 6px 8px; border-radius: 6px; background: #1D2027"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #8B8F99; width: 32px; flex: none; padding-top: 2px">0:12</span><span style="font-size: 14px; line-height: 1.45; color: #ECEDEF">So each new token adds one row to the cache.</span></div><div style="display: flex; gap: 12px; padding: 6px 8px; border-radius: 6px; "><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #8B8F99; width: 32px; flex: none; padding-top: 2px">0:18</span><span style="font-size: 14px; line-height: 1.45; color: #C9CCD3">Nothing removes a row while the request runs.</span></div><div style="display: flex; gap: 12px; padding: 6px 8px; border-radius: 6px; "><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #8B8F99; width: 32px; flex: none; padding-top: 2px">0:24</span><span style="font-size: 14px; line-height: 1.45; color: #C9CCD3">Memory grows in a straight line with context.</span></div></div>
+        <div style="display: flex; flex-direction: column; gap: 8px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99">SCENES · 4</span></div>
+      </div>
+    </div>
+  </div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":900,"height":720}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

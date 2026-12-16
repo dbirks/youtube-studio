@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>C · Phone capture</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#E7E8EB}a:hover{color:#FFFFFF}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #101114; color: #E7E8EB; font-family: 'IBM Plex Mono', ui-monospace, monospace; display: flex; flex-direction: column; padding: 56px 20px 32px; gap: 14px; overflow: hidden">
+  <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px">
+    <span style="font-weight: 600; letter-spacing: 0.06em">NEW NOTE</span>
+    <span style="color: #B9BCC4">12:41</span>
+  </div>
+  <svg viewBox="0 0 350 300" style="width: 350px; height: 300px; display: block" role="img" aria-label="Recording as a stack: 12 saved slabs, the top one still uploading">
+    <sc-for list="{{dots}}" as="d" hint-placeholder-count="60">
+      <circle cx="{{d.x}}" cy="{{d.y}}" r="1.6" fill="#4A4E58" opacity="{{d.o}}"></circle>
+    </sc-for>
+    <sc-for list="{{faces}}" as="f" hint-placeholder-count="30">
+      <polygon points="{{f.p}}" fill="{{f.c}}" stroke="#050506" stroke-width="1.8" stroke-linejoin="round" stroke-dasharray="{{f.dash}}"></polygon>
+    </sc-for>
+    <text x="250" y="76" fill="#FFC977" font-family="IBM Plex Mono, monospace" font-size="12">uploading</text>
+    <text x="250" y="210" fill="#9599A3" font-family="IBM Plex Mono, monospace" font-size="12">12 min saved</text>
+  </svg>
+  <div style="flex: 1; min-height: 0; border: 2px solid #050506; background: #17181C; box-shadow: 4px 4px 0 #050506; padding: 14px; display: flex; flex-direction: column; gap: 8px; overflow: hidden">
+    <span style="font-size: 11px; color: #9599A3; letter-spacing: 0.06em">TRANSCRIPT · LIVE</span>
+    <p style="margin: 0; font-size: 14px; line-height: 1.6; color: #C9CCD3">…also check how vLLM pages it. I think the blocks are sixteen tokens?</p>
+    <p style="margin: 0; font-size: 14px; line-height: 1.6">And separately, speculative decoding, where the draft model is <span style="color: #8A8E98">basically guessing ahead</span></p>
+  </div>
+  <div style="display: flex; gap: 12px; align-items: center">
+    <button style="flex: 1; height: 52px; border: 2px solid #050506; background: #2A2C33; box-shadow: 3px 3px 0 #050506; font-size: 14px">pause</button>
+    <button style="flex: 2; height: 52px; border: 2px solid #050506; background: #FFB547; color: #1A1204; box-shadow: 3px 3px 0 #050506; font-size: 14px; font-weight: 600">stop + send</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const U = 30, ox = 160, oy = 230;
+    const pt = (x, y, z) => [ox + (x - y) * U, oy + (x + y) * U / 2 - z * U];
+    const s = (a) => a.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+    const dots = [];
+    for (let gx = -5; gx <= 5; gx++) for (let gy = -5; gy <= 5; gy++) {
+      const o = Math.max(0, 0.9 - Math.hypot(gx, gy) / 5.5);
+      if (o > 0.05) { const p = pt(gx, gy, 0); dots.push({ x: p[0].toFixed(1), y: p[1].toFixed(1), o: o.toFixed(2) }); }
+    }
+    const faces = [];
+    for (let k = 0; k < 13; k++) {
+      const x = -1, y = -1, w = 2, d = 2, z = k * 0.33, t = z + 0.33; const up = k === 12;
+      const dash = up ? '5 4' : 'none';
+      faces.push({ p: s([pt(x + w, y, z), pt(x + w, y + d, z), pt(x + w, y + d, t), pt(x + w, y, t)]), c: up ? '#101114' : '#787C86', dash });
+      faces.push({ p: s([pt(x, y + d, z), pt(x + w, y + d, z), pt(x + w, y + d, t), pt(x, y + d, t)]), c: up ? '#101114' : '#A4A7AF', dash });
+      faces.push({ p: s([pt(x, y, t), pt(x + w, y, t), pt(x + w, y + d, t), pt(x, y + d, t)]), c: up ? '#FFB547' : '#D7D9DE', dash });
+    }
+    return { dots, faces };
+  }
+}
+</script>
+</body>
+</html>

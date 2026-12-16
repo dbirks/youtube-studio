@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mock candidate frame</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@500;600&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width: 100%; height: 100%; min-height: 160px; background: {{bg}}; overflow: hidden; position: relative">
+<svg viewBox="0 0 360 640" preserveAspectRatio="xMidYMid slice" style="display: block; width: 100%; height: 100%" role="img" aria-label="{{alt}}">
+<rect x="0" y="0" width="360" height="640" fill="{{bg}}"></rect>
+<sc-for list="{{dots}}" as="d" hint-placeholder-count="40">
+<circle cx="{{d.x}}" cy="{{d.y}}" r="1.6" fill="{{dot}}" opacity="{{d.o}}"></circle>
+</sc-for>
+<sc-for list="{{faces}}" as="f" hint-placeholder-count="12">
+<polygon points="{{f.p}}" fill="{{f.c}}" stroke="{{ink}}" stroke-width="1.6" stroke-linejoin="round"></polygon>
+</sc-for>
+<sc-for list="{{labels}}" as="l" hint-placeholder-count="2">
+<text x="{{l.x}}" y="{{l.y}}" fill="{{text}}" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="{{l.a}}">{{l.t}}</text>
+</sc-for>
+<sc-if value="{{showCaption}}" hint-placeholder-val="{{ true }}">
+<sc-for list="{{cap}}" as="c" hint-placeholder-count="2">
+<text x="180" y="{{c.y}}" fill="#FFFFFF" font-family="IBM Plex Sans, system-ui, sans-serif" font-size="21" font-weight="600" text-anchor="middle" paint-order="stroke" stroke="{{ink}}" stroke-width="5" stroke-linejoin="round">{{c.t}}</text>
+</sc-for>
+</sc-if>
+</svg>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"variant":{"editor":"int","default":0,"min":0,"max":3},"showCaption":{"editor":"boolean","default":true},"$preview":{"width":270,"height":480}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const v = Math.max(0, Math.min(3, this.props.variant ?? 0));
+    const P = [
+      { bg:'#120A1F', top:'#C9B6FF', l:'#9A86D6', r:'#7360AE', ink:'#07030D', acc:'#FF9F45', dot:'#9C8FB8', text:'#EDE7FB',
+        alt:'Growing shelf: one row per token', cap:['Each new token adds','one row to the cache.'] },
+      { bg:'#0B1A1C', top:'#9EE6D0', l:'#6FC0AA', r:'#4A9280', ink:'#031012', acc:'#FFC857', dot:'#6E9A90', text:'#E6FAF4',
+        alt:'Bytes per token', cap:['2 x layers x KV heads','x head dim x bytes'] },
+      { bg:'#1C120C', top:'#F2C9A8', l:'#D29A72', r:'#A36C4B', ink:'#0D0703', acc:'#8FD3FF', dot:'#A08670', text:'#FBEDE3',
+        alt:'Prefill versus decode', cap:['Prefill fills it at once.','Decode adds one per step.'] },
+      { bg:'#0A1224', top:'#B8D4FF', l:'#84A9E6', r:'#5C7DBC', ink:'#02060F', acc:'#FF7A6B', dot:'#6F84AD', text:'#E8F0FF',
+        alt:'Where the memory goes', cap:['Weights stay fixed.','The cache grows with context.'] }
+    ][v];
+    const U = 30, ox = 180, oy = 290;
+    const pt = (x,y,z) => [ox + (x - y) * U, oy + (x + y) * U / 2 - z * U];
+    const s = (a) => a.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+    const dots = [];
+    for (let gx = -7; gx <= 7; gx++) for (let gy = -7; gy <= 7; gy++) {
+      const d = Math.hypot(gx, gy); const o = Math.max(0, 0.9 - d / 7.5);
+      if (o > 0.05) { const p = pt(gx, gy, 0); dots.push({ x: p[0].toFixed(1), y: p[1].toFixed(1), o: o.toFixed(2) }); }
+    }
+    const boxes = []; const labels = [];
+    const B = (x,y,z,w,d,h,acc) => boxes.push({x,y,z,w,d,h,acc});
+    if (v === 0) {
+      for (let i = 0; i < 6; i++) for (let k = 0; k <= i; k++) B(i - 3, 0, k * 0.4, 1, 1, 0.4, i === 5 && k === i);
+      const a = pt(3, 0, 2.8); labels.push({ x: a[0] + 4, y: a[1] - 14, t: 'token 6', a: 'middle' });
+    } else if (v === 1) {
+      B(-2, -1, 0, 4, 2, 1.2, false); B(-2, -1, 1.2, 4, 2, 1.2, false); B(1, 0, 2.4, 1, 1, 1, true);
+      const a = pt(1.5, 0.5, 3.4); labels.push({ x: a[0], y: a[1] - 16, t: '1 token', a: 'middle' });
+    } else if (v === 2) {
+      B(-4, -2, 0, 5, 1, 1, false);
+      for (let i = 0; i < 4; i++) B(i - 3, 1, 0, 1, 1, 1, i === 3);
+      const a = pt(-1.5, -1.5, 1); labels.push({ x: a[0] + 8, y: a[1] - 22, t: 'prefill', a: 'middle' });
+      const b = pt(1, 2, 0); labels.push({ x: b[0] + 22, y: b[1] + 30, t: 'decode', a: 'start' });
+    } else {
+      B(-4, -1, 0, 2, 2, 3, false); B(1, -1, 0, 2, 2, 1.4, false); B(1, -1, 1.4, 2, 2, 0.6, true);
+      const a = pt(-3, 0, 3); labels.push({ x: a[0], y: a[1] - 26, t: 'weights', a: 'middle' });
+      const b = pt(2, 0, 2); labels.push({ x: b[0], y: b[1] - 26, t: 'KV cache', a: 'middle' });
+    }
+    boxes.sort((a, b) => (a.x + a.y + a.z * 0.01) - (b.x + b.y + b.z * 0.01) || a.z - b.z);
+    const raw = [];
+    boxes.forEach(b => {
+      const { x, y, z, w, d, h } = b; const t = z + h;
+      raw.push({ q: [pt(x + w, y, z), pt(x + w, y + d, z), pt(x + w, y + d, t), pt(x + w, y, t)], c: P.r });
+      raw.push({ q: [pt(x, y + d, z), pt(x + w, y + d, z), pt(x + w, y + d, t), pt(x, y + d, t)], c: P.l });
+      raw.push({ q: [pt(x, y, t), pt(x + w, y, t), pt(x + w, y + d, t), pt(x, y + d, t)], c: b.acc ? P.acc : P.top });
+    });
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    raw.forEach(f => f.q.forEach(p => { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }));
+    const dx = Math.round(180 - (x0 + x1) / 2), dy = Math.round(290 - (y0 + y1) / 2);
+    const faces = raw.map(f => ({ p: s(f.q.map(p => [p[0] + dx, p[1] + dy])), c: f.c }));
+    labels.forEach(l => { l.x = l.x + dx; l.y = l.y + dy; });
+    dots.forEach(d => { d.x = (parseFloat(d.x) + dx).toFixed(1); d.y = (parseFloat(d.y) + dy).toFixed(1); });
+    return {
+      bg: P.bg, ink: P.ink, dot: P.dot, text: P.text, alt: P.alt,
+      dots, faces, labels,
+      showCaption: this.props.showCaption ?? true,
+      cap: [{ y: 540, t: P.cap[0] }, { y: 568, t: P.cap[1] }]
+    };
+  }
+}
+</script>
+</body>
+</html>

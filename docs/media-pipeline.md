@@ -8,6 +8,8 @@ Use browser microphone (permission; HTTPS) and a recording session ID. Record/st
 
 David's home-k8s repo currently documents Qwen3-ASR using CrispASR as active replacement for older Qwen ASR, through the LLM Collective; Phonon TTS is available in manifests, Qwen3-TTS voice design/base currently scaled down in the inspected repo. Verify live model/voice endpoints with owner-provided connection settings. Use an adapter interface, OpenAI-compatible when supported; no hardcoded private addresses/keys or assumptions about backend timestamp support.
 
+Mic robustness (owner requirement, 2026-12-16): show a live input level and the device in use; warn after ~8 s without speech-level input and auto-pause after ~30 s (both configurable); never send a speech-free recording to transcription or the director; keep unacknowledged chunks in browser storage across reloads and offer interrupted recordings on next open. Acceptance checks are in the [design handoff](../design/handoff/README.md#speech-capture-hard-requirements).
+
 ## Narration
 
 Default synthetic complete draft; settings include audition page with the same short technical script, voice/model/profile/control parameters and output history. Version selected voice profile. Record personal narration with video muted and optional scrollable teleprompter; allow pause, re-recording a segment, manual or AI-assisted script changes, retain takes without destructive overwrite. Real recording may differ from script; reconcile actual speech then retime visuals/captions; do not force it to match intended text.

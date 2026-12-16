@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Record narration</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F12}
+a{color:#ECEDEF;text-decoration:none}a:hover{color:#FFFFFF}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height: 100vh; width: 100%; background: #0E0F12; color: #ECEDEF; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-direction: column">
+<header style="height: 56px; display: flex; align-items: center; gap: 14px; padding: 0 20px; border-bottom: 1px solid #23262E; flex-wrap: wrap; flex: none">
+    <a href="R2-home.dc.html" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 600; letter-spacing: 0.04em">STUDIO</a>
+    <span style="color: #5D616B">/</span>
+    <a href="R2-review.dc.html" style="font-size: 14px; color: #9EA2AC">Projects</a><span style="color: #5D616B">/</span><a href="R2-review.dc.html" style="font-size: 14px; color: #9EA2AC">KV cache growth</a><span style="color: #5D616B">/</span><a href="R2-review.dc.html" style="font-size: 14px; color: #9EA2AC">Growing shelf</a><span style="color: #5D616B">/</span><span style="font-size: 14px; color: #ECEDEF; font-weight: 600">Narration</span>
+    <div style="flex: 1"></div>
+    
+    <a href="R2-library.dc.html" aria-label="Search" style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#C9CCD3" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg></a>
+  </header><div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 0">
+    <div style="flex: 0 0 240px; display: flex; border-right: 1px solid #23262E; box-sizing: border-box"><dc-import name="ANav" active="Projects" project="KV cache growth" hint-size="240px,844px"></dc-import></div>
+    <main style="flex: 999 1 560px; min-width: 0; padding: 20px 28px; box-sizing: border-box; display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start">
+      <div style="display: flex; flex-direction: column; gap: 10px; flex: none">
+        <div style="position: relative; width: 270px; height: 480px; border-radius: 12px; overflow: hidden; border: 1px solid #2A2E37"><dc-import name="Clip" variant="{{ 0 }}" show-caption="{{ false }}" hint-size="270px,480px"></dc-import><span style="position: absolute; top: 10px; left: 10px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; padding: 4px 8px; border-radius: 4px; background: rgba(14,15,18,0.8); color: #C9CCD3">video muted</span></div>
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #9EA2AC">0:13 / 0:52 · follows your voice</span>
+      </div>
+      <div style="flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 22px">
+        <div style="display: flex; align-items: center; gap: 12px"><span style="width: 10px; height: 10px; border-radius: 5px; background: #FF6A3D"></span><span style="font-size: 15px; font-weight: 600">Recording your narration</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #C9CCD3">0:13</span></div>
+        <div style="display: flex; flex-direction: column; gap: 18px; padding: 24px; border-radius: 12px; background: #121418; border: 1px solid #23262E"><div style="display: flex; gap: 16px; align-items: baseline"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #8B8F99; width: 36px; flex: none">0:00</span><span style="font-size: 22px; line-height: 1.35; color: #80848E; font-weight: 400">Every token you add has to be remembered.</span></div><div style="display: flex; gap: 16px; align-items: baseline"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #8B8F99; width: 36px; flex: none">0:06</span><span style="font-size: 22px; line-height: 1.35; color: #80848E; font-weight: 400">Each layer keeps a key and a value for it.</span></div><div style="display: flex; gap: 16px; align-items: baseline"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #8B8F99; width: 36px; flex: none">0:12</span><span style="font-size: 30px; line-height: 1.35; color: #ECEDEF; font-weight: 600">So each new token adds one row to the cache.</span></div><div style="display: flex; gap: 16px; align-items: baseline"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #8B8F99; width: 36px; flex: none">0:18</span><span style="font-size: 22px; line-height: 1.35; color: #B4B8C1; font-weight: 400">Nothing removes a row while the request runs.</span></div><div style="display: flex; gap: 16px; align-items: baseline"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #8B8F99; width: 36px; flex: none">0:24</span><span style="font-size: 22px; line-height: 1.35; color: #B4B8C1; font-weight: 400">Memory grows in a straight line with context.</span></div></div>
+        <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+          <button aria-label="Stop recording" style="width: 64px; height: 64px; border-radius: 32px; border: 0; background: #FF6A3D; display: flex; align-items: center; justify-content: center"><span style="width: 22px; height: 22px; border-radius: 4px; background: #1A0A04"></span></button>
+          <button style="height: 40px; padding: 0 16px; border-radius: 8px; border: 1px solid #343842; background: #16181D; font-size: 14px; white-space: nowrap">Redo this line</button><button style="height: 40px; padding: 0 16px; border-radius: 8px; border: 1px solid #343842; background: #16181D; font-size: 14px; white-space: nowrap">Pause</button>
+          <span style="font-size: 13px; color: #9EA2AC; flex: 1; min-width: 220px; line-height: 1.5">When you stop, I compare what you said with the script, then re-time the visuals and captions to your voice. No take is overwritten.</span>
+        </div>
+      </div>
+      <aside style="flex: 0 0 260px; display: flex; flex-direction: column"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99">TAKES</span><div style="display: flex; flex-direction: column; gap: 3px; padding: 12px 0; border-bottom: 1px solid #23262E"><div style="display: flex; justify-content: space-between"><span style="font-size: 14px; font-weight: 600">Take 3</span><a href="#" style="font-size: 12px; color: #9EA2AC; text-decoration: underline">Play</a></div><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #9EA2AC">scenes 1–2 · 0:24</span><span style="font-size: 12px; color: #FF6A3D">recording now</span></div><div style="display: flex; flex-direction: column; gap: 3px; padding: 12px 0; border-bottom: 1px solid #23262E"><div style="display: flex; justify-content: space-between"><span style="font-size: 14px; font-weight: 600">Take 2</span><a href="#" style="font-size: 12px; color: #9EA2AC; text-decoration: underline">Play</a></div><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #9EA2AC">whole script · 0:55</span><span style="font-size: 12px; color: #F2C98A">kept · 2 words differ from script</span></div><div style="display: flex; flex-direction: column; gap: 3px; padding: 12px 0; border-bottom: 1px solid #23262E"><div style="display: flex; justify-content: space-between"><span style="font-size: 14px; font-weight: 600">Take 1</span><a href="#" style="font-size: 12px; color: #9EA2AC; text-decoration: underline">Play</a></div><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #9EA2AC">whole script · 0:58</span><span style="font-size: 12px; color: #9EA2AC">kept</span></div><div style="display: flex; flex-direction: column; gap: 3px; padding: 12px 0; border-bottom: 1px solid #23262E"><div style="display: flex; justify-content: space-between"><span style="font-size: 14px; font-weight: 600">Synthetic</span><a href="#" style="font-size: 12px; color: #9EA2AC; text-decoration: underline">Play</a></div><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #9EA2AC">Calm technical voice · 0:52</span><span style="font-size: 12px; color: #9EA2AC">in rev 3</span></div></aside>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>D · Phone thread, recording</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#4338CA}a:hover{color:#2E2596}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #F3F4F7; color: #15171C; font-family: 'Inter', system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+  <div style="padding: 54px 18px 10px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #E1E3EA; background: #FAFBFC">
+    <span style="font-family: 'Space Grotesk', 'Inter', sans-serif; font-size: 18px; font-weight: 600">Director</span>
+    <a href="#" style="font-size: 13px; color: #3D414B; text-decoration: none; height: 44px; display: flex; align-items: center">Projects</a>
+  </div>
+
+  <div style="flex: 1; min-height: 0; overflow: hidden; padding: 14px 14px; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px">
+    <div style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px; background: #FFFFFF; border: 1px solid #E1E3EA">
+      <span style="font-size: 14px; line-height: 1.45"><strong>KV cache growth:</strong> 3 candidates ready.</span>
+      <div style="display: flex; gap: 8px">
+        <div style="width: 64px; height: 114px; border-radius: 6px; overflow: hidden"><dc-import name="Clip" variant="{{ 0 }}" show-caption="{{ false }}" hint-size="64px,114px"></dc-import></div>
+        <div style="width: 64px; height: 114px; border-radius: 6px; overflow: hidden"><dc-import name="Clip" variant="{{ 1 }}" show-caption="{{ false }}" hint-size="64px,114px"></dc-import></div>
+        <div style="width: 64px; height: 114px; border-radius: 6px; overflow: hidden"><dc-import name="Clip" variant="{{ 2 }}" show-caption="{{ false }}" hint-size="64px,114px"></dc-import></div>
+      </div>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E1E3EA; font-size: 13px">
+      <span style="width: 8px; height: 8px; border-radius: 4px; background: #4338CA"></span><span style="flex: 1">Working: rendering the 4th candidate</span><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #5E6370">68%</span>
+    </div>
+    <div style="align-self: flex-end; max-width: 300px; padding: 12px 14px; border-radius: 14px; background: #15171C; color: #F3F4F7; display: flex; flex-direction: column; gap: 6px">
+      <span style="font-size: 12px; color: #B4B8C4">You · speaking</span>
+      <span style="font-size: 14px; line-height: 1.5">…check how vLLM pages it. And separately, speculative decoding, where the draft model is <span style="color: #8E93A0">basically guessing</span></span>
+    </div>
+  </div>
+
+  <div style="padding: 14px 16px 30px; background: #FFFFFF; border-top: 1px solid #E1E3EA; display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; align-items: center; gap: 10px">
+      <span style="font-family: 'JetBrains Mono', monospace; font-size: 16px; font-weight: 500">12:41</span>
+      <div style="flex: 1; height: 32px; display: flex; align-items: center; gap: 2px" aria-hidden="true">
+        <sc-for list="{{bars}}" as="b" hint-placeholder-count="40">
+          <div style="width: 3px; border-radius: 1px; height: {{b.h}}px; background: {{b.c}}"></div>
+        </sc-for>
+      </div>
+    </div>
+    <span style="font-size: 12px; color: #5E6370">Saved through 12:36 · you can lock the phone</span>
+    <div style="display: flex; align-items: center; gap: 10px">
+      <button style="height: 48px; padding: 0 18px; border-radius: 24px; border: 1px solid #D2D5DE; background: #FFFFFF; font-size: 15px">Pause</button>
+      <button style="height: 48px; padding: 0 12px; border: 0; background: transparent; font-size: 15px; color: #3D414B">Discard</button>
+      <div style="flex: 1"></div>
+      <button style="height: 56px; padding: 0 22px; border-radius: 28px; border: 0; background: #4338CA; color: #FFFFFF; font-size: 16px; font-weight: 600">Send</button>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const bars = [];
+    for (let i = 0; i < 50; i++) {
+      const h = 3 + Math.round(Math.abs(Math.sin(i * 1.1) * Math.cos(i * 0.31)) * 26);
+      bars.push({ h, c: i > 42 ? '#4338CA' : '#C3C7D1' });
+    }
+    return { bars };
+  }
+}
+</script>
+</body>
+</html>

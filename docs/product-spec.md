@@ -21,11 +21,11 @@ A personal learning studio that publishes original educational Shorts to YouTube
 
 ## Primary surfaces
 
-- Capture / inbox: one-touch long voice capture, transcripts, triage, pending questions and proposals.
+- Capture / inbox: one-touch long voice capture, transcripts, triage, pending questions and proposals. Voice notes are conversation with the director, not an archive; Home shows that conversation. Capture must show that the mic hears speech, warn on silence and never lose or silently drop audio (requirements in the [design handoff](../design/handoff/README.md#speech-capture-hard-requirements)).
 - Dashboard: latest ready reviews, director-created surfaces, open research, queued/running work; mobile-friendly.
 - Project review: video-first, candidate comparison (swipe), expandable research and mental model, voice feedback bound to the currently viewed context, navigation to prior versions and audio editing; never force complex timeline editing.
 - Library: projects and published videos, searchable research/transcripts, filters by topic/playlist/status, accessible revision history.
-- Publishing: channel/playlist management, title/description/visibility/schedule/track, bulk diffs and explicit approval.
+- Publishing: channel/playlist management, title/description/visibility/schedule/track and explicit approval. Bulk metadata edits have no dedicated screen (decided 2026-12-16): David asks the director, which uses scoped tools and shows a per-video before/after card he approves. See [design handoff](../design/handoff/README.md).
 - Settings: provider URLs/models, roles/effort, concurrency limits, speech profiles and auditions, creative guidelines and memory suggestions, proactive preferences.
 
 ## Acceptance for initial end-to-end slice

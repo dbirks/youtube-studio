@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Side menu</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<nav style="width: 239px; min-height: 844px; height: 100%; box-sizing: border-box; background: #0E0F12; color: #ECEDEF; font-family: 'IBM Plex Sans', system-ui, sans-serif; padding: 16px 12px; display: flex; flex-direction: column; gap: 4px">
+  <sc-for list="{{links}}" as="l" hint-placeholder-count="5">
+    <a href="{{l.href}}" style="display: flex; justify-content: space-between; align-items: center; height: 40px; padding: 0 12px; border-radius: 8px; font-size: 14px; text-decoration: none; color: {{l.color}}; background: {{l.bg}}">{{l.name}}<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #9EA2AC">{{l.count}}</span></a>
+  </sc-for>
+  <div style="height: 1px; background: #23262E; margin: 12px 0"></div>
+  <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.06em; color: #8B8F99; padding: 0 12px 6px">ACTIVE</span>
+  <sc-for list="{{projects}}" as="p" hint-placeholder-count="4">
+    <a href="R2-review.dc.html" style="display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 8px; text-decoration: none; background: {{p.bg}}; border: 1px solid {{p.border}}">
+      <span style="font-size: 14px; color: #ECEDEF; font-weight: {{p.weight}}">{{p.name}}</span>
+      <span style="font-size: 12px; color: {{p.subColor}}">{{p.sub}}</span>
+    </a>
+  </sc-for>
+  <div style="flex: 1"></div>
+  <a href="R2-home.dc.html" style="display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; text-decoration: none; color: #C9CCD3; font-size: 13px"><span style="width: 8px; height: 8px; border-radius: 4px; background: #7FB2FF"></span>4 tasks running</a>
+</nav>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"active":{"editor":"enum","options":["Home","Projects","Library","Publishing","Settings"],"default":"Projects"},"project":{"editor":"text","default":"KV cache growth"},"$preview":{"width":240,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const active = this.props.active ?? 'Projects';
+    const project = this.props.project ?? 'KV cache growth';
+    const hrefs = { Home: 'R2-home.dc.html', Projects: 'R2-review.dc.html', Library: 'R2-library.dc.html', Publishing: 'R2-publish.dc.html', Settings: 'R2-guidance.dc.html' };
+    const links = [['Home', '3'], ['Projects', ''], ['Library', ''], ['Publishing', ''], ['Settings', '']].map(([name, count]) => ({
+      name, count, href: hrefs[name], color: name === active ? '#ECEDEF' : '#C9CCD3', bg: name === active ? '#1D2027' : 'transparent'
+    }));
+    const projects = [
+      ['KV cache growth', '4 candidates ready', '#9EA2AC'],
+      ['Speculative decoding', 'Researching · 3 tasks', '#9EA2AC'],
+      ['Quantization', 'A question for you', '#FFB08F'],
+      ['Prefill vs decode', "Idea from Tuesday's note", '#9EA2AC']
+    ].map(([name, sub, subColor]) => {
+      const on = name === project;
+      return { name, sub, subColor, bg: on ? '#1D2027' : 'transparent', border: on ? '#343842' : 'transparent', weight: on ? 600 : 400 };
+    });
+    return { links, projects };
+  }
+}
+</script>
+</body>
+</html>

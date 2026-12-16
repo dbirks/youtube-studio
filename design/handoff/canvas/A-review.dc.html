@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A · Phone review</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#ECEDEF;text-decoration:none}a:hover{color:#FFFFFF}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0E0F12; color: #ECEDEF; font-family: 'IBM Plex Sans', system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+  <div style="position: relative; width: 390px; height: 693px; flex: none; overflow: hidden">
+    <dc-import name="Clip" variant="{{ 0 }}" hint-size="390px,693px"></dc-import>
+    <div style="position: absolute; top: 52px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center">
+      <a href="#" aria-label="Back to project" style="width: 44px; height: 44px; border-radius: 22px; background: rgba(14,15,18,0.72); display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ECEDEF" stroke-width="2" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></a>
+      <div style="display: flex; gap: 6px" aria-label="Candidate 1 of 4">
+        <span style="width: 18px; height: 4px; border-radius: 2px; background: #ECEDEF"></span>
+        <span style="width: 18px; height: 4px; border-radius: 2px; background: rgba(236,237,239,0.35)"></span>
+        <span style="width: 18px; height: 4px; border-radius: 2px; background: rgba(236,237,239,0.35)"></span>
+        <span style="width: 18px; height: 4px; border-radius: 2px; background: rgba(236,237,239,0.18)"></span>
+      </div>
+      <a href="#" style="height: 44px; padding: 0 14px; border-radius: 22px; background: rgba(14,15,18,0.72); display: flex; align-items: center; font-size: 14px">Compare</a>
+    </div>
+    <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(236,237,239,0.25)"><div style="width: 27%; height: 4px; background: #ECEDEF"></div></div>
+  </div>
+
+  <div style="flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 10px 16px 12px">
+    <div style="display: flex; align-items: center; gap: 12px">
+      <div style="flex: 1; display: flex; flex-direction: column; gap: 3px">
+        <span style="font-size: 17px; font-weight: 600">Growing shelf</span>
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #9EA2AC">rev 3 · 0:14 / 0:52 · swipe for next</span>
+      </div>
+      <button aria-label="Talk about this" style="width: 56px; height: 56px; border-radius: 28px; border: 0; background: #FF6A3D; display: flex; align-items: center; justify-content: center; flex: none"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#1A0A04" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></button>
+    </div>
+    <div style="display: flex; gap: 8px; overflow: hidden">
+      <a href="#" style="height: 40px; padding: 0 14px; border-radius: 20px; background: #1D2027; display: flex; align-items: center; font-size: 14px; white-space: nowrap">Mental model</a>
+      <a href="#" style="height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid #2A2E37; display: flex; align-items: center; font-size: 14px; color: #C9CCD3; white-space: nowrap">Evidence</a>
+      <a href="#" style="height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid #2A2E37; display: flex; align-items: center; font-size: 14px; color: #C9CCD3; white-space: nowrap">Script</a>
+      <a href="#" style="height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid #2A2E37; display: flex; align-items: center; font-size: 14px; color: #C9CCD3; white-space: nowrap">Scenes</a>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
