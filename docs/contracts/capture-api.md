@@ -1,0 +1,66 @@
+# Capture API contract (v1)
+
+Status: working contract for the first implementation, 2026-12-16. Implements the server half of the
+[speech capture requirements](../../design/handoff/README.md#speech-capture-hard-requirements).
+Not yet verified on a real phone or with a live ASR endpoint.
+
+## Rules
+
+1. An acknowledgement means durable: chunk file written, fsynced, atomically renamed, directory fsynced, and the
+   row committed, in that order, before the response is sent.
+2. Chunks are idempotent by `(capture_id, seq)`. Same hash again: 200. Different hash: 409, stored chunk untouched.
+3. Chunks may arrive out of order. `saved_through_ms` covers only the contiguous run from seq 0.
+4. `seq` is global to the capture, from 0. `segment` counts MediaRecorder instances, from 0. Every page reload or
+   recorder restart starts a new segment, because it starts a new container header. Bytes are concatenated only
+   within a segment; segments are decoded separately and then joined.
+5. Audio is never silently dropped. No-speech and discarded captures keep their raw files until an explicit purge.
+6. Finalizing is idempotent and queues at most one transcription job.
+
+## Capture object
+
+{ "id": "uuid", "client_id": "uuid", "kind": "note" | "review", "state": "recording" | "finalized" | "no_speech" | "discarded",
+  "mime_type": "audio/webm;codecs=opus", "device_label": "string|null", "started_at": "RFC3339", "last_activity_at": "RFC3339",
+  "finalized_at": "RFC3339|null", "next_seq": 12, "saved_through_ms": 36000, "missing_seqs": [], "interrupted": false,
+  "transcription": null | "pending" }
+
+- `next_seq`: lowest seq not in the contiguous run; the client resumes uploading here.
+- `missing_seqs`: gaps below the highest stored seq.
+- `interrupted`: derived; state is `recording` and no activity for `STUDIO_INTERRUPTED_AFTER_S` (default 30).
+- All times ending `_ms` are integer milliseconds of recording time, excluding pauses.
+
+## Endpoints
+
+| Method and path | Request | Response |
+|---|---|---|
+| `POST /api/captures` | `{client_id, kind, mime_type, device_label?, started_at}` | 201 capture; 200 existing capture when `client_id` repeats |
+| `GET /api/captures?state=&interrupted=` | | `{captures: [...]}` newest first |
+| `GET /api/captures/{id}` | | capture |
+| `PUT /api/captures/{id}/chunks/{seq}` | raw bytes + headers below | 200 `{seq, duplicate, next_seq, saved_through_ms, missing_seqs}` |
+| `POST /api/captures/{id}/events` | `{events: [{client_seq, at_ms, type, payload}]}` | 200 `{accepted, duplicates}` |
+| `POST /api/captures/{id}/finalize` | `{last_seq}` | 200 capture; 409 `incomplete` with `missing_seqs` |
+| `POST /api/captures/{id}/discard` | | 200 capture (raw files kept) |
+| `DELETE /api/captures/{id}/audio` | | 204; only for `no_speech` or `discarded`, otherwise 409 |
+| `GET /api/captures/{id}/audio` | | joined audio as `audio/ogg` (Opus); 404 before finalize |
+| `GET /healthz` | | 200 `{status:"ok"}` when DB and media dir are usable, else 503 |
+
+Chunk headers: `X-Chunk-Sha256` (hex, required), `X-Chunk-Segment`, `X-Chunk-Start-Ms`, `X-Chunk-Duration-Ms`,
+`X-Chunk-Speech-Ms` (speech the client's level meter detected). Body hash mismatch: 422 `hash_mismatch`.
+Empty body: 422. Larger than `STUDIO_MAX_CHUNK_BYTES` (default 5 MiB): 413.
+A new chunk for a capture that is not `recording`: 409 `not_recording`; an identical duplicate still returns 200.
+
+Errors are always `{"error": {"code": "snake_case", "message": "plain words", ...details}}`.
+
+## Context events
+
+`type` is one of `candidate`, `revision`, `playhead`, `scene`, `play`, `pause`, `seek`, `panel`, `card`. `payload` is a
+JSON object. Idempotent by `(capture_id, client_seq)`. `at_ms` is recording time. Accepted until finalize.
+
+## Deciding there was no speech
+
+A capture becomes `no_speech` only if BOTH agree: client `speech_ms` totals 0, and server analysis of the decoded audio
+finds no speech-level input. If they disagree, or analysis fails, treat it as speech: filing a quiet note is better than
+losing it. `no_speech` never creates a transcription job.
+
+## Mutating requests
+
+Reject with 403 `bad_origin` when an `Origin` header is present and not in `STUDIO_ALLOWED_ORIGINS`.

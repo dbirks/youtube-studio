@@ -1,0 +1,22 @@
+# secrets and local config
+.env
+.env.*
+!.env.example
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+# node
+node_modules/
+dist/
+# generated media and runtime data never belong in the source tree
+/data/
+out/
+*.webm
+*.wav
+*.mp4
+.playwright-cli/
+test-results/
+playwright-report/
