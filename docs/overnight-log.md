@@ -45,3 +45,5 @@ Decisions made while building without David present, and what was observed. Newe
 - **Capture storage rebuilt and merged (Hydrogen).** 62 tests pass twice on my rerun, including a test per reproduced review finding. My own check: real Kokoro speech
   in 6 chunks with a reload in the middle, SIGKILL during joining, restart. It finished by itself in 0.2 s, the length matched, and Qwen ASR
   returned every sentence. Still untested: a real phone, iOS audio.
+- **Sandbox spike merged:** 39 of 39 checks on my rerun; frames identical inside and outside. Corrected one claim: bubblewrap can cap disk use with `--size`. Decision in ADR 0013.
+  **For David:** the renderer container needs unprivileged user namespaces on the cluster; untested there.
