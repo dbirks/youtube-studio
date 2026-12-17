@@ -19,16 +19,15 @@ async def test_concurrent_20_writers_and_cursor_reconnect(database_url, live_cli
     observed_seqs: list[int] = []
     writer_done = asyncio.Event()
 
-    async def writer(idx: int) -> int:
+    async def writer(idx: int) -> None:
         async with factory() as session:
             async with session.begin():
-                ev = await events.append(
+                await events.append(
                     session,
                     "task.updated",
                     None,
                     uuid.UUID(int=idx + 1),
                 )
-                return ev.seq
 
     async def reader() -> None:
         cursor = 0
@@ -53,10 +52,9 @@ async def test_concurrent_20_writers_and_cursor_reconnect(database_url, live_cli
 
     try:
         reader_task = asyncio.create_task(reader())
-        results = await asyncio.gather(*(writer(i) for i in range(total_writers)))
+        await asyncio.gather(*(writer(i) for i in range(total_writers)))
         writer_done.set()
         await asyncio.wait_for(reader_task, timeout=10.0)
-        assert sorted(results) == list(range(1, total_writers + 1))
         assert observed_seqs == list(range(1, total_writers + 1))
     finally:
         await engine.dispose()
@@ -97,9 +95,10 @@ async def test_event_invalid_cursor_and_append_only_trigger(core_client, db_sess
     bad = await core_client.get("/api/events", headers={"Last-Event-ID": "abc"})
     assert bad.status_code == 422
 
-    ev = await events.append(db_session, "capture.updated", None, uuid.uuid4())
-    seq = ev.seq
+    await events.append(db_session, "capture.updated", None, uuid.uuid4())
     await db_session.commit()
+    seq = (await db_session.execute(text("SELECT MAX(seq) FROM event"))).scalar_one()
+    await db_session.rollback()
 
     with pytest.raises(DBAPIError):
         await db_session.execute(

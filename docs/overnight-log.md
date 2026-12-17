@@ -153,3 +153,10 @@ Decisions made while building without David present, and what was observed. Newe
 - **Stop** works for a video being made; "Continue" goes on from what was finished.
 - Two outdated test expectations turned GitHub red for one push (acc53f2); corrected in bb0fcbc. Every test run now has a database of its own.
 - **Not built, on purpose: "+ New playlist"** on the publish page (design 06). Creating a playlist would be a change on YouTube outside the approved upload; contract, upload code and the fake YouTube have nothing for it. Existing playlists can be chosen. Needs a decision by David and an ADR if wanted.
+
+### 12:20, midday
+
+- **The renderer spoiled good scenes.** Planning the camera left every object as it stands at the end of the video, preview frames skipped through fades, and moving a table added its old position. The same scene code, unchanged, now shows the table, the row and the vector where it showed nothing. Also: every object has its time (`k.during`), half visible means darker, cards make room for each other, words on an object get a plate.
+- **A deadlock could lose an answer to a question card.** Two actions at the same moment could block each other in the database; one was ended. Found through a GitHub failure, reproduced in a test. Events are now written last, just before the commit.
+- **Scripts:** the four ideas are divided up before writing. Before, all four told the same story.
+- The word check no longer shows the name of an internal error class.

@@ -1,8 +1,9 @@
 // Label placement with leader lines and deterministic collision avoidance.
+import { mixHex } from "../shared/colors.js";
 import type { Palette, Rect, Vec3 } from "../shared/types.js";
 import { SAFE_AREA } from "../shared/types.js";
 import type { LabelRecord, OverlayItem } from "./overlay.js";
-import { fontString } from "./overlay-panels.js";
+import { fontString, readableOn } from "./overlay-panels.js";
 import { type Point2, pointInPoly, polygonRectArea } from "./polygon.js";
 import { clippedSegmentLength } from "./segment.js";
 
@@ -203,7 +204,17 @@ export function drawLabels(
         best = rect;
       }
     }
-    const color = palette.resolve(record.color);
+    // Words that must stand on an object get a dark plate, so they are readable on any colour.
+    const bg = palette.resolve("bg");
+    const onObject = geometryBlocks.some((g) => polygonRectArea(g.poly, best) > 0.5);
+    const color = onObject
+      ? readableOn(
+          mixHex(bg, palette.resolve(record.color), record.alpha),
+          bg,
+          record.alpha,
+          palette,
+        )
+      : palette.resolve(record.color);
     if (!opts.skipDraw) {
       ctx.save();
       ctx.globalAlpha = record.alpha;
@@ -237,6 +248,13 @@ export function drawLabels(
           }
         }
       }
+      if (onObject) {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.roundRect(best.x1 - 10, best.y1 - 8, width + 20, height + 16, 8);
+        ctx.fill();
+      }
       ctx.font = fontString(record.font, record.weight, record.size);
       ctx.textAlign = "left";
       ctx.textBaseline = "alphabetic";
@@ -247,11 +265,12 @@ export function drawLabels(
     const item: OverlayItem = {
       id: record.id,
       kind: "label",
+      bgColor: onObject ? bg : undefined,
       text: record.text,
       bounds: best,
       fontSize: record.size,
       color,
-      alpha: record.alpha,
+      alpha: onObject ? 1 : record.alpha,
       anchor: { x: anchor.x, y: anchor.y },
     };
     items.push(item);

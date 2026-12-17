@@ -301,6 +301,11 @@ export interface FitCameraOptions {
   dynamic?: boolean;
 }
 
+/** Every drawing handle: boxes, rows and their slabs, cells, arrows, cards, labels. */
+export interface Showable {
+  setVisible(visible: boolean): unknown;
+}
+
 /** Anything a shot can show: drawn objects, their parts, and cards. */
 export type ShotTarget = FitTarget | CardHandle;
 export interface ShotOptions {
@@ -338,6 +343,11 @@ export interface SceneKit {
   panel(options: PanelOptions): PanelHandle;
   bars(options: BarsOptions): BarsHandle;
   fitCamera(targets: FitTarget | FitTarget[], options?: FitCameraOptions): void;
+  /**
+   * These things are there from one moment to another (null: to the end) and nowhere else in time.
+   * Give every object that is not there from the first to the last second its time.
+   */
+  during(from: number, until: number | null, ...things: Showable[]): void;
   /** Camera moves: from each moment on, what fills the picture. Use this or fitCamera, not both. */
   shots(shots: ShotOptions[]): void;
 

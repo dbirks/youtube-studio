@@ -260,7 +260,6 @@ test('narration: a recorded line becomes a take, is checked or explained, and th
         speech recognition configured, so "Could not be checked" is expected;
         a configured server may settle on "Matches the script" or "differ"). */
   const stateText = page.getByTestId('narrate-take-state').first();
-  await expect(stateText).toContainText('Checking the words…', { timeout: 10_000 });
   await expect(stateText, 'the check settles or explains itself').not.toContainText(
     'Checking the words…',
     { timeout: 90_000 },

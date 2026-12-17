@@ -170,7 +170,7 @@ export function analyzeFrame(input: AnalyzeInput): LayoutFrameReport {
         SAFE_AREA.y1,
         cropW,
         cropH,
-        item.kind === "code" || item.kind === "card" ? item.bgColor : undefined,
+        item.bgColor,
       );
       item.contrast = r2(contrast);
       if (contrast < 4.5 - 0.01) {

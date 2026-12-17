@@ -230,7 +230,7 @@ export function buildCells(ctx: KitContext, options: CellsOptions): CellsHandleI
     },
     setPosition(a: number | Vec3, b?: number, c?: number) {
       const [x, y, z] = resolvePosition(a, b, c);
-      group.position.set(x, y, z);
+      group.position.set(x - at[0], y - at[1], z - at[2]);
       return handle;
     },
     center(): Vec3 {

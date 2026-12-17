@@ -165,6 +165,10 @@ card.setPosition([1, 2, -1]).setText("row 7").setBg("lavender"); // also setColo
 // Camera: from each moment on, what fills the picture. Close on one thing, then back to show all. Frames itself;
 // cards count too and look larger in a close shot. Use this instead of k.fitCamera whenever the story has a focus.
 k.shots([{ at: 0, show: [card] }, { at: 1200, show: [box, card], move: 900, padding: 0.08 }]);
+// What is there when: from one moment to another (null: to the end). Give every object its time that is not always there.
+k.during(1200, null, box, label);
+// setPosition puts any object where `at: [x, y, z]` would have put it. The scene always runs forward, frame by frame:
+// what one moment sets stays until another changes it, in a preview as in the video.
 // Opacity below 1 means darker, never see-through; below 0.06 the thing is gone. Cards keep inside the picture, move
 // aside for each other, and get a readable text colour by themselves.
 k.text({ at: [90, 120], text: "title", size: 36, color: "text", font: "sans", weight: 600, align: "left", alpha: 1, opacity: 1, visible: true })

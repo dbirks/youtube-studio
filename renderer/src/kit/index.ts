@@ -48,6 +48,7 @@ export type {
   SceneUpdate,
   ShotOptions,
   ShotTarget,
+  Showable,
   TableHandle,
   TableOptions,
   TextHandle,

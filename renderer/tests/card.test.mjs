@@ -98,3 +98,69 @@ test("cards stay in the picture and do not cover each other", async () => {
   );
   assert.deepEqual(result.layout_problems, []);
 });
+
+test("a thing is there only during its time, whatever the scene sets", async () => {
+  const result = await render(
+    "card-during",
+    `  const early = k.card({ at: [0, 3, 0], text: "early" });
+  const late = k.card({ at: [0, 4, 0], text: "late" });
+  k.during(0, 900, early);
+  k.during(1200, null, late);
+  k.shots([{ at: 0, show: [box] }]);
+  return (ms) => { late.setVisible(true); early.setPosition([0, 3 + ms / 4000, 0]); late.setPosition([0, 3 + ms / 4000, 0]); };`,
+  );
+  assert.deepEqual(result.layout_problems, []);
+  const report = JSON.parse(
+    fs.readFileSync(path.join(root, "out/tests/card-spool/out/card-during/report.json"), "utf8"),
+  );
+  for (const frame of report.problem_frames) {
+    const words = frame.items.map((i) => i.text).filter((t) => t === "early" || t === "late");
+    const want = frame.t_ms < 900 ? ["early"] : frame.t_ms < 1200 ? [] : ["late"];
+    assert.deepEqual(words, want, `at ${frame.t_ms} ms`);
+  }
+});
+
+test("a label that has to stand on an object gets a plate and stays readable", async () => {
+  const result = await render(
+    "label-plate",
+    `  const bright = k.box({ at: [0, 2, 0], size: [3, 3, 3], color: "lavender" });
+  const on = k.label({ at: () => bright.center(), text: "Princess", size: 38, color: "lavender", locked: true });
+  k.shots([{ at: 0, show: [bright] }]);
+  return (ms) => { bright.setPosition([0, 2 + ms / 8000, 0]); on.setVisible(true); };`,
+  );
+  assert.deepEqual(
+    result.layout_problems.filter((p) => p.code === "contrast_below_4_5"),
+    [],
+  );
+});
+
+test("a thing faded out at the end is there before, and every object goes where it is told", async () => {
+  const result = await render(
+    "card-state",
+    `  const cells = k.cells({ at: [3, 0, 0], rows: 2, cols: 2, color: "accent" });
+  const rows = k.rows({ at: [3, 0, 0], count: 3 });
+  const table = k.table({ at: [3, 0, 0], rows: 2, cols: 2 });
+  for (const thing of [cells, rows, table]) {
+    const before = thing.center();
+    thing.setPosition([3, 0, 0]);
+    const after = thing.center();
+    if (Math.hypot(...before.map((v, i) => v - after[i])) > 1e-6) throw new Error("moved");
+  }
+  const word = k.card({ at: [0, 3, 0], text: "here" });
+  k.shots([{ at: 0, show: [box] }, { at: 900, show: [box, cells] }]);
+  return (ms) => {
+    box.setPosition([ms / 4000, 0, 0]);
+    if (ms >= 1500) word.setOpacity(0); // never set back: the scene relies on running forward
+  };`,
+  );
+  assert.equal(result.state, "done", JSON.stringify(result.error));
+  const report = JSON.parse(
+    fs.readFileSync(path.join(root, "out/tests/card-spool/out/card-state/report.json"), "utf8"),
+  );
+  const early = report.problem_frames.filter((f) => f.t_ms < 1400);
+  for (const frame of early)
+    assert.ok(
+      frame.items.some((i) => i.text === "here"),
+      `${frame.t_ms}`,
+    );
+});

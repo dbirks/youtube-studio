@@ -24,7 +24,7 @@ import type { ArrowObstacle, GeometryBlock } from "./overlay-labels.js";
 import { convexHull, type Point2 } from "./polygon.js";
 import { createResources, type Resources } from "./resources.js";
 import { buildBars, buildRows, buildTable } from "./shapes.js";
-import { type CardSize, createShots, type ShotDirector } from "./shots.js";
+import { type CardSize, createShots, type ShotDirector, type ShotPlan } from "./shots.js";
 import type {
   ArrowHandle,
   ArrowOptions,
@@ -50,6 +50,7 @@ import type {
   SceneKitOptions,
   SceneUpdate,
   ShotOptions,
+  Showable,
   TableHandle,
   TableOptions,
   TextHandle,
@@ -61,6 +62,9 @@ export interface KitRuntime {
   beginFrame(tMs: number): OverlayItem[] | null;
   applyCamera(): void;
   usesShots(): boolean;
+  /** Plan the camera; spends this kit, so the frames come from a fresh one. */
+  planShots(): ShotPlan | null;
+  useShotPlan(plan: ShotPlan): void;
   /** Fingerprint of overlay registry state, for identical-frame skipping. */
   hashOverlayState(): string;
   drawOverlay(
@@ -227,9 +231,34 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     fitter.refit();
   }
 
+  const lifetimes: { thing: Showable; from: number; until: number }[] = [];
+
+  /** Run the scene for a moment. A thing with lifetimes is there only within one of them. */
   function seek(tMs: number): void {
     ctx.currentT = tMs;
+    const there = new Map<Showable, boolean>();
+    for (const l of lifetimes) {
+      there.set(l.thing, there.get(l.thing) || (tMs >= l.from && tMs < l.until));
+    }
+    for (const [thing, now] of there) thing.setVisible(now);
     update(tMs);
+    for (const [thing, now] of there) if (!now) thing.setVisible(false);
+  }
+
+  const frameMs = 1000 / options.fps;
+  let played: number | null = null;
+
+  /**
+   * Go to a moment the way the finished video gets there: frame by frame. A scene that leaves
+   * something as it was ("fade out" only while fading) then looks the same in a preview of a
+   * few frames, in a part rendered by another browser, and in the whole video.
+   */
+  function play(tMs: number): void {
+    const from = played === null ? 0 : Math.floor(played / frameMs + 1e-6) + 1;
+    const last = Math.ceil(tMs / frameMs - 1e-6);
+    for (let f = from; f < last; f++) seek(f * frameMs);
+    seek(tMs);
+    played = tMs;
   }
 
   const fitCamera = (targets: FitTarget | FitTarget[], opts: FitCameraOptions = {}): void => {
@@ -318,6 +347,11 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       return buildBars(ctx, barsOptions);
     },
     fitCamera,
+    during(from: number, until: number | null, ...things: Showable[]): void {
+      for (const thing of things.flat() as Showable[]) {
+        lifetimes.push({ thing, from, until: until ?? Number.POSITIVE_INFINITY });
+      }
+    },
     shots(shots: ShotOptions[]): void {
       director = createShots(
         shots,
@@ -325,7 +359,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
         options.width,
         options.height,
         options.duration_ms,
-        seek,
+        play,
         cardSize,
       );
     },
@@ -384,13 +418,14 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       update = next;
     },
     beginFrame(tMs: number): OverlayItem[] | null {
-      ctx.currentT = tMs;
-      update(tMs);
+      play(tMs);
       applyCamera();
       return null;
     },
     applyCamera,
     usesShots: () => director !== null,
+    planShots: () => director?.plan() ?? null,
+    useShotPlan: (plan) => director?.use(plan),
     project(p: Vec3): { x: number; y: number } {
       return projectPoint(p);
     },

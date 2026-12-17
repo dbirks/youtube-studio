@@ -533,7 +533,9 @@ class NarrationCheckRunner:
                 if permanent or attempts >= self.max_attempts:
                     take.check_state = "failed"
                     take.state = "failed"
-                    take.problem = f"the word check could not finish: {message}"
+                    # The owner reads this: the cause, without the name of the exception class.
+                    reason = str(exc)[:500] or "speech recognition did not answer"
+                    take.problem = f"the word check could not finish: {reason}"
                     rev = await session.get(Revision, take.revision_id)
                     project_id = rev.project_id if rev is not None else None
                     await events.append(session, "narration.updated", project_id, take.revision_id)

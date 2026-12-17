@@ -4,10 +4,12 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 
 import psycopg
 from fastapi import Request
-from sqlalchemy import select, text
+from sqlalchemy import Connection, Engine, insert, select, text
+from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from studio.core.models import EVENT_NAMES, Event
@@ -21,38 +23,56 @@ EVENT_CHANNEL = "studio_events"
 _BATCH_SIZE = 500
 
 
+_PENDING = "studio_pending_events"
+
+
+def record(conn: Connection, name: str, project_id: uuid.UUID | None, entity_id: uuid.UUID) -> None:
+    """Report *name* when *conn*'s transaction commits; a rollback reports nothing.
+
+    Numbering takes one lock shared by all writers. Taken in the middle of a transaction it
+    deadlocks with rows another writer holds, so events are numbered last, just before commit.
+    """
+    if name not in EVENT_NAMES:
+        raise ValueError(f"unsupported event name: {name}")
+    conn.info.setdefault(_PENDING, []).append(
+        {
+            "name": name,
+            "project_id": project_id,
+            "entity_id": entity_id,
+            "created_at": datetime.now(UTC),
+        }
+    )
+
+
+@sa_event.listens_for(Engine, "commit")
+def _write_pending(conn: Connection) -> None:
+    """Give the transaction's events gapless numbers: a higher one is never visible first."""
+    pending = conn.info.pop(_PENDING, None)
+    if not pending:
+        return
+    conn.execute(text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": EVENT_SEQ_LOCK_ID})
+    last = int(conn.execute(text("SELECT COALESCE(MAX(seq), 0) FROM event")).scalar_one())
+    rows = [{"seq": last + n, **row} for n, row in enumerate(pending, start=1)]
+    conn.execute(insert(Event), rows)
+    conn.execute(
+        text("SELECT pg_notify(:channel, :payload)"),
+        {"channel": EVENT_CHANNEL, "payload": str(rows[-1]["seq"])},
+    )
+
+
+@sa_event.listens_for(Engine, "rollback")
+def _drop_pending(conn: Connection) -> None:
+    conn.info.pop(_PENDING, None)
+
+
 async def append(
     session: AsyncSession,
     name: str,
     project_id: uuid.UUID | None,
     entity_id: uuid.UUID,
-) -> Event:
-    """Append an event inside the caller's transaction with gapless monotonic seq.
-
-    Takes a transaction-level advisory lock so concurrent writers serialize and a
-    higher seq never becomes visible to readers before a lower seq commits.
-    """
-    if name not in EVENT_NAMES:
-        raise ValueError(f"unsupported event name: {name}")
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:lock_id)"),
-        {"lock_id": EVENT_SEQ_LOCK_ID},
-    )
-    max_seq = (await session.execute(text("SELECT COALESCE(MAX(seq), 0) FROM event"))).scalar_one()
-    next_seq = int(max_seq) + 1
-    row = Event(
-        seq=next_seq,
-        name=name,
-        project_id=project_id,
-        entity_id=entity_id,
-    )
-    session.add(row)
-    await session.flush()
-    await session.execute(
-        text("SELECT pg_notify(:channel, :payload)"),
-        {"channel": EVENT_CHANNEL, "payload": str(next_seq)},
-    )
-    return row
+) -> None:
+    """Report an event with the caller's transaction (see :func:`record`)."""
+    record((await session.connection()).sync_connection, name, project_id, entity_id)
 
 
 def format_sse_event(ev: Event) -> str:

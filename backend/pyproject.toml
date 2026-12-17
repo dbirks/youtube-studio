@@ -39,6 +39,9 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
+# Rendered test videos are large: keep only those of failed tests, of the last run.
+tmp_path_retention_count = 1
+tmp_path_retention_policy = "failed"
 markers = [
     "live: calls the real inference endpoint (needs LLMC_API_KEY and network); deselected with -m 'not live'",
 ]

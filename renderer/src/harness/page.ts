@@ -134,18 +134,17 @@ async function boot(): Promise<void> {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setClearColor(new THREE.Color(palette.resolve("bg")), 1);
 
-  const created = createKit({
-    width: WIDTH,
-    height: HEIGHT,
-    fps: FPS,
-    duration_ms: job.duration_ms,
-    seed: job.seed,
-    palette,
-    markers: job.markers ?? {},
-    cues: job.cues ?? [],
-  });
-  const kit: SceneKit = created.kit;
-  const runtime = created.runtime;
+  const newKit = () =>
+    createKit({
+      width: WIDTH,
+      height: HEIGHT,
+      fps: FPS,
+      duration_ms: job.duration_ms,
+      seed: job.seed,
+      palette,
+      markers: job.markers ?? {},
+      cues: job.cues ?? [],
+    });
 
   (globalThis as unknown as { defineScene: typeof kitDefineScene }).defineScene = kitDefineScene;
   const sceneSpecifier = "/scene/scene.js";
@@ -156,18 +155,35 @@ async function boot(): Promise<void> {
       "scene contract error: scene.ts must export default defineScene((k) => { ...; return (t) => { ... } })",
     );
   }
-  let update: SceneUpdate;
-  try {
-    update = definition.build(kit);
-  } catch (err) {
-    throw new Error(`scene build error: ${errorMessage(err)}`);
+  function build(kit: SceneKit): SceneUpdate {
+    let update: SceneUpdate;
+    try {
+      update = (definition as SceneDefinition).build(kit);
+    } catch (err) {
+      throw new Error(`scene build error: ${errorMessage(err)}`);
+    }
+    if (typeof update !== "function") {
+      throw new Error(
+        "scene contract error: defineScene callback must return an update(t_ms) function",
+      );
+    }
+    return update;
   }
-  if (typeof update !== "function") {
-    throw new Error(
-      "scene contract error: defineScene callback must return an update(t_ms) function",
-    );
+  let { kit, runtime } = newKit();
+  runtime.setUpdate(build(kit));
+  if (runtime.usesShots()) {
+    // Planning the camera runs the scene to its end, so the frames come from a fresh copy.
+    let plan: ReturnType<typeof runtime.planShots>;
+    try {
+      plan = runtime.planShots();
+    } catch (err) {
+      throw new Error(`scene runtime error while planning the camera: ${errorMessage(err)}`);
+    }
+    runtime.dispose();
+    ({ kit, runtime } = newKit());
+    runtime.setUpdate(build(kit));
+    if (plan) runtime.useShotPlan(plan);
   }
-  runtime.setUpdate(update);
 
   const baseCanvas = mkCanvas(WIDTH, HEIGHT);
   const baseCtx = readContext2d(baseCanvas, "base");
@@ -496,7 +512,7 @@ async function boot(): Promise<void> {
     },
     dispose(): void {
       renderer.dispose();
-      created.dispose();
+      runtime.dispose();
       state = null;
     },
   };

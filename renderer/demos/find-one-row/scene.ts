@@ -58,6 +58,12 @@ export default defineScene((k) => {
     back: k.marker("back"),
     note: k.marker("note"),
   };
+  // What is there when: nothing stands in the picture before its sentence or after its use.
+  k.during(t.scan, t.list - 300, count);
+  k.during(t.note + 900, null, count);
+  k.during(t.list + 500, null, list);
+  k.during(t.note, null, note);
+
   // The camera shows what the sentence is about, as large as it fits: first the word at the top
   // of the table, then the whole table being read, then both, then the list being halved.
   k.shots([
@@ -136,11 +142,10 @@ export default defineScene((k) => {
 
     // The only number on screen is the one the picture is counting right now.
     const read = Math.round(pass * 10_000_000);
-    count.setVisible(scanning || found > 0);
     count.setText(found > 0 ? "1 row read" : `${read.toLocaleString("en-US")} rows read`);
     count.setPosition([tower[0] + 1.6, -1.3, tower[2] + 1.6]);
 
     const p = span(t.note, 900);
-    note.setVisible(p > 0).setProgress(p);
+    note.setProgress(p);
   };
 });

@@ -46,7 +46,16 @@ export interface CardSize {
   halfH: number;
 }
 
+/** What a shot needs to be shown; worked out once, on a copy of the scene. */
+export interface ShotPlan {
+  views: View[];
+  widest: number;
+}
+
 export interface ShotDirector {
+  /** Run the scene through to see where things are. Leaves it as it stands at the end. */
+  plan(): ShotPlan;
+  use(plan: ShotPlan): void;
   /** Place the camera for this moment; returns how much larger cards are drawn. */
   apply(tMs: number): number;
 }
@@ -160,11 +169,15 @@ export function createShots(
   }
 
   return {
+    plan(): ShotPlan {
+      return { views: prepare(), widest };
+    },
+    use(plan: ShotPlan): void {
+      views = plan.views;
+      widest = plan.widest;
+    },
     apply(tMs: number): number {
-      if (views === null) {
-        views = prepare();
-        seek(tMs);
-      }
+      if (views === null) throw new Error("the camera shots were not planned");
       const view = viewAt(tMs, views);
       const dx = ((FRAME.x1 + FRAME.x2) / 2 - width / 2) / view.scale;
       const dy = ((FRAME.y1 + FRAME.y2) / 2 - height / 2) / view.scale;

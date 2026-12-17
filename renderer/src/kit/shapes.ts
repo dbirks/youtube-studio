@@ -79,7 +79,7 @@ export function buildRows(ctx: KitContext, options: RowsOptions): RowsHandleImpl
     },
     setPosition(a: number | Vec3, b?: number, c?: number) {
       const [x, y, z] = resolvePosition(a, b, c);
-      group.position.set(x, y, z);
+      group.position.set(x - at[0], y - at[1], z - at[2]);
       return handle;
     },
     center() {
@@ -173,7 +173,7 @@ export function buildTable(ctx: KitContext, options: TableOptions): TableHandle 
     },
     setPosition(a: number | Vec3, b?: number, c?: number) {
       const [x, y, z] = resolvePosition(a, b, c);
-      group.position.set(x, y, z);
+      group.position.set(x - at[0], y - at[1], z - at[2]);
       return handle;
     },
     center() {

@@ -81,7 +81,7 @@ export function drawTexts(
 /** Cards: a plate with text, centred on a projected world point, drawn over the 3D scene. */
 
 /** The wanted text colour, or the palette's ink or text colour when that could not be read. */
-function readableOn(color: string, bg: string, alpha: number, palette: Palette): string {
+export function readableOn(color: string, bg: string, alpha: number, palette: Palette): string {
   const on = (c: string) => contrastRatio(hexToRgb(c), hexToRgb(bg));
   if (alpha < 0.5 || on(color) >= 4.5) return color;
   const ink = palette.resolve("ink");

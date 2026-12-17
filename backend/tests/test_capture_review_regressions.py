@@ -737,7 +737,13 @@ async def test_f11_diskfull_put_and_cancellations(client, app, database_url, tmp
     cap5d_http = await create_capture(client)
     await put_chunk(client, cap5d_http["id"], 0, w5, duration_ms=5000, speech_ms=5000)
     fin_req = asyncio.create_task(finalize(client, cap5d_http["id"], last_seq=0))
-    await asyncio.sleep(0.05)
+    # Cancel once the server has taken the request on, however long that takes on a busy machine.
+    started = time.monotonic() + 15
+    while time.monotonic() < started:
+        now = (await client.get(f"/api/captures/{cap5d_http['id']}")).json()
+        if now["state"] != "recording":
+            break
+        await asyncio.sleep(0.01)
     fin_req.cancel()
     try:
         await fin_req
