@@ -104,3 +104,8 @@ Decisions made while building without David present, and what was observed. Newe
 ## 02:55
 - GitHub run 50001116302 on 0dd77bc: backend, frontend, renderer and image builds all pass. Both images are on GHCR and refused without a login (403), so they are private.
 - The first two real scripts are correct but do not teach: no explanation of an n-gram, exact nine-digit numbers read aloud, an opening question that is never answered. Follow-up brief: script-quality (one example, at most 4 rounded spoken numbers, a cold reader that must explain it back).
+
+## 03:10
+- Compared 12 of 14 screens with the designs on the real server: close. Faults that sample data had hidden are in the brief ui-truth ("undefined · 0:31" in Guidance, a card that cannot be shown, black boxes for missing video files, the phone review panel).
+- Publishing endpoints exist. Review found three faults before commit: "approve again" queued nothing, a change could slip in between claim and upload, and an interrupted upload was retried without pause. Sent back with tests first.
+- "Engram" and "n-gram" sound the same when spoken; scripts must show one of them instead of saying it.
