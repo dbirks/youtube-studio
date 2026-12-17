@@ -33,3 +33,4 @@ Decisions made while building without David present, and what was observed. Newe
   x 35 layers. Benefit numbers are not rechecked yet; the fact-check covers them.
 - **YouTube API research merged (docs only, the API was never called).** The publisher must always send an explicit privacy value, must never schedule in the past,
   and must never re-upload by itself when the outcome is unknown.
+- **Frontend foundation merged:** 30 unit and 36 browser checks pass on rerun; shell compared by eye with the Home design at 1440x900 and 390x844. Screens are still stubs.

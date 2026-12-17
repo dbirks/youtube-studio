@@ -1,0 +1,46 @@
+/*
+ * Design tokens — taken verbatim from design/handoff/README.md ("Visual
+ * system", A · Editing bay). No raw hex anywhere else in the app; every
+ * colour in components must reference one of these custom properties.
+ */
+:root {
+  /* colour */
+  --bg: #0e0f12;
+  --panel: #121418;
+  --surface: #16181d;
+  --raised: #1d2027;
+  --line: #23262e;
+  --line-strong: #343842;
+  --text: #ecedef;
+  --text-2: #c9ccd3;
+  --muted: #9ea2ac;
+  --label: #8b8f99;
+  --record: #ff6a3d;
+  --on-record: #1a0a04;
+  --running: #7fb2ff;
+  --info: #a9c8ff;
+  --needs-you: #ffb08f;
+  --ok: #9fd9b1;
+  --ok-border: #4e8a62;
+  --ok-bg: #16301f;
+  --assumed: #f2c98a;
+  --assumed-border: #8a6a3a;
+  --warn-bg: #2a2214;
+  --warn-border: #6b5225;
+  --warn-title: #f7ddb0;
+  --warn-body: #e6cfa6;
+
+  /* type */
+  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", monospace;
+
+  /* shape and layout */
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-chip: 999px;
+  --header-height: 56px;
+  --side-width: 240px;
+  --panel-width: 380px;
+  --focus-ring: 2px solid var(--text);
+  --focus-offset: 2px;
+}

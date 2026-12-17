@@ -1,0 +1,272 @@
+/* Component styles. All colours reference tokens from styles/tokens.css. */
+
+/* Button */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  font-family: var(--font-sans);
+  white-space: nowrap;
+  padding: 0 16px;
+}
+.btn--sm {
+  height: 36px;
+  font-size: 13px;
+  padding: 0 14px;
+}
+.btn--md {
+  height: 40px;
+  font-size: 14px;
+}
+.btn--lg {
+  height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.btn--primary {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+  font-weight: 600;
+}
+.btn--secondary {
+  background: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.btn--quiet {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+.btn--quiet:hover {
+  color: var(--text-2);
+}
+
+/* Icon button */
+.icon-btn {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-2);
+  padding: 0;
+}
+.icon-btn:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+/* Card */
+.card {
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 18px;
+}
+.card--emphasised {
+  border-color: var(--line-strong);
+}
+
+/* Chip */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-chip);
+  border: 1px solid transparent;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 13px;
+}
+button.chip:hover {
+  color: var(--text-2);
+}
+.chip--dashed {
+  background: transparent;
+  border: 1px dashed var(--line-strong);
+}
+
+/* Tag */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-chip);
+  border: 1px solid transparent;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.tag--source {
+  color: var(--ok);
+  border-color: var(--ok-border);
+  background: var(--ok-bg);
+}
+.tag--assumed {
+  color: var(--assumed);
+  border-color: var(--assumed-border);
+  background: transparent;
+}
+
+/* Section label */
+.section-label {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--label);
+}
+
+/* Progress bar */
+.progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.progress__fill {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--running);
+}
+.progress__fill--indeterminate {
+  width: 40%;
+  animation: progress-slide 1.4s ease-in-out infinite;
+}
+@keyframes progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+/* Banner (warn) */
+.banner {
+  border-radius: var(--radius-control);
+  border: 1px solid;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.banner--warn {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+}
+.banner__title {
+  color: var(--warn-title);
+  font-size: 14px;
+  font-weight: 600;
+}
+.banner__body {
+  color: var(--warn-body);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.banner__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+/* Mic button */
+.mic {
+  border: 0;
+  border-radius: 50%;
+  background: var(--record);
+  color: var(--on-record);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 0;
+}
+.mic--56 {
+  width: 56px;
+  height: 56px;
+}
+.mic--64 {
+  width: 64px;
+  height: 64px;
+}
+.mic--80 {
+  width: 80px;
+  height: 80px;
+}
+.mic--recording {
+  animation: mic-pulse 1.6s ease-in-out infinite;
+}
+@keyframes mic-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--record);
+  }
+  50% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+
+/* Sheet (phone pull-up) */
+.sheet__backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  z-index: 40;
+}
+.sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 41;
+  background: var(--panel);
+  border-top: 1px solid var(--line-strong);
+  border-radius: 16px 16px 0 0;
+  padding: 8px 16px 24px;
+  max-height: 80vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sheet:focus {
+  outline: none;
+}
+.sheet__handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-strong);
+  margin: 4px auto 0;
+  flex: none;
+}
+.sheet__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sheet__title {
+  font-size: 17px;
+  font-weight: 600;
+}
+.sheet__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
