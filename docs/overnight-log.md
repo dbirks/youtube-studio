@@ -14,3 +14,6 @@ Decisions made while building without David present, and what was observed. Newe
   `kitten-asr-medium` heard "engram".
 - **Working choice:** words checked with Qwen ASR, timing from Nemotron words aligned to the approved script. To be tested properly.
 - **Tooling (David):** uv, pnpm, React + TypeScript + Vite, Biome for linting, Postgres in a container.
+- **Capture backend, first review:** 32 tests passed on rerun, but reading the code found audio-loss risks the tests missed (overlapping
+  finalize, chunks arriving during joining, permanent gaps blocking a note, undeleted PCM). Sent back for fixes; not merged yet.
+- **Sending with gaps:** if chunks are permanently lost, David can still send the rest, after being told what is missing.
