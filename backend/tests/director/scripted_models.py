@@ -750,6 +750,183 @@ def make_scripted_model_factory(scenario: str = "happy"):
                     ]
                 )
 
+            if role_hint == "explain_draft":
+                return ModelResponse(
+                    parts=[
+                        TextPart(
+                            "Think of a dictionary that only remembers the last few "
+                            "words you read. The paper says models store per-layer token "
+                            "embeddings in an external lookup table. DeepSeek uses an "
+                            "n-gram table indexed by local token hashes across layers. "
+                            "Each lookup retrieves 256 dimensions per layer before "
+                            "residual projection, so the layers do not have to rebuild "
+                            "the same phrase memory again and again."
+                        )
+                    ]
+                )
+
+            if role_hint == "explain_pick":
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            tool_name,
+                            {
+                                "chosen": 1,
+                                "faults": [
+                                    {
+                                        "kind": "unexplained",
+                                        "quote": "residual projection",
+                                        "correction": "Say what happens to the row.",
+                                    }
+                                ],
+                            },
+                        )
+                    ]
+                )
+
+            if role_hint == "explain_rewrite":
+                return ModelResponse(
+                    parts=[
+                        TextPart(
+                            "A language model reads tokens and passes them through a "
+                            "stack of layers. The paper says models also store per-layer "
+                            "token embeddings in an external lookup table. DeepSeek uses "
+                            "an n-gram table indexed by local token hashes across "
+                            "layers. Each lookup retrieves 256 dimensions per layer, so "
+                            "a layer can read a stored phrase vector instead of "
+                            "rebuilding it. That is the whole trade: storage for depth."
+                        )
+                    ]
+                )
+
+            if role_hint == "explain_spec":
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            tool_name,
+                            {
+                                "mental_object": {
+                                    "summary": (
+                                        "The table stores per-layer token embeddings, "
+                                        "and each lookup retrieves 256 dimensions per "
+                                        "layer before residual projection."
+                                    ),
+                                    "mechanism": (
+                                        "Local token hashes index the table and the "
+                                        "retrieved row enters the layer's stream."
+                                    ),
+                                    "picture": (
+                                        "A stack of layers with a table beside it; "
+                                        "hashes point at rows."
+                                    ),
+                                    "maps_to": ["Hash index -> table row"],
+                                    "breaks_at": ["Rows run out when keys collide"],
+                                    "viewer_can_predict": ["Which layers receive a stored row"],
+                                },
+                                "summary_reply": (
+                                    "The table stores per-layer token embeddings; "
+                                    "lookups retrieve 256 dimensions per layer. The "
+                                    "source text does not say how often collisions "
+                                    "happen, so that part is not certain."
+                                ),
+                            },
+                        )
+                    ]
+                )
+
+            if role_hint == "explain_divide":
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            tool_name,
+                            {
+                                "ideas": [
+                                    {
+                                        "idea": (
+                                            "After this the viewer understands why the "
+                                            "table exists beside the layers."
+                                        ),
+                                        "claim_ids": ["C1"],
+                                        "question": "What is stored?",
+                                    },
+                                    {
+                                        "idea": (
+                                            "After this the viewer understands why a "
+                                            "hash picks the row."
+                                        ),
+                                        "claim_ids": ["C2"],
+                                        "question": "How is a row found?",
+                                    },
+                                    {
+                                        "idea": (
+                                            "After this the viewer understands what the "
+                                            "retrieved row does to the layer."
+                                        ),
+                                        "claim_ids": ["C3"],
+                                        "question": "What enters the layer?",
+                                    },
+                                    {
+                                        "idea": (
+                                            "After this the viewer understands the trade "
+                                            "of storage for depth."
+                                        ),
+                                        "claim_ids": ["C1", "C3"],
+                                        "question": "Why is it worth it?",
+                                    },
+                                ]
+                            },
+                        )
+                    ]
+                )
+
+            if role_hint == "explain_treatment":
+                state["treatment_calls"] = state.get("treatment_calls", 0) + 1
+                n = state["treatment_calls"]
+                # Four distinct treatments; no numbers or names beyond the
+                # claims and sources, so the grounding checks stay quiet.
+                variants = [
+                    {
+                        "title": "Shelf Beside the Stack",
+                        "mental_model": "The table holds the phrase memory.",
+                        "spatial_representation": "Rows stand beside the layer stack.",
+                        "what_moves_and_why": "The retrieved row moves in.",
+                        "where_it_breaks": "Collisions mix phrases.",
+                        "viewer_can_predict": "Which layer reads a row.",
+                    },
+                    {
+                        "title": "Hash Points the Way",
+                        "mental_model": "The hash is a signpost to a stored row.",
+                        "spatial_representation": "A finger points from hash to row.",
+                        "what_moves_and_why": "Pointing picks one stored row.",
+                        "where_it_breaks": "Two phrases can share a signpost.",
+                        "viewer_can_predict": "Which phrase finds which row.",
+                    },
+                    {
+                        "title": "Storage Buys Depth",
+                        "mental_model": "Storing phrase vectors trades space for speed.",
+                        "spatial_representation": "A ledger of stored rows beside compute.",
+                        "what_moves_and_why": "Reading the ledger skips rebuilding.",
+                        "where_it_breaks": "Host bandwidth saturates under load.",
+                        "viewer_can_predict": "Where lookups outpace compute.",
+                    },
+                    {
+                        "title": "Row Joins the Stream",
+                        "mental_model": "The stored row joins the residual stream.",
+                        "spatial_representation": "A side channel feeds the layer.",
+                        "what_moves_and_why": "The row slides into the layer input.",
+                        "where_it_breaks": "Prefetch falls behind across layers.",
+                        "viewer_can_predict": "When the layer waits for a row.",
+                    },
+                ]
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            tool_name,
+                            {"treatment": variants[(n - 1) % len(variants)]},
+                        )
+                    ]
+                )
+
             if role_hint == "distinctness_judge":
                 state["judge_calls"] += 1
                 if scenario == "dedup_treatments" and state["judge_calls"] == 1:

@@ -694,3 +694,13 @@ def test_strip_owner_note_echo_removes_verbatim_note_sentences():
     assert "spec sheet" not in cleaned
     assert "I'd like" not in cleaned
     assert "ModelX hashes keys across 16 heads." in cleaned
+
+
+def test_check_claim_source_model_match_ignores_utf8_and_dtype_tags():
+    ok, reason = check_claim_source_model_match(
+        "ModelX hashes keys across heads.",
+        "# a partial UTF-8 byte token in fp8",
+        "https://huggingface.co/org/ModelX/raw/main/engram.py",
+    )
+    assert ok is True
+    assert reason is None

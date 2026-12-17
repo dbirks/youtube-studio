@@ -17,6 +17,8 @@ from studio.config import Settings
 from studio.director import hooks
 from studio.director.agents import ModelRepairFailed, run_director_plan, run_round_review
 from studio.director.agents_explore import (
+    StatementClaimCheckOut,
+    SynthesisClaims,
     run_child_task_agent,
     run_distinctness_judge,
     run_explore_synthesis,
@@ -47,6 +49,7 @@ from studio.director.db_work import (
     update_run_state,
     update_task_progress,
 )
+from studio.director.explain import LegacyTeaching, run_explain_pipeline
 from studio.director.policy import (
     GrantRefused,
     authorize_depth,
@@ -67,7 +70,19 @@ from studio.director.policy import (
     validate_statement_claim_mapping,
     verify_calculation,
 )
-from studio.director.schemas import ClaimProposal, PlanTask, TreatmentSpec
+from studio.director.schemas import (
+    ClaimProposal,
+    DistinctnessJudgment,
+    EngineerComprehension,
+    ExploreBrief,
+    GroundingRepairOut,
+    MentalObjectGrade,
+    MentalObjectRewrite,
+    MentalObjectSpec,
+    PlanTask,
+    TreatmentReplacement,
+    TreatmentSpec,
+)
 from studio.director.tools import ChildToolDeps, fetch_repo_file_list, parse_repo_target
 from studio.research import wrap_untrusted
 
@@ -682,13 +697,37 @@ _UNCERTAINTY_GAP_RE = re.compile(
 )
 
 
-def _find_uncertainty_phrases(brief: Any) -> list[str]:
-    texts: list[str] = [brief.summary_reply or ""]
-    mo = brief.mental_object
-    texts.extend(
-        [mo.summary, mo.mechanism, mo.picture, *mo.maps_to, *mo.breaks_at, *mo.viewer_can_predict]
-    )
-    for tr in brief.treatments:
+def _uncertainty_hits_in(texts: list[str]) -> list[str]:
+    """Uncertainty phrases across claim texts and any legacy synthesis fields."""
+    hits: list[str] = []
+    seen: set[str] = set()
+    for blk in texts:
+        for m in _UNCERTAINTY_GAP_RE.finditer(blk or ""):
+            phrase = m.group(0).strip()
+            if phrase.lower() not in seen:
+                seen.add(phrase.lower())
+                hits.append(phrase)
+    return hits
+
+
+def _synthesis_texts(synth: SynthesisClaims) -> list[str]:
+    """Every text a synthesis payload carries: claims first, legacy fields after."""
+    texts = [c.text for c in synth.claims]
+    if synth.summary_reply:
+        texts.append(synth.summary_reply)
+    if synth.mental_object is not None:
+        mo = synth.mental_object
+        texts.extend(
+            [
+                mo.summary,
+                mo.mechanism,
+                mo.picture,
+                *mo.maps_to,
+                *mo.breaks_at,
+                *mo.viewer_can_predict,
+            ]
+        )
+    for tr in synth.treatments or []:
         texts.extend(
             [
                 tr.title,
@@ -699,15 +738,7 @@ def _find_uncertainty_phrases(brief: Any) -> list[str]:
                 tr.viewer_can_predict,
             ]
         )
-    hits: list[str] = []
-    seen: set[str] = set()
-    for blk in texts:
-        for m in _UNCERTAINTY_GAP_RE.finditer(blk or ""):
-            phrase = m.group(0).strip()
-            if phrase.lower() not in seen:
-                seen.add(phrase.lower())
-                hits.append(phrase)
-    return hits
+    return texts
 
 
 def _precheck_claims_in_memory(
@@ -990,18 +1021,185 @@ async def _run_targeted_open_questions_task(
     return deps.proposed_claims, note_lines, usage
 
 
-@DBOS.step(name="director.explore.synthesize", preemptible=True)
+def _models_for_steps() -> RuntimeModels:
+    """Runtime models for a step body; never passed through step arguments."""
+    models_cfg, _ = load_runtime_config(get_runtime_settings())
+    return models_cfg
+
+
+def _failure_ctx_for(run_id_str: str, project_id_str: str) -> dict[str, Any]:
+    return {
+        "database_url": get_runtime_settings().database_url,
+        "run_id": uuid.UUID(run_id_str),
+        "project_id": uuid.UUID(project_id_str),
+    }
+
+
+@DBOS.step(name="director.synthesize.claims", preemptible=True)
+async def _step_synth_claims(synth_prompt: str, run_id_str: str, project_id_str: str) -> str:
+    """The claims-only synthesis call, on its own durable step."""
+    models_cfg = await asyncio.to_thread(_models_for_steps)
+    out, usage = await run_explore_synthesis(
+        synth_prompt, models_cfg, failure_ctx=_failure_ctx_for(run_id_str, project_id_str)
+    )
+    return json.dumps({"output": out.model_dump(), "usage": usage})
+
+
+@DBOS.step(name="director.synthesize.targeted_questions", preemptible=True)
+async def _step_targeted_questions(payload_json: str) -> str:
+    p = json.loads(payload_json)
+    cfg = get_runtime_settings()
+    models_cfg = await asyncio.to_thread(_models_for_steps)
+    pid = uuid.UUID(p["project_id"])
+    sources = await asyncio.to_thread(_load_project_sources_sync, cfg.database_url, pid)
+    claims, notes, usage = await _run_targeted_open_questions_task(
+        cfg=cfg,
+        models_cfg=models_cfg,
+        pid=pid,
+        rid=uuid.UUID(p["run_id"]),
+        unanswered_questions=p["unanswered_questions"],
+        sources=sources,
+        failure_ctx=_failure_ctx_for(p["run_id"], p["project_id"]),
+    )
+    return json.dumps({"claims": claims, "notes": notes, "usage": usage})
+
+
+@DBOS.step(name="director.synthesize.mechanism_resolution", preemptible=True)
+async def _step_mechanism_resolution(payload_json: str) -> str:
+    p = json.loads(payload_json)
+    cfg = get_runtime_settings()
+    models_cfg = await asyncio.to_thread(_models_for_steps)
+    pid = uuid.UUID(p["project_id"])
+    sources = await asyncio.to_thread(_load_project_sources_sync, cfg.database_url, pid)
+    claims, notes, usage = await _run_mechanism_resolution_task(
+        cfg=cfg,
+        models_cfg=models_cfg,
+        pid=pid,
+        rid=uuid.UUID(p["run_id"]),
+        note=p["note"],
+        owner_questions=p["owner_questions"],
+        uncertainty_hits=p["uncertainty_hits"],
+        sources=sources,
+        failure_ctx=_failure_ctx_for(p["run_id"], p["project_id"]),
+    )
+    return json.dumps({"claims": claims, "notes": notes, "usage": usage})
+
+
+@DBOS.step(name="director.check.mo_reader", preemptible=True)
+async def _step_mo_reader(payload_json: str) -> str:
+    p = json.loads(payload_json)
+    models_cfg = await asyncio.to_thread(_models_for_steps)
+    out, usage = await run_mental_object_reader_test(
+        MentalObjectSpec.model_validate(p["mental_object"]),
+        models_cfg,
+        failure_ctx=_failure_ctx_for(p["run_id"], p["project_id"]),
+    )
+    return json.dumps({"output": out.model_dump(), "usage": usage})
+
+
+@DBOS.step(name="director.check.mo_grader", preemptible=True)
+async def _step_mo_grader(payload_json: str) -> str:
+    p = json.loads(payload_json)
+    models_cfg = await asyncio.to_thread(_models_for_steps)
+    out, usage = await run_mental_object_grader(
+        p["goal_text"],
+        p["owner_questions"],
+        [ClaimProposal.model_validate(c) for c in p["claims"]],
+        MentalObjectSpec.model_validate(p["mental_object"]),
+        EngineerComprehension.model_validate(p["comprehension"]),
+        models_cfg,
+        failure_ctx=_failure_ctx_for(p["run_id"], p["project_id"]),
+    )
+    return json.dumps({"output": out.model_dump(), "usage": usage})
+
+
+@DBOS.step(name="director.check.mo_rewrite", preemptible=True)
+async def _step_mo_rewrite(payload_json: str) -> str:
+    p = json.loads(payload_json)
+    models_cfg = await asyncio.to_thread(_models_for_steps)
+    out, usage = await run_rewrite_mental_object(
+        p["goal_text"],
+        p["owner_questions"],
+        [ClaimProposal.model_validate(c) for c in p["claims"]],
+        MentalObjectSpec.model_validate(p["mental_object"]),
+        MentalObjectGrade.model_validate(p["grade"]),
+        p["evidence_context"],
+        models_cfg,
+        failure_ctx=_failure_ctx_for(p["run_id"], p["project_id"]),
+    )
+    return json.dumps({"output": out.model_dump(), "usage": usage})
+
+
+@DBOS.step(name="director.check.distinctness", preemptible=True)
+async def _step_distinctness(payload_json: str) -> str:
+    p = json.loads(payload_json)
+    models_cfg = await asyncio.to_thread(_models_for_steps)
+    out, usage = await run_distinctness_judge(
+        [TreatmentSpec.model_validate(t) for t in p["treatments"]],
+        models_cfg,
+        failure_ctx=_failure_ctx_for(p["run_id"], p["project_id"]),
+    )
+    return json.dumps({"output": out.model_dump(), "usage": usage})
+
+
+@DBOS.step(name="director.check.replace_treatment", preemptible=True)
+async def _step_replace_treatment(payload_json: str) -> str:
+    p = json.loads(payload_json)
+    models_cfg = await asyncio.to_thread(_models_for_steps)
+    out, usage = await run_replace_treatment(
+        p["goal_text"],
+        [TreatmentSpec.model_validate(t) for t in p["treatments"]],
+        p["replace_index"],
+        p["reason"],
+        models_cfg,
+        mental_object=MentalObjectSpec.model_validate(p["mental_object"]),
+        claims=[ClaimProposal.model_validate(c) for c in p["claims"]],
+        evidence_context=p["evidence_context"],
+        failure_ctx=_failure_ctx_for(p["run_id"], p["project_id"]),
+    )
+    return json.dumps({"output": out.model_dump(), "usage": usage})
+
+
+@DBOS.step(name="director.check.statement_claim", preemptible=True)
+async def _step_statement_claim(payload_json: str) -> str:
+    p = json.loads(payload_json)
+    models_cfg = await asyncio.to_thread(_models_for_steps)
+    out, usage = await run_statement_claim_check(
+        p["goal_text"],
+        p["owner_questions"],
+        p["claims_with_meta"],
+        p["summary_reply"],
+        MentalObjectSpec.model_validate(p["mental_object"]),
+        [TreatmentSpec.model_validate(t) for t in p["treatments"]],
+        models_cfg,
+        failure_ctx=_failure_ctx_for(p["run_id"], p["project_id"]),
+    )
+    return json.dumps({"output": out.model_dump(), "usage": usage})
+
+
+@DBOS.step(name="director.check.repair_grounding", preemptible=True)
+async def _step_repair_grounding(payload_json: str) -> str:
+    p = json.loads(payload_json)
+    models_cfg = await asyncio.to_thread(_models_for_steps)
+    out, usage = await run_repair_grounding(
+        p["prompt"], models_cfg, failure_ctx=_failure_ctx_for(p["run_id"], p["project_id"])
+    )
+    return json.dumps({"output": out.model_dump(), "usage": usage})
+
+
 async def step_synthesize_and_judge(
     project_id_str: str,
     run_id_str: str,
     note: str,
     outcomes_json: str,
 ) -> str:
+    """Claims-only synthesis, the explain-first pipeline, and the kept checks.
+
+    Each model call runs on its own DBOS step, so a crash repeats only one
+    call. Called directly (tests) the step wrappers run as plain functions.
+    """
     cfg = get_runtime_settings()
-    models_cfg, _limits = await asyncio.to_thread(load_runtime_config, cfg)
     pid = uuid.UUID(project_id_str)
-    rid = uuid.UUID(run_id_str)
-    failure_ctx = {"database_url": cfg.database_url, "run_id": rid, "project_id": pid}
     hooks.record_marker("explore.before_brief", {"run_id": run_id_str})
     hooks.maybe_pause("explore.before_brief")
 
@@ -1045,19 +1243,29 @@ async def step_synthesize_and_judge(
     usages: list[dict[str, Any]] = []
     extra_task_blocks: list[str] = []
     if unanswered_questions and sources:
-        new_claims, new_notes, tgt_usage = await _run_targeted_open_questions_task(
-            cfg=cfg,
-            models_cfg=models_cfg,
-            pid=pid,
-            rid=rid,
-            unanswered_questions=unanswered_questions,
-            sources=sources,
-            failure_ctx=failure_ctx,
+        tgt = json.loads(
+            await _step_targeted_questions(
+                json.dumps(
+                    {
+                        "run_id": run_id_str,
+                        "project_id": project_id_str,
+                        "unanswered_questions": unanswered_questions,
+                    }
+                )
+            )
         )
-        usages.append(tgt_usage)
-        extra_task_blocks.extend(new_notes)
-        if new_claims:
-            raw_candidates.extend(new_claims)
+        usages.append(tgt["usage"])
+        logger.info(
+            "explore step=%s model=%s elapsed=%.1fs in=%s out=%s",
+            tgt["usage"].get("step"),
+            tgt["usage"].get("model"),
+            float(tgt["usage"].get("elapsed_s") or 0.0),
+            tgt["usage"].get("input_tokens"),
+            tgt["usage"].get("output_tokens"),
+        )
+        extra_task_blocks.extend(tgt["notes"])
+        if tgt["claims"]:
+            raw_candidates.extend(tgt["claims"])
             candidate_claims = _dedup_candidate_claims(
                 raw_candidates, owner_questions=owner_questions, note_text=note
             )
@@ -1092,12 +1300,7 @@ async def step_synthesize_and_judge(
             if url in task_note_urls:
                 score += 40
             if any(
-                k in low
-                for k in (
-                    "modeling_",
-                    "/inference/",
-                    "configuration_",
-                )
+                k in low for k in ("modeling_", "/inference/", "configuration_")
             ) or low.endswith(".py"):
                 score += 45
             if low.endswith("config.json"):
@@ -1252,78 +1455,104 @@ async def step_synthesize_and_judge(
         f"Owner note: {note}\n\n"
         f"{evidence_block}"
     )
-    brief, synth_usage = await run_explore_synthesis(
-        synth_prompt, models_cfg, failure_ctx=failure_ctx
-    )
-    if brief.summary_reply:
-        brief.summary_reply = plain_style(strip_owner_note_echo(brief.summary_reply, note))
-    usages.append(synth_usage)
-    logger.info(
-        "explore step=%s model=%s elapsed=%.1fs in=%s out=%s",
-        synth_usage.get("step"),
-        synth_usage.get("model"),
-        float(synth_usage.get("elapsed_s") or 0.0),
-        synth_usage.get("input_tokens"),
-        synth_usage.get("output_tokens"),
-    )
 
-    # Before leaving any "not established" / uncertainty in the brief, run ONE fresh-context
-    # task with the question, discovered repo file lists, and config/modeling instructions.
-    uncertainty_hits = _find_uncertainty_phrases(brief)
-    if uncertainty_hits and sources:
-        mech_claims, mech_notes, mech_usage = await _run_mechanism_resolution_task(
-            cfg=cfg,
-            models_cfg=models_cfg,
-            pid=pid,
-            rid=rid,
-            note=note,
-            owner_questions=owner_questions,
-            uncertainty_hits=uncertainty_hits,
-            sources=sources,
-            failure_ctx=failure_ctx,
+    def _log_usage(u: dict[str, Any]) -> None:
+        logger.info(
+            "explore step=%s model=%s elapsed=%.1fs in=%s out=%s",
+            u.get("step"),
+            u.get("model"),
+            float(u.get("elapsed_s") or 0.0),
+            u.get("input_tokens"),
+            u.get("output_tokens"),
         )
-        if mech_usage:
-            usages.append(mech_usage)
-            logger.info(
-                "explore step=%s model=%s elapsed=%.1fs in=%s out=%s",
-                mech_usage.get("step"),
-                mech_usage.get("model"),
-                float(mech_usage.get("elapsed_s") or 0.0),
-                mech_usage.get("input_tokens"),
-                mech_usage.get("output_tokens"),
+
+    # 1. Synthesis produces the claim ledger and nothing else.
+    synth_raw = json.loads(await _step_synth_claims(synth_prompt, run_id_str, project_id_str))
+    synth = SynthesisClaims.model_validate(synth_raw["output"])
+    usages.append(synth_raw["usage"])
+    _log_usage(synth_raw["usage"])
+    ledger = _precheck_claims_in_memory(synth.claims, sources)
+
+    # 2. Before leaving any "not established" / uncertainty, run ONE fresh-context
+    # task with the question, discovered repo file lists, and config/modeling
+    # instructions, then synthesize the claims again.
+    uncertainty_hits = _uncertainty_hits_in(_synthesis_texts(synth))
+    if uncertainty_hits and sources:
+        mech = json.loads(
+            await _step_mechanism_resolution(
+                json.dumps(
+                    {
+                        "run_id": run_id_str,
+                        "project_id": project_id_str,
+                        "note": note,
+                        "owner_questions": owner_questions,
+                        "uncertainty_hits": uncertainty_hits,
+                    }
+                )
             )
-        extra_task_blocks.extend(mech_notes)
-        if mech_claims or mech_notes:
+        )
+        if mech["usage"]:
+            usages.append(mech["usage"])
+            _log_usage(mech["usage"])
+        extra_task_blocks.extend(mech["notes"])
+        if mech["claims"] or mech["notes"]:
             sources = await asyncio.to_thread(_load_project_sources_sync, cfg.database_url, pid)
-            if mech_claims:
-                raw_candidates.extend(mech_claims)
+            if mech["claims"]:
+                raw_candidates.extend(mech["claims"])
             candidate_claims = _dedup_candidate_claims(
                 raw_candidates, owner_questions=owner_questions, note_text=note
             )
             question_map = map_questions_to_claims(
                 owner_questions, candidate_claims, context_text=f"{note} {goal_text}"
             )
-            evidence_block, compact_evidence, task_summary_text = _build_evidence_context(
-                candidate_claims, question_map, sources, extra_task_blocks
-            )
+            (
+                evidence_block,
+                compact_evidence,
+                task_summary_text,
+            ) = _build_evidence_context(candidate_claims, question_map, sources, extra_task_blocks)
             synth_prompt2 = (
                 f"Project: {summary_data['project']['title']}\n"
                 f"Goal: {summary_data['project']['goal']}\n"
                 f"Owner note: {note}\n\n"
                 f"{evidence_block}"
             )
-            brief, synth_usage2 = await run_explore_synthesis(
-                synth_prompt2, models_cfg, failure_ctx=failure_ctx
+            synth_raw2 = json.loads(
+                await _step_synth_claims(synth_prompt2, run_id_str, project_id_str)
             )
-            usages.append(synth_usage2)
-            logger.info(
-                "explore step=%s model=%s elapsed=%.1fs in=%s out=%s",
-                synth_usage2.get("step"),
-                synth_usage2.get("model"),
-                float(synth_usage2.get("elapsed_s") or 0.0),
-                synth_usage2.get("input_tokens"),
-                synth_usage2.get("output_tokens"),
-            )
+            synth = SynthesisClaims.model_validate(synth_raw2["output"])
+            usages.append(synth_raw2["usage"])
+            _log_usage(synth_raw2["usage"])
+            ledger = _precheck_claims_in_memory(synth.claims, sources)
+
+    # 3. The explain-first pipeline: free drafts, pick with real faults, one
+    # rewrite, the typed stored fields, the divide, and the four treatments.
+    # Legacy synthesis fields are the fallback when an explain call fails.
+    explain = await run_explain_pipeline(
+        owner_words=note,
+        goal=goal_text,
+        facts=ledger,
+        owner_questions=owner_questions,
+        legacy=LegacyTeaching(
+            mental_object=synth.mental_object,
+            treatments=synth.treatments,
+            summary_reply=synth.summary_reply,
+        ),
+        run_id=run_id_str,
+        project_id=project_id_str,
+    )
+    usages.extend(explain.usages)
+    for u in explain.usages:
+        _log_usage(u)
+    brief = ExploreBrief(
+        claims=synth.claims,
+        mental_object=explain.mental_object,
+        treatments=list(explain.treatments),
+        summary_reply=(
+            plain_style(strip_owner_note_echo(explain.summary_reply, note))
+            if explain.summary_reply.strip()
+            else "Research brief and four treatments ready."
+        ),
+    )
 
     # Run independent MO comprehension loop and treatment distinctness loop in parallel.
     async def _run_mo_loop() -> tuple[Any, list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1331,20 +1560,36 @@ async def step_synthesize_and_judge(
         history: list[dict[str, Any]] = []
         loop_usages: list[dict[str, Any]] = []
         for mo_attempt in range(2):
-            comp, r_usage = await run_mental_object_reader_test(
-                mo_cur, models_cfg, failure_ctx=failure_ctx
+            comp_raw = json.loads(
+                await _step_mo_reader(
+                    json.dumps(
+                        {
+                            "run_id": run_id_str,
+                            "project_id": project_id_str,
+                            "mental_object": mo_cur.model_dump(),
+                        }
+                    )
+                )
             )
-            loop_usages.append(r_usage)
-            grade, g_usage = await run_mental_object_grader(
-                goal_text,
-                owner_questions,
-                brief.claims,
-                mo_cur,
-                comp,
-                models_cfg,
-                failure_ctx=failure_ctx,
+            comp = EngineerComprehension.model_validate(comp_raw["output"])
+            loop_usages.append(comp_raw["usage"])
+            grade_raw = json.loads(
+                await _step_mo_grader(
+                    json.dumps(
+                        {
+                            "run_id": run_id_str,
+                            "project_id": project_id_str,
+                            "goal_text": goal_text,
+                            "owner_questions": owner_questions,
+                            "claims": [c.model_dump() for c in brief.claims],
+                            "mental_object": mo_cur.model_dump(),
+                            "comprehension": comp.model_dump(),
+                        }
+                    )
+                )
             )
-            loop_usages.append(g_usage)
+            grade = MentalObjectGrade.model_validate(grade_raw["output"])
+            loop_usages.append(grade_raw["usage"])
             history.append(
                 {
                     "attempt": mo_attempt,
@@ -1356,18 +1601,24 @@ async def step_synthesize_and_judge(
             if grade.passed or mo_attempt == 1:
                 break
             try:
-                rewritten, rw_usage = await run_rewrite_mental_object(
-                    goal_text,
-                    owner_questions,
-                    brief.claims,
-                    mo_cur,
-                    grade,
-                    compact_evidence,
-                    models_cfg,
-                    failure_ctx=failure_ctx,
+                rw_raw = json.loads(
+                    await _step_mo_rewrite(
+                        json.dumps(
+                            {
+                                "run_id": run_id_str,
+                                "project_id": project_id_str,
+                                "goal_text": goal_text,
+                                "owner_questions": owner_questions,
+                                "claims": [c.model_dump() for c in brief.claims],
+                                "mental_object": mo_cur.model_dump(),
+                                "grade": grade.model_dump(),
+                                "evidence_context": compact_evidence,
+                            }
+                        )
+                    )
                 )
-                loop_usages.append(rw_usage)
-                mo_cur = rewritten.mental_object
+                loop_usages.append(rw_raw["usage"])
+                mo_cur = MentalObjectRewrite.model_validate(rw_raw["output"]).mental_object
             except ModelRepairFailed:
                 break
         return mo_cur, history, loop_usages
@@ -1379,28 +1630,43 @@ async def step_synthesize_and_judge(
         history: list[dict[str, Any]] = []
         loop_usages: list[dict[str, Any]] = []
         for attempt in range(3):
-            judgment, j_usage = await run_distinctness_judge(
-                trs, models_cfg, failure_ctx=failure_ctx
+            judge_raw = json.loads(
+                await _step_distinctness(
+                    json.dumps(
+                        {
+                            "run_id": run_id_str,
+                            "project_id": project_id_str,
+                            "treatments": [t.model_dump() for t in trs],
+                        }
+                    )
+                )
             )
-            loop_usages.append(j_usage)
+            judgment = DistinctnessJudgment.model_validate(judge_raw["output"])
+            loop_usages.append(judge_raw["usage"])
             history.append({"attempt": attempt, **judgment.model_dump()})
             if judgment.all_distinct or attempt == 2:
                 break
             pair = judgment.duplicate_pair or [0, 3]
             replace_idx = pair[1] if len(pair) >= 2 and 0 <= pair[1] <= 3 else 3
-            repl, r_usage = await run_replace_treatment(
-                goal_text,
-                trs,
-                replace_idx,
-                judgment.reason,
-                models_cfg,
-                mental_object=brief.mental_object,
-                claims=brief.claims,
-                evidence_context=compact_evidence,
-                failure_ctx=failure_ctx,
+            repl_raw = json.loads(
+                await _step_replace_treatment(
+                    json.dumps(
+                        {
+                            "run_id": run_id_str,
+                            "project_id": project_id_str,
+                            "goal_text": goal_text,
+                            "treatments": [t.model_dump() for t in trs],
+                            "replace_index": replace_idx,
+                            "reason": judgment.reason,
+                            "mental_object": brief.mental_object.model_dump(),
+                            "claims": [c.model_dump() for c in brief.claims],
+                            "evidence_context": compact_evidence,
+                        }
+                    )
+                )
             )
-            loop_usages.append(r_usage)
-            trs[replace_idx] = repl.treatment
+            loop_usages.append(repl_raw["usage"])
+            trs[replace_idx] = TreatmentReplacement.model_validate(repl_raw["output"]).treatment
         return trs, history, loop_usages
 
     (
@@ -1411,16 +1677,10 @@ async def step_synthesize_and_judge(
     usages.extend(mo_usages)
     usages.extend(dj_usages)
     for u in [*mo_usages, *dj_usages]:
-        logger.info(
-            "explore step=%s model=%s elapsed=%.1fs in=%s out=%s",
-            u.get("step"),
-            u.get("model"),
-            float(u.get("elapsed_s") or 0.0),
-            u.get("input_tokens"),
-            u.get("output_tokens"),
-        )
+        _log_usage(u)
 
-    # Second-model statement-to-claim audit + code checks (1 repair, then removal).
+    # Second-model statement-to-claim audit + code checks (1 repair of the
+    # sentences concerned, then removal; the result is never lost — ADR 0007).
     all_source_texts = [str(s["content_text"] or "") for s in sources]
     grounding_evidence = [note, goal_text, task_summary_text, *all_source_texts]
 
@@ -1471,25 +1731,25 @@ async def step_synthesize_and_judge(
         }
 
     code_chk = _run_code_checks(brief.claims, brief, treatments)
-    stmt_out, stmt_usage = await run_statement_claim_check(
-        goal_text,
-        owner_questions,
-        code_chk["prechecked"],
-        brief.summary_reply,
-        brief.mental_object,
-        treatments,
-        models_cfg,
-        failure_ctx=failure_ctx,
+    stmt_raw = json.loads(
+        await _step_statement_claim(
+            json.dumps(
+                {
+                    "run_id": run_id_str,
+                    "project_id": project_id_str,
+                    "goal_text": goal_text,
+                    "owner_questions": owner_questions,
+                    "claims_with_meta": code_chk["prechecked"],
+                    "summary_reply": brief.summary_reply,
+                    "mental_object": brief.mental_object.model_dump(),
+                    "treatments": [t.model_dump() for t in treatments],
+                }
+            )
+        )
     )
-    usages.append(stmt_usage)
-    logger.info(
-        "explore step=%s model=%s elapsed=%.1fs in=%s out=%s",
-        stmt_usage.get("step"),
-        stmt_usage.get("model"),
-        float(stmt_usage.get("elapsed_s") or 0.0),
-        stmt_usage.get("input_tokens"),
-        stmt_usage.get("output_tokens"),
-    )
+    stmt_out = StatementClaimCheckOut.model_validate(stmt_raw["output"])
+    usages.append(stmt_raw["usage"])
+    _log_usage(stmt_raw["usage"])
 
     valid_ids = {c["id"] for c in code_chk["prechecked"]}
     verified_ids = {
@@ -1531,8 +1791,9 @@ async def step_synthesize_and_judge(
             f"Owner note: {note}\n\n"
             f"Current summary_reply (must remain <= 120 words and 100% claim-backed):\n"
             f"{brief.summary_reply}\n\n"
-            f"Unbacked factual statements across message/mental_object/treatments "
-            f"(fix, cite real claim, or remove):\n"
+            f"Unbacked factual statements across message/mental_object/treatments. "
+            f"Repair ONLY the quoted sentences so they are true to the claims; keep "
+            f"every other word unchanged (fix, cite a real claim, or remove):\n"
             + ("\n".join(unbacked_desc) or "(none)")
             + "\n\n"
             f"Invalid/nonexistent claim IDs cited: {stmt_validation['invalid_ids']}\n"
@@ -1551,18 +1812,20 @@ async def step_synthesize_and_judge(
             f"{compact_evidence}"
         )
         try:
-            repaired, rep_usage = await run_repair_grounding(
-                repair_prompt, models_cfg, failure_ctx=failure_ctx
+            rep_raw = json.loads(
+                await _step_repair_grounding(
+                    json.dumps(
+                        {
+                            "run_id": run_id_str,
+                            "project_id": project_id_str,
+                            "prompt": repair_prompt,
+                        }
+                    )
+                )
             )
-            usages.append(rep_usage)
-            logger.info(
-                "explore step=%s model=%s elapsed=%.1fs in=%s out=%s",
-                rep_usage.get("step"),
-                rep_usage.get("model"),
-                float(rep_usage.get("elapsed_s") or 0.0),
-                rep_usage.get("input_tokens"),
-                rep_usage.get("output_tokens"),
-            )
+            repaired = GroundingRepairOut.model_validate(rep_raw["output"])
+            usages.append(rep_raw["usage"])
+            _log_usage(rep_raw["usage"])
             brief.claims = repaired.claims
             brief.mental_object = repaired.mental_object
             treatments = list(repaired.treatments)
@@ -1572,25 +1835,25 @@ async def step_synthesize_and_judge(
                 )
 
             code_chk = _run_code_checks(brief.claims, brief, treatments)
-            stmt_out, stmt_usage2 = await run_statement_claim_check(
-                goal_text,
-                owner_questions,
-                code_chk["prechecked"],
-                brief.summary_reply,
-                brief.mental_object,
-                treatments,
-                models_cfg,
-                failure_ctx=failure_ctx,
+            stmt_raw2 = json.loads(
+                await _step_statement_claim(
+                    json.dumps(
+                        {
+                            "run_id": run_id_str,
+                            "project_id": project_id_str,
+                            "goal_text": goal_text,
+                            "owner_questions": owner_questions,
+                            "claims_with_meta": code_chk["prechecked"],
+                            "summary_reply": brief.summary_reply,
+                            "mental_object": brief.mental_object.model_dump(),
+                            "treatments": [t.model_dump() for t in treatments],
+                        }
+                    )
+                )
             )
-            usages.append(stmt_usage2)
-            logger.info(
-                "explore step=%s model=%s elapsed=%.1fs in=%s out=%s",
-                stmt_usage2.get("step"),
-                stmt_usage2.get("model"),
-                float(stmt_usage2.get("elapsed_s") or 0.0),
-                stmt_usage2.get("input_tokens"),
-                stmt_usage2.get("output_tokens"),
-            )
+            stmt_out = StatementClaimCheckOut.model_validate(stmt_raw2["output"])
+            usages.append(stmt_raw2["usage"])
+            _log_usage(stmt_raw2["usage"])
             valid_ids = {c["id"] for c in code_chk["prechecked"]}
             verified_ids = {
                 c["id"]
@@ -1656,6 +1919,11 @@ async def step_synthesize_and_judge(
                 "ranking_stats": ranking_stats,
             },
             "grounding_warnings": grounding_warnings,
+            "explain": {
+                "explanation": explain.explanation,
+                "warnings": explain.warnings,
+                "fallback": explain.fallback,
+            },
             "usages": usages,
         }
     )

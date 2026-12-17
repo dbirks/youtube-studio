@@ -57,7 +57,6 @@ from studio.director.schemas import (
     ClaimProposal,
     DistinctnessJudgment,
     EngineerComprehension,
-    ExploreBrief,
     FallbackExtractionOut,
     GroundingRepairOut,
     MentalObjectGrade,
@@ -557,40 +556,58 @@ async def run_child_task_agent(
     )
 
 
+class SynthesisClaims(BaseModel):
+    """Synthesis output: the claim ledger and nothing else.
+
+    The teaching fields are optional legacy: older scripted payloads still
+    carry them, and the explain pipeline falls back to them when its own calls
+    fail. The claims-only prompt asks the model to leave them null.
+    """
+
+    claims: list[ClaimProposal] = Field(min_length=1)
+    mental_object: MentalObjectSpec | None = None
+    treatments: list[TreatmentSpec] | None = None
+    summary_reply: str | None = None
+
+
 async def run_explore_synthesis(
     prompt: str,
     models_cfg: RuntimeModels,
     *,
     failure_ctx: dict[str, Any] | None = None,
-) -> tuple[ExploreBrief, dict[str, Any]]:
+) -> tuple[SynthesisClaims, dict[str, Any]]:
     model_name = models_cfg.director_model
     model = build_chat_model(model_name, models_cfg, role_hint="synthesize")
-    agent: Agent[None, ExploreBrief] = Agent(
+    agent: Agent[None, SynthesisClaims] = Agent(
         model,
         name="director_synthesize",
         system_prompt=SYNTHESIS_SYSTEM_PROMPT,
-        output_type=structured_output(ExploreBrief, model),
+        output_type=structured_output(SynthesisClaims, model),
         model_settings=build_model_settings(effort="low", max_tokens=24576, timeout_s=480.0),
         retries=2,
     )
 
     @agent.output_validator
-    def _check_brief(ctx: RunContext[None], out: ExploreBrief) -> ExploreBrief:
-        if len(out.treatments) != 4:
-            raise ModelRetry("Exactly 4 treatments are required.")
-        texts = _mental_object_texts(out.mental_object)
-        for tr in out.treatments:
-            texts.extend(_treatment_texts(tr))
+    def _check_brief(ctx: RunContext[None], out: SynthesisClaims) -> SynthesisClaims:
+        texts: list[str] = []
+        if out.summary_reply is not None:
+            reply_words = len(out.summary_reply.split())
+            if reply_words > 120:
+                raise ModelRetry(
+                    f"summary_reply has {reply_words} words; keep it to at most 120 plain words."
+                )
+            texts.append(out.summary_reply)
+        if out.mental_object is not None:
+            texts.extend(_mental_object_texts(out.mental_object))
+        if out.treatments is not None:
+            if len(out.treatments) != 4:
+                raise ModelRetry("Exactly 4 treatments are required.")
+            for tr in out.treatments:
+                texts.extend(_treatment_texts(tr))
         meta = find_meta_work_text(texts)
         if meta:
             raise ModelRetry(
                 "Remove meta-work/planning text and describe only the subject: " + "; ".join(meta)
-            )
-        reply_words = len((out.summary_reply or "").split())
-        if reply_words > 120:
-            raise ModelRetry(
-                f"summary_reply has {reply_words} words; keep it to at most 120 plain words "
-                "answering each owner question, noting what is unsure, and next steps."
             )
         return out
 

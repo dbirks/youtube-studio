@@ -98,11 +98,33 @@ _IGNORE_MODEL_TAGS = frozenset(
         "bfloat16",
         "int4",
         "int8",
+        "int16",
+        "int32",
+        "int64",
+        "uint8",
+        "uint16",
+        "uint32",
+        "uint64",
+        "float16",
+        "float32",
+        "float64",
         "w8a8",
         "w4a16",
         "nvfp4",
         "e4m3",
         "e8m0",
+        "utf8",
+        "utf-8",
+        "utf16",
+        "utf-16",
+        "utf32",
+        "utf-32",
+        "sha256",
+        "sha-256",
+        "http1",
+        "http-1",
+        "http2",
+        "http-2",
         "1d",
         "2d",
         "3d",
@@ -182,8 +204,13 @@ def _extract_model_tags_from_text(raw: str) -> list[str]:
     for m in _MODEL_TAG_TOKEN_RE.finditer(cleaned):
         tok = m.group(1)
         if any(ch.isdigit() for ch in tok) and any(ch.isalpha() for ch in tok):
-            # Ignore things like "2601.07372v2" arXiv IDs or "UTF8".
-            if re.fullmatch(r"\d{4}\.\d+(?:v\d+)?", tok, re.I) or tok.lower() in ("utf8", "sha256"):
+            # Ignore things like "2601.07372v2" arXiv IDs or "UTF-8"/"sha-256".
+            norm_tok = re.sub(r"[-_]", "", tok.lower())
+            if (
+                re.fullmatch(r"\d{4}\.\d+(?:v\d+)?", tok, re.I)
+                or tok.lower() in _IGNORE_MODEL_TAGS
+                or norm_tok in _IGNORE_MODEL_TAGS
+            ):
                 continue
             _add(tok)
     return tags
