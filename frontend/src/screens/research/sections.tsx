@@ -3,7 +3,9 @@
  * "Research page"): what you asked, the picture with its example, where the
  * picture stops being true, what the viewer should predict, the treatment
  * ideas, the open points, the assumptions, what each task found, the claims
- * and the sources (last). Missing parts are simply not rendered — nothing is
+ * and the sources (last). An opened claim shows every quote it carries, each
+ * with its own source link; an assumed claim with a support note says why in
+ * one quiet line. Missing parts are simply not rendered — nothing is
  * invented. Only real open questions belong under "STILL OPEN"; the
  * "for now" assumptions live under "WHAT I ASSUME FOR NOW".
  */
@@ -276,6 +278,53 @@ function ClaimMark({ status }: { status: ResearchClaim['status'] }) {
   );
 }
 
+/** The stored support reasons in reader words; any other note is shown as it
+ * is (docs/contracts/app.md, "Research page"). */
+export function supportNoteWords(note: string): string {
+  const stored = note.trim().toLowerCase();
+  if (stored === 'the cited passage does not show a useful part of this claim') {
+    return 'No source found that shows this.';
+  }
+  if (stored === 'nobody could check whether the quote shows this claim') {
+    return 'Not checked: the check did not finish.';
+  }
+  return note;
+}
+
+interface ClaimQuoteView {
+  quote: string;
+  url: string | null;
+  title: string | null;
+  locator: string | null;
+  unverified: boolean;
+}
+
+/** Every quote a claim carries, in order: its own quote first, then each
+ * evidence quote from the ledger. Each keeps its own source for the link, so
+ * a comparison shows the proof of both sides. */
+function claimQuotes(claim: ResearchClaim): ClaimQuoteView[] {
+  const quotes: ClaimQuoteView[] = [];
+  if (claim.quote !== null) {
+    quotes.push({
+      quote: claim.quote,
+      url: claim.source !== null ? claim.source.url : null,
+      title: claim.source !== null ? claim.source.title : null,
+      locator: claim.locator,
+      unverified: !claim.quote_verified,
+    });
+  }
+  for (const item of claim.evidence ?? []) {
+    quotes.push({
+      quote: item.quote,
+      url: item.url,
+      title: item.source_title,
+      locator: null,
+      unverified: false,
+    });
+  }
+  return quotes;
+}
+
 export function ClaimsSection({ claims }: { claims: ResearchClaim[] }) {
   const [openIds, setOpenIds] = useState<Set<string>>(new Set());
   if (claims.length === 0) return null;
@@ -293,6 +342,7 @@ export function ClaimsSection({ claims }: { claims: ResearchClaim[] }) {
       <ul className="research__claims">
         {claims.map((claim) => {
           const open = openIds.has(claim.id);
+          const quotes = claimQuotes(claim);
           return (
             <li
               key={claim.id}
@@ -312,19 +362,51 @@ export function ClaimsSection({ claims }: { claims: ResearchClaim[] }) {
                 <span className="research__claim-text">{claim.text}</span>
                 <ClaimMark status={claim.status} />
               </button>
+              {claim.support_note ? (
+                <p className="muted research__support-note" data-testid="claim-support-note">
+                  {supportNoteWords(claim.support_note)}
+                </p>
+              ) : null}
               {open ? (
                 <div className="research__claim-detail">
-                  {claim.quote !== null ? (
-                    <blockquote className="research__quote">“{claim.quote}”</blockquote>
+                  {quotes.length > 0 ? (
+                    quotes.map((entry) => (
+                      <div
+                        key={entry.quote}
+                        className="research__claim-quote"
+                        data-testid="claim-quote"
+                      >
+                        <blockquote className="research__quote">“{entry.quote}”</blockquote>
+                        {entry.url !== null ? (
+                          <p className="research__claim-source">
+                            <a href={entry.url} target="_blank" rel="noreferrer">
+                              {entry.title ?? entry.url}
+                            </a>
+                            {entry.locator !== null ? (
+                              <span className="muted mono"> · {entry.locator}</span>
+                            ) : null}
+                          </p>
+                        ) : entry.title !== null || entry.locator !== null ? (
+                          <p className="research__claim-source">
+                            {entry.title !== null ? (
+                              <span className="muted">{entry.title}</span>
+                            ) : null}
+                            {entry.locator !== null ? (
+                              <span className="muted mono"> · {entry.locator}</span>
+                            ) : null}
+                          </p>
+                        ) : null}
+                        {entry.unverified ? (
+                          <p className="muted research__unverified">
+                            quote not verified against the source
+                          </p>
+                        ) : null}
+                      </div>
+                    ))
                   ) : (
                     <p className="muted">No quote on record.</p>
                   )}
-                  {claim.quote !== null && !claim.quote_verified ? (
-                    <p className="muted research__unverified">
-                      quote not verified against the source
-                    </p>
-                  ) : null}
-                  {claim.source !== null ? (
+                  {quotes.length === 0 && claim.source !== null ? (
                     <p className="research__claim-source">
                       <a href={claim.source.url} target="_blank" rel="noreferrer">
                         {claim.source.title}
@@ -333,7 +415,8 @@ export function ClaimsSection({ claims }: { claims: ResearchClaim[] }) {
                         <span className="muted mono"> · {claim.locator}</span>
                       ) : null}
                     </p>
-                  ) : claim.locator !== null ? (
+                  ) : null}
+                  {quotes.length === 0 && claim.source === null && claim.locator !== null ? (
                     <p className="muted mono research__locator">{claim.locator}</p>
                   ) : null}
                   {claim.calculation !== null ? (

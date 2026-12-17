@@ -21,6 +21,14 @@ export interface ResearchCalculation {
   expression: string | null;
 }
 
+/** One quote that shows (a part of) a claim, from the claim ledger's evidence. */
+export interface ResearchClaimEvidence {
+  quote: string;
+  source_id: string | null;
+  source_title: string | null;
+  url: string | null;
+}
+
 export interface ResearchClaim {
   id: string;
   text: string;
@@ -30,6 +38,11 @@ export interface ResearchClaim {
   locator: string | null;
   source: ResearchSource | null;
   calculation: ResearchCalculation | null;
+  /** The ledger's other quotes for this claim (the claim's own quote is not
+   * repeated here), each with its source; empty when there is only one. */
+  evidence: ResearchClaimEvidence[];
+  /** Why the support check demoted the claim to `assumed`, when it did. */
+  support_note: string | null;
 }
 
 export interface ResearchTreatment {

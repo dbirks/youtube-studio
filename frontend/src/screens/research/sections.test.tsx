@@ -5,10 +5,16 @@
  * assumptions live under "WHAT I ASSUME FOR NOW". SAMPLE data throughout.
  */
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { AssumptionsSection, OpenPointsSection, TasksSection } from './sections';
-import type { ResearchTask } from './types';
+import {
+  AssumptionsSection,
+  ClaimsSection,
+  OpenPointsSection,
+  supportNoteWords,
+  TasksSection,
+} from './sections';
+import type { ResearchClaim, ResearchTask } from './types';
 
 /* SAMPLE finding, shaped like the wall of Markdown the owner reported. */
 const SAMPLE_SUMMARY = [
@@ -123,5 +129,104 @@ describe('AssumptionsSection', () => {
     expect(screen.getByTestId('research-assumptions').textContent).toContain(
       'Start with the primary mechanism.',
     );
+  });
+});
+
+/* SAMPLE claims, shaped like a stored research run (ADR 0018). */
+function claim(overrides: Partial<ResearchClaim>): ResearchClaim {
+  return {
+    id: 'c1',
+    text: 'DeepSeek compresses token IDs before hashing; Qwen does not.',
+    status: 'sourced',
+    quote: 'DeepSeek maps every token id onto a smaller id space.',
+    quote_verified: true,
+    locator: 'line 18',
+    source: { id: 's1', title: 'DeepSeek paper', url: 'https://example.org/ds' },
+    calculation: null,
+    evidence: [],
+    support_note: null,
+    ...overrides,
+  };
+}
+
+describe('ClaimsSection: evidence and the demotion note', () => {
+  it('a comparison shows every quote, each with its own source link', () => {
+    render(
+      <ClaimsSection
+        claims={[
+          claim({
+            evidence: [
+              {
+                quote: 'Qwen keeps the full hidden state in attention.',
+                source_id: 's2',
+                source_title: 'Qwen repo',
+                url: 'https://example.org/qwen',
+              },
+            ],
+          }),
+        ]}
+      />,
+    );
+    fireEvent.click(within(screen.getByTestId('claim')).getByRole('button'));
+    const quotes = screen.getAllByTestId('claim-quote');
+    expect(quotes).toHaveLength(2);
+    expect(quotes.at(0)?.textContent).toContain(
+      'DeepSeek maps every token id onto a smaller id space.',
+    );
+    expect(quotes.at(1)?.textContent).toContain('Qwen keeps the full hidden state in attention.');
+    const links = screen.getAllByRole('link');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      'https://example.org/ds',
+      'https://example.org/qwen',
+    ]);
+    expect(links.at(1)?.textContent).toBe('Qwen repo');
+    for (const link of links) {
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')).toBe('noreferrer');
+    }
+  });
+
+  it('one quote is shown once: empty evidence adds nothing', () => {
+    render(<ClaimsSection claims={[claim({})]} />);
+    fireEvent.click(within(screen.getByTestId('claim')).getByRole('button'));
+    expect(screen.getAllByTestId('claim-quote')).toHaveLength(1);
+  });
+
+  it('an assumed claim says why, in reader words, under the sentence', () => {
+    render(
+      <ClaimsSection
+        claims={[
+          claim({
+            id: 'c2',
+            status: 'assumed',
+            quote: null,
+            source: null,
+            locator: null,
+            quote_verified: false,
+            support_note: 'the cited passage does not show a useful part of this claim',
+          }),
+        ]}
+      />,
+    );
+    expect(screen.getByTestId('claim-support-note').textContent).toBe(
+      'No source found that shows this.',
+    );
+  });
+
+  it('the two stored reasons read as plain words; any other note passes through', () => {
+    expect(supportNoteWords('nobody could check whether the quote shows this claim')).toBe(
+      'Not checked: the check did not finish.',
+    );
+    expect(supportNoteWords('the cited passage does not show a useful part of this claim')).toBe(
+      'No source found that shows this.',
+    );
+    expect(supportNoteWords('the demo was archived before the claim was written')).toBe(
+      'the demo was archived before the claim was written',
+    );
+  });
+
+  it('a claim without a support note has no extra line', () => {
+    render(<ClaimsSection claims={[claim({})]} />);
+    expect(screen.queryByTestId('claim-support-note')).toBeNull();
   });
 });

@@ -70,6 +70,8 @@ function researchFixture(state: 'full' | 'partial' | 'empty'): unknown {
           url: 'https://arxiv.org/abs/2601.07372',
         },
         calculation: null,
+        evidence: [],
+        support_note: null,
       },
       {
         id: 'c2',
@@ -86,6 +88,8 @@ function researchFixture(state: 'full' | 'partial' | 'empty'): unknown {
           result: 64.0,
           expression: 'n_embed_per_ngram / n_head_per_ngram',
         },
+        evidence: [],
+        support_note: null,
       },
       {
         id: 'c3',
@@ -96,6 +100,8 @@ function researchFixture(state: 'full' | 'partial' | 'empty'): unknown {
         locator: null,
         source: null,
         calculation: null,
+        evidence: [],
+        support_note: 'the cited passage does not show a useful part of this claim',
       },
       {
         id: 'c4',
@@ -110,6 +116,32 @@ function researchFixture(state: 'full' | 'partial' | 'empty'): unknown {
           url: 'https://github.com/deepseek-ai/Engram',
         },
         calculation: null,
+        evidence: [],
+        support_note: null,
+      },
+      {
+        id: 'c5',
+        text: 'DeepSeek compresses token IDs before hashing, while Qwen keeps the full hidden state.',
+        status: 'sourced',
+        quote: 'DeepSeek maps every token id onto a smaller id space.',
+        quote_verified: true,
+        locator: 'line 18',
+        source: {
+          id: 's1',
+          title: 'Conditional Memory via Scalable Lookup',
+          url: 'https://arxiv.org/abs/2601.07372',
+        },
+        calculation: null,
+        // The comparison's second side, found by the support check.
+        evidence: [
+          {
+            quote: 'Qwen3 keeps the full hidden state in attention.',
+            source_id: 's2',
+            source_title: 'deepseek-ai/Engram',
+            url: 'https://github.com/deepseek-ai/Engram',
+          },
+        ],
+        support_note: null,
       },
     ],
     sources: [
@@ -428,7 +460,7 @@ test.describe('research: the page the director found', () => {
     await expect(page.getByTestId('research-treatments').getByTestId('treatment')).toHaveCount(4);
     await expect(page.getByTestId('being-made')).toHaveCount(1);
     await expect(page.getByTestId('research-tasks').getByTestId('research-task')).toHaveCount(6);
-    await expect(page.getByTestId('research-claims').getByTestId('claim')).toHaveCount(4);
+    await expect(page.getByTestId('research-claims').getByTestId('claim')).toHaveCount(5);
     await expect(page.getByTestId('research-sources').getByTestId('source-link')).toHaveCount(3);
     await expectReadingColumnWithin72Ch(page);
 
@@ -506,6 +538,57 @@ test.describe('research: the page the director found', () => {
     await page.screenshot({ path: `${SCREENSHOTS}/research-lookup-explainer-partial-desktop.png` });
   });
 
+  test('evidence: a comparison shows both quotes and an assumed claim says why', async ({
+    page,
+  }) => {
+    await openResearch(page, DESKTOP);
+    await expect(page.getByTestId('research')).toBeVisible();
+
+    // The comparison claim shows both sides, each quote with its own source
+    // link (new tab, no referrer): the proof of one side no longer hides the
+    // other.
+    const compared = page.getByTestId('claim').filter({ hasText: 'while Qwen keeps' });
+    await compared.getByRole('button').click();
+    const quotes = compared.getByTestId('claim-quote');
+    await expect(quotes).toHaveCount(2);
+    await expect(quotes.nth(0)).toContainText(
+      'DeepSeek maps every token id onto a smaller id space.',
+    );
+    await expect(quotes.nth(1)).toContainText('Qwen3 keeps the full hidden state in attention.');
+    const links = compared.getByRole('link');
+    await expect(links).toHaveCount(2);
+    await expect(links.nth(0)).toHaveAttribute('href', 'https://arxiv.org/abs/2601.07372');
+    await expect(links.nth(0)).toHaveAttribute('target', '_blank');
+    await expect(links.nth(0)).toHaveAttribute('rel', 'noreferrer');
+    await expect(links.nth(1)).toHaveAttribute('href', 'https://github.com/deepseek-ai/Engram');
+
+    // The demoted claim says why in one quiet line, in reader words.
+    const assumed = page
+      .getByTestId('claim')
+      .filter({ hasText: 'Qwen uses the same lookup mechanism' });
+    await expect(assumed.getByTestId('claim-support-note')).toHaveText(
+      'No source found that shows this.',
+    );
+    await expectNoHorizontalScroll(page);
+
+    // Phone at 390 px: the same quotes and note, no sideways scrolling.
+    await openResearch(page, PHONE);
+    await expect(page.getByTestId('research')).toBeVisible();
+    const phoneCompared = page.getByTestId('claim').filter({ hasText: 'while Qwen keeps' });
+    await phoneCompared.getByRole('button').click();
+    await expect(phoneCompared.getByTestId('claim-quote')).toHaveCount(2);
+    await expect(
+      page
+        .getByTestId('claim')
+        .filter({ hasText: 'Qwen uses the same lookup mechanism' })
+        .getByTestId('claim-support-note'),
+    ).toHaveText('No source found that shows this.');
+    await expectNoHorizontalScroll(page);
+    await page.screenshot({
+      path: `${SCREENSHOTS}/research-lookup-explainer-evidence-phone.png`,
+    });
+  });
+
   test('phone: full page has no horizontal scroll and 44px touch targets', async ({ page }) => {
     await openResearch(page, PHONE);
     await expect(page.getByTestId('research')).toBeVisible();
@@ -557,6 +640,8 @@ test.describe('research: the page the director found', () => {
               locator: 'line 18',
               source: { id: 's1', title: 'vLLM docs', url: 'https://docs.vllm.ai/' },
               calculation: null,
+              evidence: [],
+              support_note: null,
             },
           ],
         }),

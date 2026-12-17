@@ -17,6 +17,12 @@ as the reason.
 message the research came from), ``open_points`` only real questions that
 wait for the owner (unanswered triage questions and open question cards) and
 ``assumptions`` the "for now" lines that stand in for answers.
+
+Each claim also carries ``evidence`` and ``support_note`` read from the newest
+``claim_ledger`` artifact, matched by claim id (the ``claim`` table has neither
+column): ``evidence`` drops the claim's own quote, so it is empty when there
+is only that one quote; a claim without a ledger entry carries ``[]`` and
+``null``.
 """
 
 from __future__ import annotations
@@ -276,6 +282,87 @@ async def _note_and_answer(
     return note, answer or None
 
 
+def _ledger_claim_rows(ledger: Artifact | None) -> dict[str, dict]:
+    """Newest ledger rows keyed by claim id.
+
+    The ``claim_ledger`` artifact is the only place ``evidence`` (the quotes
+    that show a claim, one per side of a comparison) and ``support_note`` (the
+    reason a claim was demoted to ``assumed``) are stored; the ``claim`` table
+    has neither column. An older ledger simply lacks them.
+    """
+    if ledger is None or not isinstance(ledger.content, dict):
+        return {}
+    items = ledger.content.get("claims")
+    if not isinstance(items, list):
+        return {}
+    rows: dict[str, dict] = {}
+    for item in items:
+        if isinstance(item, dict) and isinstance(item.get("id"), str):
+            rows[item["id"]] = item
+    return rows
+
+
+def _ledger_evidence(row: dict | None, sources: dict[uuid.UUID, Source]) -> list[dict]:
+    """A claim's ledger quotes, resolved for the page, without its own quote.
+
+    The first evidence entry is the claim's own quote, which the page already
+    shows from the ``claim`` row; dropping it keeps nothing shown twice. A row
+    with only that one quote therefore comes back empty. Each quote carries
+    its source title and url, resolved from the stored ``source`` table when
+    the id matches, else the url stored with the quote.
+    """
+    if not row:
+        return []
+    raw = row.get("evidence")
+    if not isinstance(raw, list):
+        return []
+    own = row.get("quote")
+    own_norm = _normalized(own) if isinstance(own, str) and own.strip() else ""
+    out: list[dict] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        quote = item.get("quote")
+        if not isinstance(quote, str) or not quote.strip():
+            continue
+        if own_norm and _normalized(quote) == own_norm:
+            continue  # the claim's own quote: shown once, from the claim row
+        source_id = item.get("source_id")
+        source: Source | None = None
+        if isinstance(source_id, str):
+            try:
+                source = sources.get(uuid.UUID(source_id))
+            except ValueError:
+                source = None
+        stored_url = item.get("source_url")
+        url = (
+            source.url
+            if source is not None and source.url
+            else stored_url
+            if isinstance(stored_url, str) and stored_url
+            else None
+        )
+        out.append(
+            {
+                "quote": quote.strip(),
+                "source_id": source_id if isinstance(source_id, str) else None,
+                "source_title": source.title if source is not None else None,
+                "url": url,
+            }
+        )
+    return out
+
+
+def _ledger_support_note(row: dict | None) -> str | None:
+    """The demotion reason stored with the claim, if the ledger has one."""
+    if not row:
+        return None
+    note = row.get("support_note")
+    if isinstance(note, str) and note.strip():
+        return note.strip()
+    return None
+
+
 def _claim_calculation(claim: Claim, calculations: dict[uuid.UUID, dict]) -> dict | None:
     """The worked-out calculation behind a claim, via its ``calculation:`` locator."""
     locator = claim.locator or ""
@@ -329,6 +416,8 @@ def _claims_from_ledger(ledger: Artifact | None, sources: dict[uuid.UUID, Source
                     else None
                 ),
                 "calculation": None,
+                "evidence": _ledger_evidence(item, sources),
+                "support_note": _ledger_support_note(item),
             }
         )
     return claims
@@ -387,6 +476,7 @@ async def get_research_page(session: AsyncSession, project_id: uuid.UUID) -> dic
         .all()
     )
     source_by_id = {source.id: source for source in sources}
+    ledger_rows = _ledger_claim_rows(newest.get("claim_ledger"))
 
     claim_rows = (
         (
@@ -412,6 +502,8 @@ async def get_research_page(session: AsyncSession, project_id: uuid.UUID) -> dic
                     else None
                 ),
                 "calculation": _claim_calculation(claim, calculations),
+                "evidence": _ledger_evidence(ledger_rows.get(str(claim.id)), source_by_id),
+                "support_note": _ledger_support_note(ledger_rows.get(str(claim.id))),
             }
             for claim in claim_rows
         ]

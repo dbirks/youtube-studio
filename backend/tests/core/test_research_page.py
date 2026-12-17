@@ -324,6 +324,252 @@ async def test_claims_fall_back_to_the_ledger_artifact(core_client, db_session):
     claim = body["claims"][0]
     assert claim["text"] == "L3 uses lookup layers."
     assert claim["source"]["title"] == "L3 paper"
+    # An older ledger without the evidence/support_note fields: nothing is
+    # invented, the claim simply carries none.
+    assert claim["evidence"] == []
+    assert claim["support_note"] is None
+
+
+async def test_claims_carry_their_ledger_evidence_without_the_own_quote(core_client, db_session):
+    """Two quotes: the comparison's second side comes through with its source.
+
+    The ledger's first evidence entry is the claim's own quote, which the page
+    already shows from the claim row; the API drops it so nothing is shown
+    twice. A claim the ledger never saw carries [] and null.
+    """
+    project = await _seed_project(db_session)
+    deepseek = Source(project_id=project.id, title="DeepSeek paper", url="https://example.org/ds")
+    qwen = Source(project_id=project.id, title="Qwen repo", url="https://example.org/qwen")
+    db_session.add_all([deepseek, qwen])
+    await db_session.flush()
+    compared = Claim(
+        project_id=project.id,
+        source_id=deepseek.id,
+        text="DeepSeek compresses token ids before hashing, Qwen does not.",
+        status="sourced",
+        quote="DeepSeek maps every token id onto a smaller id space.",
+        quote_verified=True,
+        locator="line 18",
+    )
+    unchecked = Claim(
+        project_id=project.id,
+        text="Qwen uses the same mechanism.",
+        status="assumed",
+        locator=None,
+    )
+    db_session.add_all([compared, unchecked])
+    await db_session.commit()
+
+    await _seed_artifact(
+        db_session,
+        project,
+        kind="claim_ledger",
+        content={
+            "claims": [
+                {
+                    "id": str(compared.id),
+                    "text": compared.text,
+                    "status": "sourced",
+                    "quote": compared.quote,
+                    "quote_verified": True,
+                    "locator": "line 18",
+                    "source_id": str(deepseek.id),
+                    "evidence": [
+                        {
+                            "source_url": "https://example.org/ds",
+                            "quote": compared.quote,
+                            "locator": "line 18",
+                            "source_id": str(deepseek.id),
+                        },
+                        {
+                            "source_url": "https://example.org/qwen",
+                            "quote": "Qwen keeps the full hidden state in attention.",
+                            "locator": "",
+                            "source_id": str(qwen.id),
+                        },
+                    ],
+                },
+                # A ledger row without a claim row never reaches the page.
+                {
+                    "id": str(uuid.uuid4()),
+                    "text": "A claim the ledger saw but the claim table did not.",
+                    "status": "assumed",
+                    "quote": None,
+                    "quote_verified": False,
+                    "locator": None,
+                    "source_id": None,
+                    "support_note": "nobody could check whether the quote shows this claim",
+                },
+            ]
+        },
+    )
+    await db_session.commit()
+
+    body = (await core_client.get(f"/api/projects/{project.id}/research")).json()
+    by_text = {claim["text"]: claim for claim in body["claims"]}
+    # The comparison's second side arrives with its resolved source; the own
+    # quote is not repeated.
+    assert by_text["DeepSeek compresses token ids before hashing, Qwen does not."]["evidence"] == [
+        {
+            "quote": "Qwen keeps the full hidden state in attention.",
+            "source_id": str(qwen.id),
+            "source_title": "Qwen repo",
+            "url": "https://example.org/qwen",
+        }
+    ]
+    assert (
+        by_text["DeepSeek compresses token ids before hashing, Qwen does not."]["support_note"]
+        is None
+    )
+    # The claim table row has no ledger entry of its own: empty and null.
+    assert by_text["Qwen uses the same mechanism."]["evidence"] == []
+    assert by_text["Qwen uses the same mechanism."]["support_note"] is None
+    assert len(body["claims"]) == 2
+
+
+async def test_ledger_evidence_resolves_its_source_and_drops_the_own_quote(core_client, db_session):
+    """The second quote of a comparison, resolved against the source table."""
+    project = await _seed_project(db_session)
+    deepseek = Source(project_id=project.id, title="DeepSeek paper", url="https://example.org/ds")
+    qwen = Source(project_id=project.id, title="Qwen repo", url="https://example.org/qwen")
+    db_session.add_all([deepseek, qwen])
+    await db_session.flush()
+    claim_id = uuid.uuid4()
+    await _seed_artifact(
+        db_session,
+        project,
+        kind="claim_ledger",
+        content={
+            "claims": [
+                {
+                    "id": str(claim_id),
+                    "text": "DeepSeek compresses ids, Qwen does not.",
+                    "status": "sourced",
+                    "quote": "DeepSeek maps every token id onto a smaller id space.",
+                    "quote_verified": True,
+                    "locator": "line 18",
+                    "source_id": str(deepseek.id),
+                    "evidence": [
+                        {
+                            "source_url": "https://example.org/ds",
+                            "quote": "DeepSeek maps every token id onto a smaller id space.",
+                            "locator": "line 18",
+                            "source_id": str(deepseek.id),
+                        },
+                        {
+                            "source_url": "https://example.org/qwen",
+                            "quote": "Qwen keeps the full hidden state in attention.",
+                            "locator": "",
+                            "source_id": str(qwen.id),
+                        },
+                    ],
+                }
+            ]
+        },
+    )
+    await db_session.commit()
+
+    body = (await core_client.get(f"/api/projects/{project.id}/research")).json()
+    claim = body["claims"][0]
+    # Only the second side: the own quote is not repeated.
+    assert claim["evidence"] == [
+        {
+            "quote": "Qwen keeps the full hidden state in attention.",
+            "source_id": str(qwen.id),
+            "source_title": "Qwen repo",
+            "url": "https://example.org/qwen",
+        }
+    ]
+    assert claim["support_note"] is None
+
+
+async def test_ledger_evidence_with_only_the_own_quote_is_empty(core_client, db_session):
+    """One quote means the evidence list comes back empty: the page shows the
+    claim's own quote once, from the claim row."""
+    project = await _seed_project(db_session)
+    source = Source(project_id=project.id, title="L3 paper", url="https://example.org/l3")
+    db_session.add(source)
+    await db_session.flush()
+    claim_id = uuid.uuid4()
+    own_quote = "Large Lookup Layers"
+    await _seed_artifact(
+        db_session,
+        project,
+        kind="claim_ledger",
+        content={
+            "claims": [
+                {
+                    "id": str(claim_id),
+                    "text": "L3 uses lookup layers.",
+                    "status": "sourced",
+                    "quote": own_quote,
+                    "quote_verified": True,
+                    "locator": "line 9",
+                    "source_id": str(source.id),
+                    "evidence": [
+                        {
+                            "source_url": "https://example.org/l3",
+                            "quote": own_quote,
+                            "locator": "line 9",
+                            "source_id": str(source.id),
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    await db_session.commit()
+
+    body = (await core_client.get(f"/api/projects/{project.id}/research")).json()
+    assert body["claims"][0]["evidence"] == []
+    assert body["claims"][0]["support_note"] is None
+
+
+async def test_a_demoted_claim_shows_why_it_is_only_assumed(core_client, db_session):
+    """The support_note reaches the page unchanged; the reader words are the
+    screen's job (frontend sections.tsx)."""
+    project = await _seed_project(db_session)
+    source = Source(project_id=project.id, title="L3 paper", url="https://example.org/l3")
+    db_session.add(source)
+    await db_session.flush()
+    claim_id = uuid.uuid4()
+    await _seed_artifact(
+        db_session,
+        project,
+        kind="claim_ledger",
+        content={
+            "claims": [
+                {
+                    "id": str(claim_id),
+                    "text": "The lookup table is the whole story.",
+                    "status": "assumed",
+                    "quote": None,
+                    "quote_verified": False,
+                    "locator": None,
+                    "source_id": None,
+                    "evidence": [
+                        {
+                            "source_url": "https://example.org/l3",
+                            "quote": "Lookup layers help retrieval.",
+                            "locator": "line 4",
+                            "source_id": str(source.id),
+                        }
+                    ],
+                    "support_note": "the cited passage does not show a useful part of this claim",
+                }
+            ]
+        },
+    )
+    await db_session.commit()
+
+    body = (await core_client.get(f"/api/projects/{project.id}/research")).json()
+    claim = body["claims"][0]
+    assert claim["status"] == "assumed"
+    assert claim["quote"] is None
+    assert claim["support_note"] == "the cited passage does not show a useful part of this claim"
+    # The demoted claim kept its quote cleared, so its evidence is not a
+    # duplicate of anything the page shows.
+    assert claim["evidence"][0]["quote"] == "Lookup layers help retrieval."
 
 
 async def test_note_is_the_whole_note_not_a_one_line_quote(core_client, db_session):

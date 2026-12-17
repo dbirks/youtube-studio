@@ -493,6 +493,21 @@ body[data-screen="research"] .shell-panel {
 .research__unverified {
   font-size: 12px;
 }
+/* Every quote a claim carries, each with its own source line: the claim's
+   own quote first, then the ledger's evidence quotes (a comparison shows
+   both sides). */
+.research__claim-quote {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+/* One quiet line under the sentence: why an assumed claim is only assumed. */
+.research__support-note {
+  margin: 0;
+  padding: 0 12px 10px;
+  font-size: 12px;
+}
 .research__claim-source a,
 .research__sources a {
   color: var(--info);
