@@ -1,0 +1,170 @@
+// Three.js connectors and arrows with world-space thickness and deterministic reveal.
+import * as THREE from "three";
+import { clamp01 } from "../shared/math.js";
+import type { ColorInput, Vec3 } from "../shared/types.js";
+import type { KitContext } from "./context.js";
+import type { ArrowHandle, ArrowOptions } from "./types.js";
+
+interface Segment {
+  mesh: THREE.Mesh;
+  start: THREE.Vector3;
+  end: THREE.Vector3;
+  length: number;
+  startCum: number;
+  material: THREE.MeshBasicMaterial;
+}
+
+export interface ArrowHandleImpl extends ArrowHandle {
+  readonly object: THREE.Group;
+}
+
+function orientCylinder(
+  mesh: THREE.Mesh,
+  from: THREE.Vector3,
+  to: THREE.Vector3,
+  length: number,
+): void {
+  const dir = to.clone().sub(from).normalize();
+  mesh.position.copy(from).addScaledVector(dir, length / 2);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+}
+
+export function buildArrow(
+  ctx: KitContext,
+  points: Vec3[],
+  options: ArrowOptions = {},
+): ArrowHandleImpl {
+  const density = ctx.resources;
+  const group = new THREE.Group();
+  ctx.addObject(group);
+  const color = ctx.palette.resolve(options.color ?? "lavender");
+  const radius = options.radius ?? 0.045;
+  const headRadius = options.headRadius ?? 0.14;
+  const headLength = options.headLength ?? 0.34;
+  const opacity = options.opacity ?? 1;
+  const baseMat = density.trackMaterial(
+    new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity }),
+  );
+  const headMat = density.trackMaterial(
+    new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity }),
+  );
+  const cylGeo = density.trackGeometry(new THREE.CylinderGeometry(1, 1, 1, 12, 1, false));
+  const coneGeo = density.trackGeometry(new THREE.ConeGeometry(1, 1, 14, 1, false));
+  const segments: Segment[] = [];
+  const vecs = points.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
+  if (vecs.length < 2) throw new Error("k.arrow: at least two points are required");
+  let cum = 0;
+  for (let i = 0; i < vecs.length - 1; i++) {
+    const from = vecs[i];
+    const to = vecs[i + 1];
+    const length = from.distanceTo(to);
+    if (length < 1e-6) continue;
+    const mesh = new THREE.Mesh(cylGeo, baseMat);
+    mesh.frustumCulled = false;
+    const seg: Segment = { mesh, start: from, end: to, length, startCum: cum, material: baseMat };
+    orientCylinder(mesh, from, to, length);
+    mesh.scale.set(radius, length, radius);
+    group.add(mesh);
+    segments.push(seg);
+    cum += length;
+  }
+  const totalLength =
+    segments.length > 0
+      ? segments[segments.length - 1].startCum + segments[segments.length - 1].length
+      : 0;
+  const hasHead = options.head ?? true;
+  let head: THREE.Mesh | null = null;
+  let headLengthActual = headLength;
+  let headLengthReserved = 0;
+  if (hasHead && segments.length > 0) {
+    headLengthReserved = Math.min(headLength, totalLength * 0.35);
+    headLengthActual = headLengthReserved;
+    head = new THREE.Mesh(coneGeo, headMat);
+    head.frustumCulled = false;
+    group.add(head);
+  }
+
+  function placeHeadAt(end: THREE.Vector3, dir: THREE.Vector3): void {
+    if (!head) return;
+    head.position.copy(end).addScaledVector(dir, -headLengthActual / 2);
+    head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    head.scale.set(headRadius, headLengthActual, headRadius);
+  }
+
+  let progress = 1;
+  function applyProgress(): void {
+    const limit = totalLength * clamp01(progress);
+    let lastVisibleEnd: THREE.Vector3 | null = null;
+    let lastDir: THREE.Vector3 | null = null;
+    for (const seg of segments) {
+      const segEnd = seg.startCum + seg.length;
+      const visibleLen = Math.max(0, Math.min(limit, segEnd) - seg.startCum);
+      if (visibleLen <= 1e-6) {
+        seg.mesh.visible = false;
+        continue;
+      }
+      seg.mesh.visible = true;
+      const dir = seg.end.clone().sub(seg.start).normalize();
+      const clippedEnd = seg.start.clone().addScaledVector(dir, visibleLen);
+      orientCylinder(seg.mesh, seg.start, clippedEnd, visibleLen);
+      seg.mesh.scale.set(radius, visibleLen, radius);
+      lastVisibleEnd = clippedEnd;
+      lastDir = dir;
+    }
+    if (head) {
+      const showHead =
+        lastVisibleEnd !== null && lastDir !== null && progress * totalLength >= totalLength - 1e-6;
+      head.visible = showHead;
+      if (showHead && lastVisibleEnd && lastDir) {
+        const shortenedEnd = lastVisibleEnd.clone().addScaledVector(lastDir, -headLengthActual);
+        // The line reaches the cone base, then the cone points to the endpoint.
+        const end = lastVisibleEnd.clone();
+        const baseEnd = end.clone().addScaledVector(lastDir, -headLengthActual);
+        if (segments.length > 0) {
+          const lastSeg = segments[segments.length - 1];
+          const lastSegVisible =
+            Math.min(limit, lastSeg.startCum + lastSeg.length) - lastSeg.startCum;
+          if (lastSegVisible > headLengthActual) {
+            const clipped = lastSeg.start
+              .clone()
+              .addScaledVector(lastDir, lastSegVisible - headLengthActual);
+            orientCylinder(lastSeg.mesh, lastSeg.start, clipped, lastSegVisible - headLengthActual);
+            lastSeg.mesh.scale.set(radius, lastSegVisible - headLengthActual, radius);
+          }
+        }
+        placeHeadAt(end, lastDir);
+        void baseEnd;
+        void shortenedEnd;
+      }
+    }
+  }
+  applyProgress();
+
+  const handle: ArrowHandleImpl = {
+    object: group,
+    setProgress(next: number) {
+      progress = next;
+      applyProgress();
+      return handle;
+    },
+    setOpacity(alpha: number) {
+      const a = clamp01(alpha);
+      for (const mat of [baseMat, headMat]) {
+        mat.transparent = a < 1;
+        mat.opacity = a;
+      }
+      return handle;
+    },
+    setColor(next: ColorInput) {
+      const resolved = ctx.palette.resolve(next);
+      baseMat.color.set(resolved);
+      headMat.color.set(resolved);
+      return handle;
+    },
+    setVisible(next: boolean) {
+      group.visible = next;
+      return handle;
+    },
+  };
+  return handle;
+}

@@ -1,0 +1,19 @@
+{
+  "spool": "out/spool",
+  "limits": {
+    "wall_timeout_ms": 300000,
+    "cpu_seconds": 120,
+    "memory_mb": 3072,
+    "processes": 192,
+    "output_bytes": 134217728,
+    "output_file_bytes": 33554432,
+    "open_files": 4096,
+    "cpus": 2,
+    "scratch_bytes": 536870912
+  },
+  "poll_interval_ms": 100,
+  "max_concurrent_jobs": 2,
+  "sample_interval_ms": 1000,
+  "gl": "swiftshader",
+  "bwrap_path": "bwrap"
+}

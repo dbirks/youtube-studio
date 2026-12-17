@@ -1,0 +1,323 @@
+// Assemble the scene toolkit: typed scene API plus the runtime used by the harness.
+import * as THREE from "three";
+import {
+  clamp01,
+  easeInCubic,
+  easeInOutCubic,
+  easeOutCubic,
+  lerp,
+  seededRandom,
+  seededRandomKey,
+  smoothstep,
+} from "../shared/math.js";
+import type { Rect, Vec3 } from "../shared/types.js";
+import { buildArrow } from "./arrows.js";
+import { buildBox } from "./box.js";
+import { type CameraFitter, createCameraFitter } from "./camera.js";
+import type { GeometryEntry, KitContext } from "./context.js";
+import { buildGround } from "./ground.js";
+import { buildCells } from "./instanced-cells.js";
+import { type OverlayItem, OverlayRegistry } from "./overlay.js";
+import { drawOverlay } from "./overlay-draw.js";
+import type { GeometryBlock } from "./overlay-labels.js";
+import { convexHull, type Point2 } from "./polygon.js";
+import { createResources, type Resources } from "./resources.js";
+import { buildBars, buildRows, buildTable } from "./shapes.js";
+import type {
+  ArrowHandle,
+  ArrowOptions,
+  BarsHandle,
+  BarsOptions,
+  BoxHandle,
+  BoxOptions,
+  CellsHandle,
+  CellsOptions,
+  FitCameraOptions,
+  FitTarget,
+  GroundHandle,
+  GroundOptions,
+  LabelHandle,
+  LabelOptions,
+  PanelHandle,
+  PanelOptions,
+  RowsHandle,
+  RowsOptions,
+  SceneKit,
+  SceneKitOptions,
+  SceneUpdate,
+  TableHandle,
+  TableOptions,
+  TextHandle,
+  TextOptions,
+} from "./types.js";
+
+export interface KitRuntime {
+  setUpdate(update: SceneUpdate): void;
+  beginFrame(tMs: number): OverlayItem[] | null;
+  applyCamera(): void;
+  drawOverlay(
+    ctx: CanvasRenderingContext2D,
+    tMs: number,
+    captionBounds: Rect[],
+  ): { items: OverlayItem[]; geometryBlocks: GeometryBlock[] };
+  project(p: Vec3): { x: number; y: number };
+  currentTime(): number;
+  dispose(): void;
+}
+
+export interface CreatedKit {
+  kit: SceneKit;
+  runtime: KitRuntime;
+  dispose(): void;
+}
+
+function makeContext(options: SceneKitOptions): KitContext {
+  const resources: Resources = createResources();
+  const scene = new THREE.Scene();
+  scene.background = null;
+  let idCounter = 0;
+  const geometryEntries: GeometryEntry[] = [];
+  const palette = options.palette;
+  const overlay = new OverlayRegistry(palette, (prefix) => `${prefix}-${++idCounter}`);
+  const nextId = (prefix: string): string => `${prefix}-${++idCounter}`;
+  const ctx: KitContext = {
+    width: options.width,
+    height: options.height,
+    fps: options.fps,
+    duration_ms: options.duration_ms,
+    seed: options.seed,
+    palette,
+    scene,
+    resources,
+    markers: options.markers,
+    cues: options.cues,
+    geometryEntries,
+    overlay,
+    currentT: 0,
+    nextId,
+    addObject(object: THREE.Object3D, parent?: THREE.Object3D): void {
+      if (parent) parent.add(object);
+      else scene.add(object);
+    },
+    registerGeometry(
+      id: string,
+      kind: string,
+      object: THREE.Object3D,
+      bounds?: () => THREE.Box3,
+    ): string {
+      geometryEntries.push({ id, kind, object, bounds });
+      return id;
+    },
+  };
+  return ctx;
+}
+
+export function createKit(options: SceneKitOptions): CreatedKit {
+  const ctx = makeContext(options);
+  const scene = ctx.scene;
+  const camera = new THREE.OrthographicCamera(-4, 4, 4, -4, 0.1, 400);
+  const fitter: CameraFitter = createCameraFitter(camera, options.width, options.height);
+  let update: SceneUpdate = () => {};
+  let autoFitInstalled = false;
+
+  function projectPoint(p: Vec3): { x: number; y: number } {
+    const v = new THREE.Vector3(p[0], p[1], p[2]).project(camera);
+    return {
+      x: ((v.x + 1) / 2) * options.width,
+      y: ((1 - v.y) / 2) * options.height,
+    };
+  }
+
+  function geometryBlocks(): GeometryBlock[] {
+    camera.updateMatrixWorld(true);
+    const blocks: GeometryBlock[] = [];
+    const tmp = new THREE.Box3();
+    const v = new THREE.Vector3();
+    for (const entry of ctx.geometryEntries) {
+      if (entry.bounds) tmp.copy(entry.bounds());
+      else {
+        entry.object.updateMatrixWorld(true);
+        tmp.setFromObject(entry.object);
+      }
+      if (tmp.isEmpty()) continue;
+      const corners: Point2[] = [];
+      for (const cx of [tmp.min.x, tmp.max.x]) {
+        for (const cy of [tmp.min.y, tmp.max.y]) {
+          for (const cz of [tmp.min.z, tmp.max.z]) {
+            const p = projectPoint([cx, cy, cz] as Vec3);
+            corners.push([p.x, p.y]);
+          }
+        }
+      }
+      const hull = convexHull(corners);
+      let x1 = Infinity;
+      let y1 = Infinity;
+      let x2 = -Infinity;
+      let y2 = -Infinity;
+      for (const p of corners) {
+        x1 = Math.min(x1, p[0]);
+        y1 = Math.min(y1, p[1]);
+        x2 = Math.max(x2, p[0]);
+        y2 = Math.max(y2, p[1]);
+      }
+      void v;
+      blocks.push({ id: entry.id, rect: { x1, y1, x2, y2 }, poly: hull });
+    }
+    return blocks;
+  }
+
+  const fitCamera = (targets: FitTarget | FitTarget[], opts: FitCameraOptions = {}): void => {
+    fitter.setTargets(targets, opts);
+    autoFitInstalled = true;
+  };
+
+  function applyCamera(): void {
+    if (!autoFitInstalled) {
+      autoFitInstalled = true;
+      fitter.setTargets(
+        ctx.geometryEntries.map((e) => e.object),
+        { dynamic: true },
+      );
+    }
+    fitter.fit();
+  }
+
+  const kit: SceneKit = {
+    width: options.width,
+    height: options.height,
+    fps: options.fps,
+    duration_ms: options.duration_ms,
+    seed: options.seed,
+    palette: options.palette,
+    scene,
+    camera,
+    box(boxOptions: BoxOptions): BoxHandle {
+      return buildBox(ctx, boxOptions);
+    },
+    slab(slabOptions: BoxOptions): BoxHandle {
+      return buildBox(ctx, slabOptions);
+    },
+    rows(rowsOptions: RowsOptions): RowsHandle {
+      return buildRows(ctx, rowsOptions);
+    },
+    table(tableOptions: TableOptions): TableHandle {
+      return buildTable(ctx, tableOptions);
+    },
+    cells(cellsOptions: CellsOptions): CellsHandle {
+      return buildCells(ctx, cellsOptions);
+    },
+    dottedGround(groundOptions?: GroundOptions): GroundHandle {
+      return buildGround(ctx, groundOptions);
+    },
+    arrow(from: Vec3, to: Vec3, arrowOptions?: ArrowOptions): ArrowHandle {
+      return buildArrow(ctx, [from, to], arrowOptions);
+    },
+    connector(points: Vec3[], arrowOptions?: ArrowOptions): ArrowHandle {
+      return buildArrow(ctx, points, arrowOptions);
+    },
+    label(labelOptions: LabelOptions): LabelHandle {
+      return ctx.overlay.addLabel(labelOptions);
+    },
+    text(textOptions: TextOptions): TextHandle {
+      return ctx.overlay.addText(textOptions);
+    },
+    panel(panelOptions: PanelOptions): PanelHandle {
+      return ctx.overlay.addPanel(panelOptions);
+    },
+    bars(barsOptions: BarsOptions): BarsHandle {
+      return buildBars(ctx, barsOptions);
+    },
+    fitCamera,
+    add(object: THREE.Object3D, addOptions?: { geometry?: boolean }): THREE.Object3D {
+      ctx.addObject(object);
+      if (addOptions?.geometry !== false) {
+        ctx.registerGeometry(ctx.nextId("object"), "object", object);
+      }
+      return object;
+    },
+    marker(name: string): number {
+      if (!(name in ctx.markers)) {
+        throw new Error(
+          `unknown marker "${name}"; available: ${Object.keys(ctx.markers).join(", ")}`,
+        );
+      }
+      return ctx.markers[name];
+    },
+    between(a: number, b: number, tMs?: number): number {
+      const t = tMs ?? ctx.currentT;
+      if (a === b) return t >= b ? 1 : 0;
+      return clamp01((t - a) / (b - a));
+    },
+    ease(t: number): number {
+      return easeInOutCubic(t);
+    },
+    easeIn(t: number): number {
+      return easeInCubic(t);
+    },
+    easeOut(t: number): number {
+      return easeOutCubic(t);
+    },
+    smoothstep(edge0: number, edge1: number, x: number): number {
+      return smoothstep(edge0, edge1, x);
+    },
+    clamp01(t: number): number {
+      return clamp01(t);
+    },
+    lerp(a: number, b: number, t: number): number {
+      return lerp(a, b, t);
+    },
+    random(index: number = 0): number {
+      return seededRandom(ctx.seed, index);
+    },
+    randomKey(key: string): number {
+      return seededRandomKey(ctx.seed, key);
+    },
+  };
+
+  const runtime: KitRuntime = {
+    setUpdate(next: SceneUpdate): void {
+      update = next;
+    },
+    beginFrame(tMs: number): OverlayItem[] | null {
+      ctx.currentT = tMs;
+      update(tMs);
+      applyCamera();
+      return null;
+    },
+    applyCamera,
+    project(p: Vec3): { x: number; y: number } {
+      return projectPoint(p);
+    },
+    currentTime(): number {
+      return ctx.currentT;
+    },
+    drawOverlay(
+      ctx2d: CanvasRenderingContext2D,
+      _tMs: number,
+      captionBounds: Rect[],
+    ): { items: OverlayItem[]; geometryBlocks: GeometryBlock[] } {
+      camera.updateMatrixWorld(true);
+      const blocks = geometryBlocks();
+      const result = drawOverlay(
+        ctx2d,
+        ctx.overlay,
+        blocks,
+        captionBounds,
+        projectPoint,
+        ctx.palette,
+      );
+      return { items: result.items, geometryBlocks: blocks };
+    },
+    dispose(): void {
+      ctx.resources.dispose();
+    },
+  };
+
+  return {
+    kit,
+    runtime,
+    dispose(): void {
+      runtime.dispose();
+    },
+  };
+}

@@ -1,0 +1,254 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { loadConfig } from "../build/config.js";
+import { renderJob } from "../build/renderer.js";
+import { makeSpool, root, simpleScene, testConfig, writeJob } from "./helpers.mjs";
+
+function pngSize(buf) {
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+const spool = makeSpool("render");
+const config = testConfig(spool);
+
+test("preview renders chosen half-size PNG frames, report and hashes", async () => {
+  writeJob(spool, "preview-basic", {
+    duration_ms: 2000,
+    frames_ms: [0, 600, 1400],
+    markers: { beat: 800 },
+    cues: [{ start_ms: 200, end_ms: 1900, text: "A single box." }],
+    scene: simpleScene({
+      move: true,
+      extra: `k.text({ at: [90, 120], text: "test preview", size: 36 });`,
+    }),
+    assets: { "note.txt": "asset" },
+  });
+  const result = await renderJob(config, "preview-basic");
+  const outDir = path.join(spool, "out", "preview-basic");
+  assert.equal(result.state, "done", JSON.stringify(result.error));
+  assert.equal(result.error, null);
+  assert.equal(result.mode, "preview");
+  assert.equal(result.ffprobe, null);
+  assert.equal(result.outputs.video, null);
+  assert.equal(result.outputs.poster, null);
+  assert.equal(result.report, "report.json");
+  assert.ok(fs.existsSync(path.join(outDir, "report.json")));
+  assert.ok(!fs.existsSync(path.join(outDir, "video.mp4")));
+  assert.ok(!fs.existsSync(path.join(outDir, "poster.png")));
+  const frames = fs.readdirSync(path.join(outDir, "frames")).sort();
+  assert.deepEqual(frames, ["frame-0000.png", "frame-0018.png", "frame-0042.png"]);
+  for (const name of frames) {
+    const size = pngSize(fs.readFileSync(path.join(outDir, "frames", name)));
+    assert.deepEqual(size, { width: 540, height: 960 });
+    assert.equal(result.hashes.output.frames[name].length, 64);
+  }
+  assert.equal(result.layout_problems.length, 0, JSON.stringify(result.layout_problems));
+  assert.equal(result.hashes.input.assets["note.txt"].length, 64);
+  assert.equal(result.hashes.input_sha256, result.hashes.input_sha256);
+  assert.ok(result.timings.total_ms > 0);
+  assert.ok(result.timings.compile_ms > 0);
+  assert.ok(result.timings.sandbox_wall_ms > 0);
+  assert.ok(result.timings.ms_per_frame > 0);
+  const report = JSON.parse(fs.readFileSync(path.join(outDir, "report.json"), "utf8"));
+  assert.equal(report.mode, "preview");
+  assert.equal(report.frames, 60);
+  assert.equal(report.audit.csp_violations.length, 0);
+  assert.equal(report.motion.ok, true);
+});
+
+test("layout report catches small, outside, overlapping, caption collision, contrast and covered labels", async () => {
+  const scene = `import { defineScene } from "@studio/kit";
+export default defineScene((k) => {
+  k.text({ at: [10, 10], text: "outside", size: 20 });
+  k.text({ at: [300, 300], text: "overlap one", size: 36 });
+  k.text({ at: [300, 300], text: "overlap two", size: 36 });
+  k.text({ at: [90, 1385], text: "dark caption collision", size: 36, color: "#3a3550" });
+  const big = k.box({ at: [0, 0, 0], size: [10, 10, 10], color: "lavender" });
+  k.label({ at: big.top(), text: "covered", size: 36 });
+  k.fitCamera([big], { padding: 0.02, dynamic: false });
+  return () => {};
+});
+`;
+  writeJob(spool, "layout-problems", {
+    duration_ms: 2000,
+    frames_ms: [500],
+    cues: [{ start_ms: 0, end_ms: 2000, text: "Caption lives here." }],
+    scene,
+  });
+  const result = await renderJob(config, "layout-problems");
+  assert.equal(result.state, "done");
+  const codes = new Set(result.layout_problems.map((p) => p.code));
+  for (const expected of [
+    "text_too_small",
+    "text_outside_safe_area",
+    "text_overlaps_text",
+    "text_overlaps_caption",
+    "contrast_below_4_5",
+    "label_covered_by_geometry",
+  ]) {
+    assert.ok(codes.has(expected), `missing ${expected}; got ${[...codes].join(",")}`);
+  }
+  const report = JSON.parse(
+    fs.readFileSync(path.join(spool, "out", "layout-problems", "report.json"), "utf8"),
+  );
+  assert.equal(report.problem_frames.length, 1);
+  assert.ok(
+    report.problem_frames[0].safe_area_share >= 0 && report.problem_frames[0].safe_area_share <= 1,
+  );
+});
+
+test("motion report flags a scene with no visible change for over 6 s", async () => {
+  writeJob(spool, "static-scene", {
+    duration_ms: 7000,
+    frames_ms: [1000],
+    scene: simpleScene({ move: false }),
+  });
+  const result = await renderJob(config, "static-scene");
+  assert.equal(result.state, "done");
+  assert.ok(result.layout_problems.some((p) => p.code === "no_motion_over_6s"));
+  assert.equal(result.layout_summary.motion_ok, false);
+  assert.ok(result.layout_summary.longest_static_ms > 6000);
+});
+
+test("final renders 1080x1920 30 fps MP4 with poster, sampled frames, audio and ffprobe facts", async () => {
+  writeJob(spool, "final-basic", {
+    mode: "final",
+    duration_ms: 1000,
+    poster_ms: 500,
+    markers: { beat: 400 },
+    cues: [{ start_ms: 100, end_ms: 1000, text: "One second of movement." }],
+    scene: simpleScene({ move: true }),
+  });
+  const result = await renderJob(config, "final-basic");
+  const outDir = path.join(spool, "out", "final-basic");
+  assert.equal(result.state, "done", JSON.stringify(result.error));
+  assert.equal(result.mode, "final");
+  assert.equal(result.outputs.video, "video.mp4");
+  assert.equal(result.outputs.poster, "poster.png");
+  assert.deepEqual(result.outputs.frames, ["frames/frame-0000.png", "frames/frame-0029.png"]);
+  assert.ok(fs.existsSync(path.join(outDir, "video.mp4")));
+  assert.ok(fs.existsSync(path.join(outDir, "poster.png")));
+  assert.equal(pngSize(fs.readFileSync(path.join(outDir, "poster.png"))).width, 1080);
+  assert.equal(pngSize(fs.readFileSync(path.join(outDir, "poster.png"))).height, 1920);
+  assert.equal(pngSize(fs.readFileSync(path.join(outDir, "frames", "frame-0000.png"))).width, 1080);
+  const facts = result.ffprobe;
+  assert.equal(facts.width, 1080);
+  assert.equal(facts.height, 1920);
+  assert.equal(facts.codec, "h264");
+  assert.equal(facts.pix_fmt, "yuv420p");
+  assert.equal(facts.r_frame_rate, "30/1");
+  assert.equal(facts.nb_frames, 30);
+  assert.equal(facts.nb_read_frames, 30);
+  assert.equal(facts.has_audio, true);
+  assert.equal(facts.audio_codec, "aac");
+  assert.ok(Math.abs(facts.format_duration - 1) < 0.08);
+  assert.equal(result.layout_problems.length, 0, JSON.stringify(result.layout_problems));
+  assert.equal(result.hashes.output.video_sha256.length, 64);
+  assert.equal(result.hashes.output.poster_sha256.length, 64);
+});
+
+test("repeated job_id with equal input hashes returns the stored result; changed input rerenders", async () => {
+  const outDir = path.join(spool, "out", "preview-basic");
+  const before = fs.readFileSync(path.join(outDir, "result.json"), "utf8");
+  const mtime = fs.statSync(path.join(outDir, "result.json")).mtimeMs;
+  const stored = await renderJob(config, "preview-basic");
+  assert.equal(fs.readFileSync(path.join(outDir, "result.json"), "utf8"), before);
+  assert.equal(fs.statSync(path.join(outDir, "result.json")).mtimeMs, mtime);
+  assert.deepEqual(stored.hashes.input, JSON.parse(before).hashes.input);
+  const inputDir = path.join(spool, "in", "preview-basic");
+  fs.writeFileSync(
+    path.join(inputDir, "scene.ts"),
+    simpleScene({
+      text: "changed box",
+      extra: `k.text({ at: [90, 120], text: "changed", size: 36 });`,
+    }),
+  );
+  const changed = await renderJob(config, "preview-basic");
+  assert.equal(changed.state, "done", JSON.stringify(changed.error));
+  assert.notEqual(changed.hashes.input_sha256, stored.hashes.input_sha256);
+  assert.notEqual(fs.readFileSync(path.join(outDir, "result.json"), "utf8"), before);
+});
+
+test("removed cancel marker: cancel before start writes cancelled state and wipes artifacts", async () => {
+  writeJob(spool, "cancel-start", { duration_ms: 2000, frames_ms: [500], scene: simpleScene() });
+  const cancelFile = path.join(spool, "cancel", "cancel-start");
+  fs.writeFileSync(cancelFile, "cancel");
+  const result = await renderJob(config, "cancel-start");
+  const outDir = path.join(spool, "out", "cancel-start");
+  assert.equal(result.state, "cancelled");
+  assert.equal(result.error.code, "cancelled");
+  assert.deepEqual(fs.readdirSync(outDir), ["result.json"]);
+  assert.equal(result.outputs.frames.length, 0);
+  fs.rmSync(cancelFile);
+});
+
+test("cancel during render kills the sandbox and leaves only a cancelled result", async () => {
+  writeJob(spool, "cancel-during", {
+    mode: "final",
+    duration_ms: 2000,
+    cues: [{ start_ms: 200, end_ms: 1800, text: "Cancel me while rendering." }],
+    scene: simpleScene({ move: true }),
+  });
+  const cancelFile = path.join(spool, "cancel", "cancel-during");
+  const promise = renderJob(config, "cancel-during");
+  await delay(1900);
+  fs.writeFileSync(cancelFile, "cancel");
+  const result = await promise;
+  const outDir = path.join(spool, "out", "cancel-during");
+  assert.equal(result.state, "cancelled", JSON.stringify(result.error));
+  assert.equal(result.error.code, "cancelled");
+  assert.ok(result.timings.sandbox_wall_ms > 0);
+  assert.deepEqual(fs.readdirSync(outDir), ["result.json"]);
+  assert.ok(fs.existsSync(cancelFile));
+  fs.rmSync(cancelFile);
+});
+
+test("sandbox unavailable fails clearly and never runs the job unprotected", async () => {
+  const missing = path.join(root, "out", "no-such-bwrap-binary");
+  const brokenScript = path.join(root, "out", "test-broken-bwrap.sh");
+  fs.writeFileSync(brokenScript, "#!/bin/sh\necho broken-sandbox >&2\nexit 1\n", { mode: 0o755 });
+  writeJob(spool, "sandbox-missing", { duration_ms: 1000, frames_ms: [400], scene: simpleScene() });
+  for (const bwrapPath of [missing, brokenScript]) {
+    const local = loadConfig({ configPath: path.join(root, "config.json"), cwd: root, env: {} });
+    local.spool = spool;
+    local.limits = { ...local.limits };
+    local.bwrap_path = bwrapPath;
+    const result = await renderJob(local, "sandbox-missing");
+    assert.equal(result.state, "failed", bwrapPath);
+    assert.equal(result.error.code, "sandbox_unavailable", bwrapPath);
+    assert.match(result.error.message, /refusing to run scene code unprotected/, bwrapPath);
+    const outDir = path.join(spool, "out", "sandbox-missing");
+    assert.deepEqual(fs.readdirSync(outDir), ["result.json"], bwrapPath);
+  }
+});
+
+test("output size limit fails with limit_output and leaves no partial artifacts", async () => {
+  const local = testConfig(spool);
+  local.limits = { ...local.limits, output_bytes: 12000 };
+  writeJob(spool, "output-limit", {
+    duration_ms: 2000,
+    frames_ms: [0, 500, 1000, 1500],
+    scene: simpleScene(),
+  });
+  const result = await renderJob(local, "output-limit");
+  assert.equal(result.state, "failed");
+  assert.equal(result.error.code, "limit_output");
+  assert.deepEqual(fs.readdirSync(path.join(spool, "out", "output-limit")), ["result.json"]);
+});
+
+test("invalid job writes a failed result with invalid_job", async () => {
+  const dir = path.join(spool, "in", "bad-job");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "job.json"), '{"mode":"nope"}');
+  const result = await renderJob(config, "bad-job");
+  assert.equal(result.state, "failed");
+  assert.equal(result.error.code, "invalid_job");
+  assert.equal(result.mode, null);
+  assert.deepEqual(fs.readdirSync(path.join(spool, "out", "bad-job")), ["result.json"]);
+});

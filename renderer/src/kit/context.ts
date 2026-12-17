@@ -1,0 +1,36 @@
+import type * as THREE from "three";
+import type { CaptionCue } from "../shared/captions.js";
+import type { Palette } from "../shared/types.js";
+import type { OverlayRegistry } from "./overlay.js";
+import type { Resources } from "./resources.js";
+
+export interface GeometryEntry {
+  id: string;
+  kind: string;
+  object: THREE.Object3D;
+  bounds?: () => THREE.Box3;
+}
+
+export interface KitContext {
+  readonly width: number;
+  readonly height: number;
+  readonly fps: number;
+  readonly duration_ms: number;
+  readonly seed: number;
+  readonly palette: Palette;
+  readonly scene: THREE.Scene;
+  readonly resources: Resources;
+  readonly markers: Record<string, number>;
+  readonly cues: CaptionCue[];
+  readonly geometryEntries: GeometryEntry[];
+  readonly overlay: OverlayRegistry;
+  currentT: number;
+  nextId(prefix: string): string;
+  addObject(object: THREE.Object3D, parent?: THREE.Object3D): void;
+  registerGeometry(
+    id: string,
+    kind: string,
+    object: THREE.Object3D,
+    bounds?: () => THREE.Box3,
+  ): string;
+}

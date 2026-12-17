@@ -1,0 +1,38 @@
+{
+  "name": "studio-renderer",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "pretest": "pnpm build",
+    "test": "node --test --test-concurrency=1 tests/",
+    "preattack": "pnpm build",
+    "attack": "node scripts/attack.mjs",
+    "predemo": "pnpm build",
+    "demo": "node scripts/demo.mjs",
+    "bench": "node scripts/bench.mjs",
+    "renderer": "node build/cli.js",
+    "prebench": "pnpm build"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-mono": "5.3.2",
+    "@fontsource/ibm-plex-sans": "5.3.1",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "26.6.12",
+    "@types/three": "0.187.0",
+    "playwright": "1.66.0",
+    "typescript": "5.9.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": []
+  }
+}

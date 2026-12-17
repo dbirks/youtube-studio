@@ -62,3 +62,5 @@ Decisions made while building without David present, and what was observed. Newe
   now flags a "not" just before a quote. Also fixed wrong Hugging Face links, weak search terms, arXiv rate limits and non-web ports. General web search uses DuckDuckGo Lite without a key: unofficial, it can stop working.
   **For David:** a SearXNG address or a search API key would make research more dependable.
 - Publisher repairs finished: 102 tests pass, all nine of my review tests included. Hydrogen reviews it next. Contract now defines the publish page, settings and guidance. Briefed: Compare, Versions, Library; Publish, Publishing, Settings, Guidance.
+- **Renderer merged (DeepSeek).** On my rerun: 19 tests, 40 of 40 attack checks, four demo MP4s at 1080x1920 with sound. An 8-second video takes about 8 s to render and 1.5 GB of memory. The Docker image is not built yet. Looking at the frames I found
+  faults its layout check missed (arrow through a word, a value label beside the wrong bar, arrows stopping short, lone caption words); `renderer-polish` fixes them and adds checks.
