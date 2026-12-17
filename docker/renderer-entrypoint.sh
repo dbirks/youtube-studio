@@ -33,6 +33,8 @@ Required container settings (see docs/deployment.md):
   - security_opt: systempaths=unconfined (Docker masks paths under /proc;
     masked submounts make the kernel refuse bwrap's fresh procfs mount:
     "VFS: Mount too revealing", bubblewrap#738)
+  - security_opt: apparmor=unconfined (on Ubuntu/Debian hosts Docker's own
+    AppArmor profile forbids bwrap's mounts: "Failed to make / slave")
   - no capabilities needed; bwrap is fine under cap_drop ALL and
     no-new-privileges when user namespaces are available
 EOF

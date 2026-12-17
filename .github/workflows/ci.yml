@@ -227,6 +227,7 @@ jobs:
             --cap-drop ALL \
             --security-opt seccomp=unconfined \
             --security-opt systempaths=unconfined \
+            --security-opt apparmor=unconfined \
             --security-opt no-new-privileges:true \
             --user pwuser \
             --memory 8g \

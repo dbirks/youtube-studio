@@ -111,6 +111,9 @@ services:
     security_opt:
       - seccomp=unconfined
       - systempaths=unconfined
+      # Ubuntu/Debian hosts: Docker's own AppArmor profile forbids the mounts
+      # bwrap makes. No effect on hosts without AppArmor.
+      - apparmor=unconfined
       - "no-new-privileges:true"
     user: pwuser
     environment:
