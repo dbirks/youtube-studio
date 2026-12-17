@@ -265,3 +265,41 @@ export default defineScene((k) => {
     assert.ok(maxYFirst < minYSecond, `rows interleaved: maxY1=${maxYFirst} minY2=${minYSecond}`);
   }
 });
+
+for (const [name, made] of [
+  ["one after the other", "const a = one.map(card(0.3)); const b = two.map(card(0));"],
+  [
+    "word by word in turn",
+    "const a: ReturnType<typeof k.card>[] = []; const b: ReturnType<typeof k.card>[] = []; two.forEach((w, i) => { if (one[i]) a.push(card(0.3)(one[i], i)); b.push(card(0)(w, i)); });",
+  ],
+]) {
+  test(`two sentences at nearly the same place are never mixed into one, made ${name}`, async () => {
+    const code = `import { defineScene } from "@studio/kit";
+export default defineScene((k) => {
+  const one = ["I", "live", "in", "Oslo"];
+  const two = ["We", "walked", "through", "Oslo", "today"];
+  const card = (up: number) => (w: string, i: number) =>
+    k.card({ at: [-3 + i * 1.1, 1.5 + up, 3 - i * 1.1], text: w, size: 48, bg: "ink", color: "text", border: "muted" });
+  ${made}
+  k.shots([{ at: 0, show: [...a, ...b] }]);
+  return () => {};
+});
+`;
+    const { result, report } = await renderScene(`lbl-mix-${name.length}`, 1000, code);
+    assert.equal(result.state, "done", JSON.stringify(result.error ?? {}));
+    assert.ok(report.problem_frames.length > 0, "nothing was measured");
+    for (const frame of report.problem_frames) {
+      const cards = frame.items.filter((it) => it.kind === "card");
+      assert.equal(cards.length, 9);
+      const read = [...cards]
+        .sort((p, q) => Math.round((p.bounds.y1 - q.bounds.y1) / 20) || p.bounds.x1 - q.bounds.x1)
+        .map((it) => it.text)
+        .join(" ");
+      assert.ok(read.includes("I live in Oslo"), read);
+      assert.ok(read.includes("We walked through Oslo today"), read);
+      for (let i = 0; i < cards.length; i++)
+        for (let j = i + 1; j < cards.length; j++)
+          assert.ok(overlapArea(cards[i].bounds, cards[j].bounds) < 4, read);
+    }
+  });
+}

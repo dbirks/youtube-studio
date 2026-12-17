@@ -38,35 +38,37 @@ function inside(v: number, half: number, low: number, high: number): number {
   return half * 2 > high - low ? (low + high) / 2 : Math.min(high - half, Math.max(low + half, v));
 }
 
+/**
+ * Which cards form one row of words. Cards are read in the order the scene made them: a card continues
+ * the row whose last card stands to its left at about the same height. A card that starts again at
+ * the left begins a new row, so two sentences standing close together stay two sentences.
+ */
 function clusterRows(cards: MeasuredCard[]): MeasuredCard[][] {
-  const visited = new Set<number>();
-  const groups: MeasuredCard[][] = [];
-  for (let i = 0; i < cards.length; i++) {
-    if (visited.has(i)) continue;
-    visited.add(i);
-    const queue = [cards[i]];
-    const cluster: MeasuredCard[] = [];
-    while (queue.length > 0) {
-      const cur = queue.shift();
-      if (!cur) break;
-      cluster.push(cur);
-      for (let j = 0; j < cards.length; j++) {
-        if (visited.has(j)) continue;
-        const cand = cards[j];
-        const dx = Math.abs(cur.cx - cand.cx);
-        const dy = Math.abs(cur.cy - cand.cy);
-        const maxH = Math.max(cur.h, cand.h);
-        const maxW = Math.max(cur.w, cand.w);
-        if (dx >= 20 && dy <= maxH * 0.65 && dx <= maxW * 2.5 + 80) {
-          visited.add(j);
-          queue.push(cand);
-        }
+  const rows: MeasuredCard[][] = [];
+  let previous: MeasuredCard[] | null = null;
+  for (const card of [...cards].sort((a, b) => a.index - b.index)) {
+    let best: MeasuredCard[] | null = null;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (const row of rows) {
+      const last = row[row.length - 1];
+      const dx = card.cx - last.cx;
+      const dy = Math.abs(card.cy - last.cy);
+      if (dx < 20 || dx > Math.max(last.w, card.w) * 2.5 + 80) continue;
+      if (dy > Math.max(last.h, card.h) * 0.65) continue;
+      const score = dx + dy * 3 - (row === previous ? 60 : 0);
+      if (score < bestScore) {
+        best = row;
+        bestScore = score;
       }
     }
-    cluster.sort((a, b) => a.cx - b.cx || a.index - b.index);
-    groups.push(cluster);
+    if (best) best.push(card);
+    else {
+      best = [card];
+      rows.push(best);
+    }
+    previous = best;
   }
-  return groups;
+  return rows;
 }
 
 function layoutRowGroup(cluster: MeasuredCard[]): PlacedCard[] {
