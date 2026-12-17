@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     allowed_origins: str = ""
     max_chunk_bytes: int = DEFAULT_MAX_CHUNK_BYTES
     interrupted_after_s: int = DEFAULT_INTERRUPTED_AFTER_S
+    #: Comma-separated process roles (STUDIO_ROLES): api, worker, or all.
+    roles: str = "api,worker"
+    #: There is no login, so only this machine can connect unless STUDIO_HOST says otherwise.
+    host: str = "127.0.0.1"
+    port: int = 8000
+    sse_heartbeat_s: float = 15.0
 
     # --- speech / inference (OpenAI-compatible endpoint; never hardcode URLs or keys) ---
     #: Base URL of the OpenAI-compatible inference endpoint (STUDIO_INFERENCE_BASE_URL).
@@ -57,3 +63,14 @@ class Settings(BaseSettings):
         return frozenset(
             origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()
         )
+
+    @property
+    def role_set(self) -> frozenset[str]:
+        tokens = {role.strip().lower() for role in self.roles.split(",") if role.strip()}
+        if "all" in tokens:
+            return frozenset({"api", "worker"})
+        return frozenset(tokens)
+
+
+# Ensure core ORM tables register on Base.metadata whenever Settings is imported (e.g. Alembic).
+import studio.core.models as _core_models  # noqa: E402, F401

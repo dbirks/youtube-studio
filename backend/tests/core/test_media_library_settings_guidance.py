@@ -1,0 +1,223 @@
+"""Tests for media path traversal & Range, library FTS, settings masking, and guidance."""
+
+import uuid
+
+import pytest
+from tests.core.seed import seed_all
+
+from studio.core.media import resolve_artifact_path, store_bytes
+from studio.core.models import Artifact
+from studio.errors import ApiError
+
+
+async def test_media_path_traversal_and_range_edge_cases(
+    core_client, core_settings, db_session, tmp_path
+):
+    payload = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"  # 36 bytes
+    blob = store_bytes(core_settings.media_dir, payload)
+    empty_blob = store_bytes(core_settings.media_dir, b"")
+
+    good_art = Artifact(
+        kind="video",
+        title="good",
+        mime_type="video/mp4",
+        path=blob.rel_path,
+        size_bytes=blob.size_bytes,
+        sha256=blob.sha256,
+    )
+    empty_art = Artifact(
+        kind="video",
+        title="empty",
+        mime_type="video/mp4",
+        path=empty_blob.rel_path,
+        size_bytes=0,
+        sha256=empty_blob.sha256,
+    )
+    traversal_art = Artifact(
+        kind="video",
+        title="evil",
+        mime_type="video/mp4",
+        path="../../etc/passwd",
+        size_bytes=10,
+        sha256="0" * 64,
+    )
+    abs_art = Artifact(
+        kind="video",
+        title="abs",
+        mime_type="video/mp4",
+        path="/etc/passwd",
+        size_bytes=10,
+        sha256="0" * 64,
+    )
+    db_session.add_all([good_art, empty_art, traversal_art, abs_art])
+    await db_session.commit()
+
+    # Path traversal checks (direct helper + HTTP endpoint)
+    outside = tmp_path / "secret.txt"
+    outside.write_text("secret")
+    symlink_path = core_settings.media_dir / "blobs" / "link.txt"
+    symlink_path.parent.mkdir(parents=True, exist_ok=True)
+    symlink_path.symlink_to(outside)
+
+    for bad_rel in ("../../etc/passwd", "/etc/passwd", "blobs/link.txt", "a\x00b", ""):
+        with pytest.raises(ApiError) as exc_info:
+            resolve_artifact_path(core_settings.media_dir, bad_rel)
+        assert exc_info.value.status_code == 403
+
+    assert (await core_client.get(f"/api/media/{traversal_art.id}")).status_code == 403
+    assert (await core_client.get(f"/api/media/{abs_art.id}")).status_code == 403
+    assert (await core_client.get("/api/media/../../etc/passwd")).status_code == 404
+
+    # Full response (200)
+    full = await core_client.get(f"/api/media/{good_art.id}")
+    assert full.status_code == 200
+    assert full.headers["accept-ranges"] == "bytes"
+    assert full.headers["content-length"] == "36"
+    assert full.content == payload
+
+    # Single ranges (206)
+    r1 = await core_client.get(f"/api/media/{good_art.id}", headers={"Range": "bytes=0-9"})
+    assert r1.status_code == 206
+    assert r1.headers["content-range"] == "bytes 0-9/36"
+    assert r1.content == b"0123456789"
+
+    r2 = await core_client.get(f"/api/media/{good_art.id}", headers={"Range": "bytes=30-"})
+    assert r2.status_code == 206
+    assert r2.headers["content-range"] == "bytes 30-35/36"
+    assert r2.content == b"UVWXYZ"
+
+    r3 = await core_client.get(f"/api/media/{good_art.id}", headers={"Range": "bytes=-6"})
+    assert r3.status_code == 206
+    assert r3.headers["content-range"] == "bytes 30-35/36"
+    assert r3.content == b"UVWXYZ"
+
+    r4 = await core_client.get(f"/api/media/{good_art.id}", headers={"Range": "bytes=30-9999"})
+    assert r4.status_code == 206
+    assert r4.headers["content-range"] == "bytes 30-35/36"
+    assert r4.content == b"UVWXYZ"
+
+    # Multi-range falls back cleanly to 200 full body
+    r_multi = await core_client.get(f"/api/media/{good_art.id}", headers={"Range": "bytes=0-2,4-6"})
+    assert r_multi.status_code == 200
+    assert r_multi.content == payload
+
+    # Unsatisfiable / malformed ranges -> 416 with Content-Range: bytes */N
+    for bad_range in ("bytes=36-", "bytes=10-5", "bytes=abc", "bytes=-0", "items=0-5", "bytes=-"):
+        r_bad = await core_client.get(f"/api/media/{good_art.id}", headers={"Range": bad_range})
+        assert r_bad.status_code == 416, bad_range
+        assert r_bad.headers["content-range"] == "bytes */36"
+
+    # Empty file with Range -> 416
+    r_empty = await core_client.get(f"/api/media/{empty_art.id}", headers={"Range": "bytes=0-0"})
+    assert r_empty.status_code == 416
+    assert r_empty.headers["content-range"] == "bytes */0"
+
+
+async def test_library_fts_and_filters(core_client, db_session):
+    await seed_all(db_session)
+    await db_session.commit()
+
+    # Search for "paged" (matches research note and voice transcript "pages" via stemming!)
+    res = (await core_client.get("/api/library?q=paged")).json()
+    assert len(res["hits"]) >= 2
+    assert any(h["kind"] == "research" and h["match"].lower() == "paged" for h in res["hits"])
+    assert any(h["kind"] == "transcript" and h["match"].lower() == "pages" for h in res["hits"])
+    for hit in res["hits"]:
+        assert "before" in hit and "match" in hit and "after" in hit
+        assert hit["match"] != ""
+
+    # Filter modes
+    pub = (await core_client.get("/api/library?filter=published")).json()
+    assert [p["title"] for p in pub["projects"]] == ["Sample: What GQA actually shares"]
+
+    res_only = (await core_client.get("/api/library?filter=research_only")).json()
+    assert {p["title"] for p in res_only["projects"]} == {
+        "Sample: Quantization",
+        "Sample: Paged attention, drawn",
+    }
+
+    pl = (await core_client.get("/api/library?filter=playlist:LLM inference")).json()
+    assert len(pl["projects"]) == 2
+
+    bad_filter = await core_client.get("/api/library?filter=bogus")
+    assert bad_filter.status_code == 422
+
+
+async def test_settings_secret_masking(core_client, core_app):
+    core_app.state.settings.inference_api_key = None
+    assert (await core_client.get("/api/settings/unknown")).status_code == 404
+
+    initial = (await core_client.get("/api/settings/models")).json()
+    assert initial["secrets"]["inference_api_key"] == {"configured": False}
+
+    # Store a secret and a data field
+    updated = (
+        await core_client.put(
+            "/api/settings/models",
+            json={
+                "data": {"inference_base_url": "https://llm.internal/v1"},
+                "secrets": {"inference_api_key": "super-secret-token-value"},
+            },
+        )
+    ).json()
+    assert updated["data"]["inference_base_url"] == "https://llm.internal/v1"
+    assert updated["secrets"]["inference_api_key"] == {"configured": True}
+    assert "super-secret-token-value" not in str(updated)
+
+    # Echoing back the masked shape must not clobber the stored secret
+    echoed = (
+        await core_client.put(
+            "/api/settings/models",
+            json={
+                "data": {"inference_base_url": "https://llm2.internal/v1"},
+                "secrets": {"inference_api_key": {"configured": True}},
+            },
+        )
+    ).json()
+    assert echoed["secrets"]["inference_api_key"] == {"configured": True}
+
+    # Clearing secret with null sets configured=False
+    cleared = (
+        await core_client.put(
+            "/api/settings/models",
+            json={"secrets": {"inference_api_key": None}},
+        )
+    ).json()
+    assert cleared["secrets"]["inference_api_key"] == {"configured": False}
+
+
+async def test_guidance_lifecycle(core_client, db_session):
+    await seed_all(db_session)
+    await db_session.commit()
+
+    g = (await core_client.get("/api/guidance")).json()
+    assert g["current"]["version"] == 7
+    assert len(g["proposals"]) == 2
+    p_teach, p_gloss = g["proposals"][1], g["proposals"][0]
+    if p_teach["kind"] != "teaching_guide":
+        p_teach, p_gloss = p_gloss, p_teach
+
+    # Accept teaching proposal -> creates version 8
+    acc = await core_client.post(f"/api/guidance/proposals/{p_teach['id']}/accept")
+    assert acc.status_code == 200
+    assert acc.json()["version"]["version"] == 8
+    assert "6 s on screen" in acc.json()["version"]["teaching_guide"]
+
+    # Double accept -> 409 invalid_state
+    assert (
+        await core_client.post(f"/api/guidance/proposals/{p_teach['id']}/accept")
+    ).status_code == 409
+
+    # Edit & apply glossary proposal -> creates version 9
+    ed = await core_client.post(
+        f"/api/guidance/proposals/{p_gloss['id']}/edit",
+        json={"proposed_content": {"term": "vLLM", "pronunciation": "vee L L M"}, "apply": True},
+    )
+    assert ed.status_code == 200
+    assert ed.json()["version"]["version"] == 9
+    assert ed.json()["version"]["pronunciation_glossary"]["vLLM"] == "vee L L M"
+
+    # Missing proposal -> 404
+    assert (
+        await core_client.post(f"/api/guidance/proposals/{uuid.uuid4()}/reject")
+    ).status_code == 404

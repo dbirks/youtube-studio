@@ -1,0 +1,374 @@
+"""Revision service: state machine, readiness invariants, restore, branch, combine."""
+
+import asyncio
+import hashlib
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from studio.core import events
+from studio.core.jobs import JobLauncher
+from studio.core.media import resolve_artifact_path
+from studio.core.models import Artifact, Candidate, Claim, Project, Remark, Revision, Run, Source
+from studio.core.services.serializers import claim_dict, remark_dict, revision_summary_dict
+from studio.errors import ApiError
+
+#: Allowed state transitions for a revision. Ready is strictly terminal/immutable.
+REVISION_TRANSITIONS: dict[str, frozenset[str]] = {
+    "queued": frozenset({"scripting", "failed"}),
+    "scripting": frozenset({"voicing", "failed"}),
+    "voicing": frozenset({"animating", "failed"}),
+    "animating": frozenset({"rendering", "failed"}),
+    "rendering": frozenset({"checking", "failed"}),
+    "checking": frozenset({"ready", "failed"}),
+    "ready": frozenset(),
+    "failed": frozenset({"queued"}),
+}
+
+
+def verify_ready_invariants(
+    rev: Revision,
+    *,
+    video_artifact: Artifact | None = None,
+    media_dir: Path,
+) -> None:
+    """Enforce contract readiness invariants before marking a revision ready."""
+    if not rev.render_sha256:
+        raise ApiError(409, "invalid_state", "ready revision requires render_sha256")
+    if rev.duration_ms is None or rev.duration_ms <= 0:
+        raise ApiError(409, "invalid_state", "ready revision requires positive duration_ms")
+    for cue in rev.cues or []:
+        start_ms = cue.get("start_ms", -1)
+        end_ms = cue.get("end_ms", -1)
+        if start_ms < 0 or end_ms < start_ms or end_ms > rev.duration_ms:
+            raise ApiError(409, "invalid_state", "caption cues must lie inside duration_ms")
+    for check in rev.checks or []:
+        if check.get("status") == "fail":
+            raise ApiError(
+                409,
+                "invalid_state",
+                f"check {check.get('code', 'unknown')} failed",
+            )
+    if video_artifact is None or not video_artifact.path:
+        raise ApiError(409, "invalid_state", "ready revision requires a stored video file")
+    with resolve_artifact_path(media_dir, video_artifact.path).open("rb") as handle:
+        actual_hash = hashlib.file_digest(handle, "sha256").hexdigest()
+    if actual_hash != rev.render_sha256:
+        raise ApiError(409, "invalid_state", "video file hash does not match render_sha256")
+
+
+def _media_url(artifact_id: uuid.UUID | None) -> str | None:
+    return f"/api/media/{artifact_id}" if artifact_id is not None else None
+
+
+async def get_revision(session: AsyncSession, revision_id: uuid.UUID) -> dict:
+    rev = (
+        await session.execute(select(Revision).where(Revision.id == revision_id))
+    ).scalar_one_or_none()
+    if rev is None:
+        raise ApiError(404, "not_found", "revision not found", revision_id=str(revision_id))
+
+    claims_out: list[dict] = []
+    raw_claim_ids = [uuid.UUID(str(cid)) for cid in (rev.claim_ids or [])]
+    if raw_claim_ids:
+        claim_rows = (
+            (await session.execute(select(Claim).where(Claim.id.in_(raw_claim_ids))))
+            .scalars()
+            .all()
+        )
+        source_ids = [c.source_id for c in claim_rows if c.source_id is not None]
+        sources_by_id: dict[uuid.UUID, Source] = {}
+        if source_ids:
+            src_rows = (
+                (await session.execute(select(Source).where(Source.id.in_(source_ids))))
+                .scalars()
+                .all()
+            )
+            sources_by_id = {s.id: s for s in src_rows}
+        claims_by_id = {c.id: c for c in claim_rows}
+        for cid in raw_claim_ids:
+            c = claims_by_id.get(cid)
+            if c is not None:
+                src = sources_by_id.get(c.source_id) if c.source_id else None
+                claims_out.append(claim_dict(c, src))
+
+    remarks = (
+        (
+            await session.execute(
+                select(Remark).where(Remark.revision_id == rev.id).order_by(Remark.at_ms.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    summary = revision_summary_dict(rev)
+    mo = dict(rev.mental_object or {})
+    voice = dict(rev.voice or {})
+    return {
+        **summary,
+        "title": rev.title,
+        "mental_object": {
+            "summary": mo.get("summary", ""),
+            "mechanism": mo.get("mechanism", ""),
+            "picture": mo.get("picture", ""),
+            "maps_to": list(mo.get("maps_to") or []),
+            "breaks_at": list(mo.get("breaks_at") or []),
+            "viewer_can_predict": list(mo.get("viewer_can_predict") or []),
+        },
+        "video_url": _media_url(rev.video_artifact_id),
+        "poster_url": _media_url(rev.poster_artifact_id),
+        "srt_url": _media_url(rev.srt_artifact_id),
+        "vtt_url": _media_url(rev.vtt_artifact_id),
+        "script": list(rev.script or []),
+        "scenes": list(rev.scenes or []),
+        "cues": list(rev.cues or []),
+        "claims": claims_out,
+        "remarks": [remark_dict(r) for r in remarks],
+        "voice": {"model": voice.get("model", ""), "voice": voice.get("voice", "")},
+        "checks": list(rev.checks or []),
+        "render_sha256": rev.render_sha256,
+    }
+
+
+async def transition_revision(
+    session: AsyncSession,
+    revision_id: uuid.UUID,
+    target_state: str,
+    *,
+    progress: float | None = None,
+    detail: str | None = None,
+    error: str | None = None,
+    media_dir: Path | None = None,
+) -> dict:
+    rev = (
+        await session.execute(select(Revision).where(Revision.id == revision_id).with_for_update())
+    ).scalar_one_or_none()
+    if rev is None:
+        raise ApiError(404, "not_found", "revision not found", revision_id=str(revision_id))
+
+    allowed = REVISION_TRANSITIONS.get(rev.state, frozenset())
+    if target_state not in allowed:
+        raise ApiError(
+            409,
+            "invalid_transition",
+            f"cannot transition revision from {rev.state!r} to {target_state!r}",
+            current_state=rev.state,
+            target_state=target_state,
+        )
+
+    if target_state == "ready":
+        if media_dir is None:
+            raise ValueError("media_dir is required to mark a revision ready")
+        video_art = None
+        if rev.video_artifact_id is not None:
+            video_art = (
+                await session.execute(select(Artifact).where(Artifact.id == rev.video_artifact_id))
+            ).scalar_one_or_none()
+        # Hashing a video takes a while; keep the event loop free.
+        await asyncio.to_thread(
+            verify_ready_invariants, rev, video_artifact=video_art, media_dir=media_dir
+        )
+
+    now = datetime.now(UTC)
+    rev.state = target_state
+    if progress is not None:
+        rev.progress = progress
+    if detail is not None:
+        rev.detail = detail
+    if error is not None:
+        rev.error = error
+    elif target_state == "queued":
+        rev.error = None
+    if target_state == "ready":
+        rev.ready_at = now
+        rev.progress = 1.0
+        cand = (
+            await session.execute(
+                select(Candidate).where(Candidate.id == rev.candidate_id).with_for_update()
+            )
+        ).scalar_one()
+        # An older revision that finishes late must not replace a newer one.
+        current = (
+            await session.execute(
+                select(Revision.number).where(Revision.id == cand.latest_ready_revision_id)
+            )
+        ).scalar_one_or_none()
+        if current is None or (rev.number > current and not rev.branch):
+            cand.latest_ready_revision_id = rev.id
+        cand.updated_at = now
+    rev.updated_at = now
+    await session.flush()
+    await events.append(session, "revision.updated", rev.project_id, rev.id)
+    return revision_summary_dict(rev)
+
+
+async def _next_revision_number(session: AsyncSession, candidate_id: uuid.UUID) -> int:
+    max_num = (
+        await session.execute(
+            select(func.coalesce(func.max(Revision.number), 0)).where(
+                Revision.candidate_id == candidate_id
+            )
+        )
+    ).scalar_one()
+    return int(max_num) + 1
+
+
+async def retry_revision(
+    session: AsyncSession, launcher: JobLauncher, revision_id: uuid.UUID
+) -> dict:
+    """Queue a failed revision again; the worker continues from its saved work."""
+    rev = await session.get(Revision, revision_id)
+    if rev is not None and rev.state != "failed":
+        raise ApiError(
+            409, "invalid_state", f"cannot retry revision in state {rev.state!r}", state=rev.state
+        )
+    summary = await transition_revision(
+        session, revision_id, "queued", progress=0.0, detail="Queued to try again"
+    )
+    await launcher.retry_revision(session, revision_id)
+    return summary
+
+
+async def restore_revision(
+    session: AsyncSession,
+    revision_id: uuid.UUID,
+    as_mode: str,
+) -> dict:
+    if as_mode not in ("revision", "branch"):
+        raise ApiError(422, "validation_error", "as must be 'revision' or 'branch'")
+
+    src = (
+        await session.execute(select(Revision).where(Revision.id == revision_id))
+    ).scalar_one_or_none()
+    if src is None:
+        raise ApiError(404, "not_found", "revision not found", revision_id=str(revision_id))
+    if src.state != "ready":
+        raise ApiError(
+            409,
+            "invalid_state",
+            f"cannot restore revision in state {src.state!r}",
+            state=src.state,
+        )
+
+    cand = (
+        await session.execute(
+            select(Candidate).where(Candidate.id == src.candidate_id).with_for_update()
+        )
+    ).scalar_one()
+    next_num = await _next_revision_number(session, cand.id)
+    now = datetime.now(UTC)
+    is_branch = as_mode == "branch"
+    summary_text = (
+        f"Branched from rev {src.number}" if is_branch else f"Restored from rev {src.number}"
+    )
+
+    new_rev = Revision(
+        candidate_id=src.candidate_id,
+        project_id=src.project_id,
+        number=next_num,
+        parent_ids=[str(src.id)],
+        branch=is_branch,
+        state="ready",
+        progress=src.progress,
+        detail=src.detail,
+        duration_ms=src.duration_ms,
+        ready_at=now,
+        change_summary=summary_text,
+        cause_quote=None,
+        approved_at=None,
+        title=src.title,
+        mental_object=dict(src.mental_object or {}),
+        video_artifact_id=src.video_artifact_id,
+        poster_artifact_id=src.poster_artifact_id,
+        srt_artifact_id=src.srt_artifact_id,
+        vtt_artifact_id=src.vtt_artifact_id,
+        script=list(src.script or []),
+        scenes=list(src.scenes or []),
+        cues=list(src.cues or []),
+        claim_ids=list(src.claim_ids or []),
+        voice=dict(src.voice or {}),
+        checks=list(src.checks or []),
+        render_sha256=src.render_sha256,
+        guidance_version_id=src.guidance_version_id,
+        script_text=src.script_text,
+    )
+    session.add(new_rev)
+    await session.flush()
+
+    if not is_branch or cand.latest_ready_revision_id is None:
+        cand.latest_ready_revision_id = new_rev.id
+    cand.updated_at = now
+    await session.flush()
+    await events.append(session, "revision.updated", new_rev.project_id, new_rev.id)
+    return revision_summary_dict(new_rev)
+
+
+async def combine_revisions(
+    session: AsyncSession,
+    launcher: JobLauncher,
+    project_id: uuid.UUID,
+    visuals_revision_id: uuid.UUID,
+    script_revision_id: uuid.UUID,
+    note: str | None = None,
+) -> dict:
+    proj = (
+        await session.execute(select(Project).where(Project.id == project_id))
+    ).scalar_one_or_none()
+    if proj is None:
+        raise ApiError(404, "not_found", "project not found", project_id=str(project_id))
+
+    vis = (
+        await session.execute(select(Revision).where(Revision.id == visuals_revision_id))
+    ).scalar_one_or_none()
+    scr = (
+        await session.execute(select(Revision).where(Revision.id == script_revision_id))
+    ).scalar_one_or_none()
+    if vis is None or scr is None:
+        raise ApiError(404, "not_found", "source revision not found")
+    if vis.project_id != project_id or scr.project_id != project_id:
+        raise ApiError(422, "validation_error", "revisions must belong to the target project")
+    if vis.state != "ready" or scr.state != "ready":
+        raise ApiError(409, "invalid_state", "both source revisions must be ready to combine")
+
+    cand = (
+        await session.execute(
+            select(Candidate).where(Candidate.id == vis.candidate_id).with_for_update()
+        )
+    ).scalar_one()
+    next_num = await _next_revision_number(session, cand.id)
+
+    new_rev = Revision(
+        candidate_id=cand.id,
+        project_id=project_id,
+        number=next_num,
+        parent_ids=[str(vis.id), str(scr.id)],
+        branch=False,
+        state="queued",
+        progress=0.0,
+        detail="Queued combined revision",
+        change_summary=(
+            f"Visuals from {vis.title or cand.title}, script from {scr.title or 'source'}"
+        ),
+        cause_quote=note,
+        title=vis.title or cand.title,
+        mental_object=dict(scr.mental_object or {}),
+        script=list(scr.script or []),
+        scenes=list(vis.scenes or []),
+        claim_ids=list(scr.claim_ids or []),
+        voice=dict(scr.voice or {}),
+        guidance_version_id=scr.guidance_version_id,
+        script_text=scr.script_text,
+    )
+    session.add(new_rev)
+    await session.flush()
+
+    run = Run(project_id=project_id, kind="combine", state="queued", note=note)
+    session.add(run)
+    await session.flush()
+    await launcher.start_produce(session, project_id, cand.id, new_rev.id, run_id=run.id)
+    await events.append(session, "revision.updated", project_id, new_rev.id)
+    return revision_summary_dict(new_rev)

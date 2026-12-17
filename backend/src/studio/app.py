@@ -14,6 +14,8 @@ from studio.capture.routes import router as capture_router
 from studio.capture.runner import FinalizeRunner
 from studio.capture.storage import ChunkStorage
 from studio.config import Settings
+from studio.core.jobs import OutboxJobLauncher
+from studio.core.routes import include_core_routes
 from studio.db import make_engine, make_session_factory
 from studio.errors import ApiError
 
@@ -53,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = make_engine(settings.database_url)
     app.state.session_factory = make_session_factory(app.state.engine)
     app.state.storage = ChunkStorage(settings.media_dir)
+    app.state.job_launcher = OutboxJobLauncher()
     app.state.finalize_runner = FinalizeRunner(
         app.state.engine,
         app.state.session_factory,
@@ -125,4 +128,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(status_code=200, content={"status": "ok"})
 
     app.include_router(capture_router)
+    include_core_routes(app)
     return app

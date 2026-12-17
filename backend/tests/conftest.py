@@ -39,10 +39,10 @@ async def _clean_tables(database_url: str):
     engine = create_async_engine(database_url)
     try:
         async with engine.begin() as conn:
-            await conn.execute(text(f"TRUNCATE {TABLES}"))
+            await conn.execute(text(f"TRUNCATE {TABLES} CASCADE"))
         yield
         async with engine.begin() as conn:
-            await conn.execute(text(f"TRUNCATE {TABLES}"))
+            await conn.execute(text(f"TRUNCATE {TABLES} CASCADE"))
     finally:
         await engine.dispose()
 

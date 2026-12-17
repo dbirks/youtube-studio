@@ -21,5 +21,6 @@ out/
 test-results/
 playwright-report/
 # crash dumps can contain secrets
-core
+/core
+/core.[0-9]*
 core.[0-9]*
