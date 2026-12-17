@@ -61,3 +61,4 @@ Decisions made while building without David present, and what was observed. Newe
 - **Research tools merged (Qwen4).** Private addresses stayed blocked in 17 of 17 tries. My review found the quote check accepted cut-off numbers ("60" from "60.4", "reads 4" from "4,096") and half words; fixed, and it
   now flags a "not" just before a quote. Also fixed wrong Hugging Face links, weak search terms, arXiv rate limits and non-web ports. General web search uses DuckDuckGo Lite without a key: unofficial, it can stop working.
   **For David:** a SearXNG address or a search API key would make research more dependable.
+- Publisher repairs finished: 102 tests pass, all nine of my review tests included. Hydrogen reviews it next. Contract now defines the publish page, settings and guidance. Briefed: Compare, Versions, Library; Publish, Publishing, Settings, Guidance.

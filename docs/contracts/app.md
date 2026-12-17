@@ -42,6 +42,19 @@ type Message = { id; role: "owner"|"director"; project_id: string|null; text: st
   transcription: { state: "pending"|"running"|"done"|"failed"; progress: number|null } | null; cards: Card[]; created_at }
 type Card = { id; kind: "question"|"candidate_gallery"|"evidence"|"change_to_approve"|"work_row"|"idea"|"fallback"; version: 1;
   project_id: string|null; state: "open"|"answered"|"dismissed"|"invalid"; payload: object /* fields as in the design handoff */; answer: object|null; created_at }
+type PublishFields = { title: string; description: string; tags: string[]; category_id: string; language: string; channel_id: string;
+  privacy: "private"|"unlisted"|"public"; publish_at: string|null /* only with private */; playlist_ids: string[]; contains_synthetic_media: boolean }
+type PublishPage = { revision: RevisionSummary & { title: string; video_url; poster_url; srt_url; render_sha256: string }; fields: PublishFields;
+  final_description: string /* with the channel footer, exactly what is sent */; intent_digest: string; checks: Revision["checks"]; problems: { field: string; text: string }[];
+  channel: { id: string; title: string; connected: boolean; test_mode: boolean } | null; playlists: { id: string; title: string }[];
+  approval: { approved_at: string; intent_digest: string; current: boolean } | null;
+  earlier_uploads: { title: string; youtube_url: string; at: string }[] /* same render already uploaded: warn */;
+  operation: { state: string; progress: number|null; unfinished_step: string|null; error: string|null; youtube_url: string|null; can_resume: boolean } | null }
+type Setting = { section: string; data: object; secrets: Record<string, { configured: boolean }>; updated_at: string|null }
+type GuidanceVersion = { id; version: number; teaching_guide: string; visual_guide: string; pronunciation_glossary: object; accepted_at: string }
+type GuidanceProposal = { id; project_id: string|null; kind: "teaching"|"visual"|"glossary"; title: string; reason: string; diff_text: string; proposed_content: object;
+  evidence: { revision_id: string; at_ms: number; quote: string; label: string }[]; state: string; created_at; resolved_at }
+type Guidance = { current: GuidanceVersion|null; versions: GuidanceVersion[]; proposals: GuidanceProposal[] }
 ```
 
 ## Endpoints
@@ -63,8 +76,11 @@ type Card = { id; kind: "question"|"candidate_gallery"|"evidence"|"change_to_app
 | `GET /api/media/{artifact_id}` | file with Range support; path always resolved from the database |
 | `GET/PUT /api/settings/{section}` | voices, models, proactive, limits, channel; secrets appear only as `{ configured: boolean }` |
 | `GET /api/guidance`, `POST /api/guidance/proposals/{id}/accept\|reject\|edit\|project_only` | versioned guidance |
-| `GET/PUT /api/revisions/{id}/publish` | draft fields, checks, approval, operation |
-| `POST /api/revisions/{id}/approve` `{ intent_digest }` | approval; 409 `intent_changed` if the digest is not current |
+| `GET /api/revisions/{id}/publish`, `PUT` `{ fields }` | PublishPage; a PUT that changes the digest clears the approval |
+| `POST /api/revisions/{id}/approve` `{ intent_digest }` | PublishPage, upload starts; 409 `intent_changed` if the digest is not current |
+| `POST /api/revisions/{id}/publish/resume` | PublishPage; only when `can_resume` |
+| `GET /api/revisions/{id}/export` | zip with the MP4, SRT, VTT and a text file of title, description and sources |
+| `GET /api/publishing` | `{ items: { revision_id, project_id, title, poster_url, state, youtube_url, at }[] }` |
 | `GET /api/events?after={seq}` | server-sent events |
 
 ## Events
