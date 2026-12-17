@@ -15,6 +15,8 @@ const ROW_GAP = 12;
 interface MeasuredCard {
   index: number;
   record: CardRecord;
+  /** Where the scene put it, in scene units. */
+  world: [x: number, y: number, z: number];
   cx: number;
   cy: number;
   w: number;
@@ -38,6 +40,15 @@ function inside(v: number, half: number, low: number, high: number): number {
   return half * 2 > high - low ? (low + high) / 2 : Math.min(high - half, Math.max(low + half, v));
 }
 
+/** How much a step from one card to the next looks like leaving the row: rows keep their height. */
+function offLine(a: MeasuredCard, b: MeasuredCard): number {
+  const height = Math.abs(b.world[1] - a.world[1]);
+  const sideways = [b.world[0] - a.world[0], b.world[2] - a.world[2]].filter(
+    (d) => Math.abs(d) > 0.05,
+  );
+  return Math.min(1, height) * 600 + (sideways.length > 1 ? 120 : 0);
+}
+
 /**
  * Which cards form one row of words. Cards are read in the order the scene made them: a card continues
  * the row whose last card stands to its left at about the same height. A card that starts again at
@@ -55,7 +66,7 @@ function clusterRows(cards: MeasuredCard[]): MeasuredCard[][] {
       const dy = Math.abs(card.cy - last.cy);
       if (dx < 20 || dx > Math.max(last.w, card.w) * 2.5 + 80) continue;
       if (dy > Math.max(last.h, card.h) * 0.65) continue;
-      const score = dx + dy * 3 - (row === previous ? 60 : 0);
+      const score = dx + dy * 3 + offLine(last, card) - (row === previous ? 60 : 0);
       if (score < bestScore) {
         best = row;
         bestScore = score;
@@ -205,7 +216,39 @@ function separateCardGroups(groups: PlacedCard[][]): PlacedCard[] {
     }
     placedGroups.push(group);
   }
+  if (overlapping(placedGroups.flat())) stackRows(placedGroups);
   return placedGroups.flat();
+}
+
+function overlapping(cards: PlacedCard[]): boolean {
+  return cards.some((a, i) =>
+    cards
+      .slice(i + 1)
+      .some(
+        (b) =>
+          Math.abs(a.x - b.x) < (a.card.w + b.card.w) / 2 - 2 &&
+          Math.abs(a.y - b.y) < (a.card.h + b.card.h) / 2 - 2,
+      ),
+  );
+}
+
+/** Last resort when moving rows apart one by one was not enough: one row below the other, in order. */
+function stackRows(groups: PlacedCard[][]): void {
+  const ordered = [...groups].sort((a, b) => {
+    const ba = groupBounds(a);
+    const bb = groupBounds(b);
+    return ba.y1 + ba.y2 - bb.y1 - bb.y2 || a[0].card.index - b[0].card.index;
+  });
+  let bottom = Number.NEGATIVE_INFINITY;
+  for (const group of ordered) {
+    const bounds = groupBounds(group);
+    const dy = Math.max(0, bottom + 8 - bounds.y1);
+    for (const p of group) p.y += dy;
+    bottom = bounds.y2 + dy;
+  }
+  const all = groupBounds(ordered.flat());
+  const up = Math.min(Math.max(0, all.y2 - CARD_AREA.y2), Math.max(0, all.y1 - CARD_AREA.y1));
+  for (const p of ordered.flat()) p.y -= up;
 }
 
 export function drawCardsImpl(
@@ -235,6 +278,7 @@ export function drawCardsImpl(
     measured.push({
       index: i,
       record,
+      world: [at[0], at[1], at[2]],
       cx: centre.x,
       cy: centre.y,
       w,

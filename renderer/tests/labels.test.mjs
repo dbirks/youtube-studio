@@ -303,3 +303,33 @@ export default defineScene((k) => {
     }
   });
 }
+
+test("a row repeated twice below itself, made in turn, stays three rows without overlap", async () => {
+  // The arrangement of a real scene whose rows once covered each other.
+  const code = `import { defineScene } from "@studio/kit";
+export default defineScene((k) => {
+  const words = ["Anna,", "Que", "en", "of Norway"];
+  const make = (y: number, size: number) => (w: string, i: number) =>
+    k.card({ at: [-3.6 + i * 2.4, y, 0], text: w, size, bg: "lavender", color: "text" });
+  const first = words.map(make(5, 44));
+  const second: typeof first = [];
+  const third: typeof first = [];
+  words.forEach((w, i) => {
+    second.push(make(3, 40)(w, i));
+    third.push(make(1.5, 40)(w, i));
+  });
+  const counter = k.card({ at: [6, 3, 0], text: "3", size: 52, bg: "ink", color: "text", border: "muted" });
+  k.shots([{ at: 0, show: [...first, ...second, ...third, counter] }]);
+  return () => {};
+});
+`;
+  const { report } = await renderScene("lbl-copies", 1000, code);
+  assert.ok(report.problem_frames.length > 0, "nothing was measured");
+  for (const frame of report.problem_frames) {
+    const cards = frame.items.filter((it) => it.kind === "card").map((it) => it.bounds);
+    assert.equal(cards.length, 13);
+    for (let i = 0; i < cards.length; i++)
+      for (let j = i + 1; j < cards.length; j++)
+        assert.ok(overlapArea(cards[i], cards[j]) < 4, `cards ${i} and ${j} cover each other`);
+  }
+});
