@@ -126,3 +126,13 @@ Decisions made while building without David present, and what was observed. Newe
 - **Lost update fixed** in the director: a status update could undo what an answer had just changed (reproduced with a lock in a test).
 - **Renderer image:** the attack stage had become the default build target, so the published renderer would have been the attack tester. Found in review before any push. The Kubernetes text lacked `procMount: Unmasked`.
 - New claim status `derived` (worked out from sourced claims), accepted by me as the reversible option; David has not confirmed it.
+
+## 06:20
+
+- **First complete live video and a revision from a spoken remark** (05:36 to 05:58, 18 min 52 s, real models, speech and renderer). The file is correct; as teaching it is weak: small, hardly moving, nine labels at once, "203 GB" beside the wrong object. Not counted as one of the four videos.
+- **A mistake of fact found by looking at it:** DeepSeek numbers its layers from 0 and Qwen from 1, so both put the first table at the second layer. The video showed them at different heights.
+- **The app did not start productions at all**; only the test did. A worker is connecting it.
+- **Two live runs lost** because two workers tested on one database: the offline tests emptied the tables of the live run. Each test session now creates its own database. My mistake in planning.
+- **Uploads:** a chunk of the stopped process that arrived late ended the upload for good (seen on GitHub, reproduced, fixed). The channel footer was shown as "exactly what is sent" but was not sent: fixed.
+- **Ubuntu hosts:** Docker's AppArmor profile stops the sandbox; compose and the CI check now use `apparmor=unconfined`. Waiting for proof on GitHub.
+- **Spoken review** sent a change to the wrong video: back to the worker.
