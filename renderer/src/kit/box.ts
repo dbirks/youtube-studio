@@ -89,8 +89,7 @@ export function buildBox(
       outlineMaterial,
       edgeMaterial,
     ]) {
-      m.transparent = true;
-      m.opacity = options.opacity;
+      setMaterialOpacity(m, options.opacity);
     }
   }
 

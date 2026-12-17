@@ -165,6 +165,8 @@ card.setPosition([1, 2, -1]).setText("row 7").setBg("lavender"); // also setColo
 // Camera: from each moment on, what fills the picture. Close on one thing, then back to show all. Frames itself;
 // cards count too and look larger in a close shot. Use this instead of k.fitCamera whenever the story has a focus.
 k.shots([{ at: 0, show: [card] }, { at: 1200, show: [box, card], move: 900, padding: 0.08 }]);
+// Opacity below 1 means darker, never see-through; below 0.06 the thing is gone. Cards keep inside the picture, move
+// aside for each other, and get a readable text colour by themselves.
 k.text({ at: [90, 120], text: "title", size: 36, color: "text", font: "sans", weight: 600, align: "left", alpha: 1, opacity: 1, visible: true })
 k.panel({ at: [90, 200], width: 620, lines: ["fnv1a(token) mod 8"], title: "hash", fontSize: 36, color: "text", bg: "ink", border: "muted", padding: 14, lineNumbers: false, highlightLine: 0, alpha: 1, opacity: 1, visible: true })
 label.setText("still one box")

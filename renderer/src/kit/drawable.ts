@@ -26,9 +26,41 @@ export function resolvePosition(a: number | Vec3, b?: number, c?: number): Vec3 
   return [a[0], a[1], a[2]];
 }
 
+const FADES = "solidFade";
+
+/**
+ * Half visible means darker, not see-through: the colour moves towards the background and the
+ * surface stays solid. Stacked translucent slabs turn into fog, which nobody can read.
+ */
+export function makeFadeSolid(material: THREE.Material, background: string): void {
+  const basic = material as THREE.MeshBasicMaterial & THREE.LineBasicMaterial;
+  if (!basic.isMeshBasicMaterial && !basic.isLineBasicMaterial) return;
+  const toward = { value: new THREE.Color(background) };
+  material.userData[FADES] = true;
+  material.transparent = false;
+  material.visible = material.opacity > GONE;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.fadeToward = toward;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("void main() {", "uniform vec3 fadeToward;\nvoid main() {")
+      .replace(
+        "#include <opaque_fragment>",
+        "outgoingLight = mix(fadeToward, outgoingLight, opacity);\n#include <opaque_fragment>",
+      );
+  };
+}
+
+/** Below this a fading thing is gone. */
+export const GONE = 0.06;
+
 /** Set transparent+opacity on one material. Three compiles transparent:false materials with an
  *  OPAQUE shader define that forces alpha 1.0, so flipping the flag needs a recompile. */
 export function setMaterialOpacity(material: THREE.Material, alpha: number): void {
+  if (material.userData[FADES]) {
+    material.opacity = alpha;
+    material.visible = alpha > GONE;
+    return;
+  }
   const transparent = alpha < 1;
   if (material.transparent !== transparent) {
     material.transparent = transparent;

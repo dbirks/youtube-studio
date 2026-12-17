@@ -80,7 +80,7 @@ export interface CreatedKit {
 }
 
 function makeContext(options: SceneKitOptions): KitContext {
-  const resources: Resources = createResources();
+  const resources: Resources = createResources(options.palette.resolve("bg"));
   const scene = new THREE.Scene();
   scene.background = null;
   let idCounter = 0;

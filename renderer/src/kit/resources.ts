@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { makeFadeSolid } from "./drawable.js";
 
 export interface Resources {
   unitBox: THREE.BoxGeometry;
@@ -11,7 +12,7 @@ export interface Resources {
   dispose(): void;
 }
 
-export function createResources(): Resources {
+export function createResources(background: string): Resources {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
@@ -21,6 +22,7 @@ export function createResources(): Resources {
   };
   const trackMaterial = <T extends THREE.Material>(m: T): T => {
     materials.add(m);
+    makeFadeSolid(m, background);
     return m;
   };
   const unitBox = new THREE.BoxGeometry(1, 1, 1);

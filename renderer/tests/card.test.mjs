@@ -73,15 +73,28 @@ test("a close shot shows the card larger than the wide one, and both keep it in 
   }
 });
 
-test("a card outside the safe area and one that cannot be read are reported", async () => {
+test("half visible is darker, not see-through, and a card's words are always readable", async () => {
   const result = await render(
-    "card-bad",
-    `  k.card({ at: [6, 1, -6], text: "far away" });
-  k.card({ at: [0, 1, 0], text: "unreadable", bg: "#5a4f7a", color: "#6a5f8a" });
-  k.fitCamera([box], { padding: 0.4, dynamic: false });
-  return (ms) => { box.setHeight(2 + ms / 4000); };`,
+    "card-fade",
+    `  const tower = k.rows({ at: [0, 2, 0], count: 12, width: 2, depth: 2 });
+  tower.setOpacity(0.5);
+  const same = k.card({ at: [0, 1, 0], text: "same colour", bg: "accent", color: "accent" });
+  k.card({ at: [0, 7, 0], text: "half there", opacity: 0.6 });
+  k.shots([{ at: 0, show: [box, tower] }]);
+  return (ms) => { same.setPosition([0, 1 + ms / 2000, 0]); };`,
   );
-  const codes = new Set(result.layout_problems.map((p) => p.code));
-  assert.ok(codes.has("text_outside_safe_area"), [...codes].join());
-  assert.ok(codes.has("contrast_below_4_5"), [...codes].join());
+  const unreadable = result.layout_problems.filter((p) => p.code === "contrast_below_4_5");
+  assert.deepEqual(unreadable, []);
+});
+
+test("cards stay in the picture and do not cover each other", async () => {
+  const result = await render(
+    "card-place",
+    `  k.card({ at: [-1.6, 1, 1.6], text: "a long one at the edge" });
+  k.card({ at: [0, 1, 0], text: "New York City" });
+  const third = k.card({ at: [0, 1.1, 0], text: "row 7", bg: "accent" });
+  k.shots([{ at: 0, show: [box] }]);
+  return (ms) => { third.setPosition([0, 1.1 + ms / 3000, 0]); };`,
+  );
+  assert.deepEqual(result.layout_problems, []);
 });
