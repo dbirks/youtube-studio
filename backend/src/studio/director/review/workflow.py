@@ -225,7 +225,7 @@ def _format_prompt(
     intro = (
         "This is a kind 'review' recording made while the owner watched a video."
         if kind == "review"
-        else "This is a kind 'note' recording. If the owner names one of his videos "
+        else "This is a kind 'note' recording. If the owner names one of their videos "
         "('the shelf one'), resolve it to that candidate_id; the remark carries no "
         "video time."
     )
