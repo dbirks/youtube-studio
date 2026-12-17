@@ -138,8 +138,8 @@ jobs:
           node-version: "26"
           cache: pnpm
           cache-dependency-path: renderer/pnpm-lock.yaml
-      - name: Expose Node at /usr/bin/node (path the sandbox execs)
-        run: sudo ln -sf "$(command -v node)" /usr/bin/node
+      - name: Copy Node to /usr/bin (the sandbox mounts /usr, not the tool cache)
+        run: sudo install -m 755 "$(command -v node)" /usr/bin/node
       - name: Install (frozen lockfile)
         run: pnpm install --frozen-lockfile
       - name: Install Chromium for Playwright

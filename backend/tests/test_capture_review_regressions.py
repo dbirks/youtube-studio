@@ -142,9 +142,7 @@ async def test_f1_rlimit_fsize_during_encode_retries_instead_of_truncating(
         await app2.state.engine.dispose()
 
 
-async def test_f1_partial_decode_and_missing_headers_with_speech_ms_0_are_speech(
-    client, tmp_path
-):
+async def test_f1_partial_decode_and_missing_headers_with_speech_ms_0_are_speech(client, tmp_path):
     """Finding 1: Seg0 silence + Seg1 undecodable/missing-header (speech_ms=0) -> finalized."""
     sil = generate_segment(tmp_path / "sil.webm", seconds=1.0, kind="silence")
     tone = generate_segment(tmp_path / "tone.webm", seconds=4.0, frequency=440)
@@ -429,12 +427,8 @@ async def test_f5_standalone_fmp4_chunks_same_segment_joined_and_ordered(client,
     )
     assert cap.status_code == 201
     cid = cap.json()["id"]
-    await put_chunk(
-        client, cid, 0, mp4_a.read_bytes(), segment=0, duration_ms=2000, speech_ms=2000
-    )
-    await put_chunk(
-        client, cid, 1, mp4_b.read_bytes(), segment=0, duration_ms=2000, speech_ms=2000
-    )
+    await put_chunk(client, cid, 0, mp4_a.read_bytes(), segment=0, duration_ms=2000, speech_ms=2000)
+    await put_chunk(client, cid, 1, mp4_b.read_bytes(), segment=0, duration_ms=2000, speech_ms=2000)
     fin = await finalize(client, cid, last_seq=1)
     assert fin.status_code == 200
     assert fin.json()["state"] == "finalized"
@@ -707,9 +701,7 @@ def _disk_full_put_process(database_url: str, media_dir_str: str) -> None:
     asyncio.run(run())
 
 
-async def test_f11_diskfull_put_and_cancellations(
-    client, app, database_url, tmp_path, monkeypatch
-):
+async def test_f11_diskfull_put_and_cancellations(client, app, database_url, tmp_path, monkeypatch):
     """Finding 11: EFBIG/CancelledError clean .tmp files, keep HTTP cancel alive, kill/reap join."""
     # [DISKFULL-PUT]
     ctx = mp.get_context("spawn")
@@ -941,7 +933,9 @@ async def test_db_restart_idle_and_during_step2(tmp_path, monkeypatch):
     db_name = parsed.path.lstrip("/")
     proxy = _TcpProxy(parsed.hostname or "127.0.0.1", parsed.port or 5432)
     port = await proxy.start()
-    proxy_url = f"postgresql+psycopg://{parsed.username}:{parsed.password}@127.0.0.1:{port}/{db_name}"
+    proxy_url = (
+        f"postgresql+psycopg://{parsed.username}:{parsed.password}@127.0.0.1:{port}/{db_name}"
+    )
 
     app = create_app(Settings(database_url=proxy_url, media_dir=tmp_path / "media_proxy"))
     app.state.finalize_runner.base_backoff_s = 0.2

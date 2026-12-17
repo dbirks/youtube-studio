@@ -426,9 +426,7 @@ async def test_transient_join_failure_keeps_processing_and_recovers(
             async with engine.connect() as conn:
                 row = (
                     await conn.execute(
-                        text(
-                            "SELECT join_attempts, join_last_error FROM capture WHERE id = :cid"
-                        ),
+                        text("SELECT join_attempts, join_last_error FROM capture WHERE id = :cid"),
                         {"cid": capture_id},
                     )
                 ).one()

@@ -136,12 +136,16 @@ async def join_capture(
                 if cap.state != "processing":
                     return JoinOutcome("already_done")
                 chunk_rows = (
-                    await session.execute(
-                        select(CaptureChunk)
-                        .where(CaptureChunk.capture_id == capture_id)
-                        .order_by(CaptureChunk.seq.asc())
+                    (
+                        await session.execute(
+                            select(CaptureChunk)
+                            .where(CaptureChunk.capture_id == capture_id)
+                            .order_by(CaptureChunk.seq.asc())
+                        )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
 
             if not chunk_rows:
                 async with session_factory() as session:
@@ -283,8 +287,10 @@ class FinalizeRunner:
         self._stopping = False
         async with self.session_factory() as session:
             ids = (
-                await session.execute(select(Capture.id).where(Capture.state == "processing"))
-            ).scalars().all()
+                (await session.execute(select(Capture.id).where(Capture.state == "processing")))
+                .scalars()
+                .all()
+            )
         for capture_id in ids:
             self.enqueue(capture_id)
 
