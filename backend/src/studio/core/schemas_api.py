@@ -14,10 +14,29 @@ from studio.core.schemas import (
 )
 
 
+class ActivityOut(BaseModel):
+    """One piece of work the studio is doing right now (services/shell.py)."""
+
+    kind: Literal["task", "transcription", "phase"]
+    id: str
+    label: str
+    detail: str = ""
+    state: str
+    started_at: str | None
+    project_id: str | None
+    project_title: str | None
+    task_id: str | None
+    progress: float | None
+
+
 class ShellResponse(BaseModel):
     badge: int
     active_projects: list[ProjectOut]
     running_tasks: int
+    #: The single "what is running" list the header, panel and sidebar read.
+    activity: list[ActivityOut] = []
+    #: Honest expectation from finished runs of this studio, else null.
+    expectation: str | None = None
 
 
 class ReadyProjectOut(BaseModel):
@@ -37,6 +56,9 @@ class HomeResponse(BaseModel):
     messages: list[MessageOut]
     tasks: list[TaskOut]
     banners: list[BannerOut]
+    #: Same single activity list as /api/shell (one computation, two doors).
+    activity: list[ActivityOut] = []
+    expectation: str | None = None
 
 
 class MessagesResponse(BaseModel):

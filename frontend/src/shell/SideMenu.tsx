@@ -10,7 +10,9 @@ interface NavItem {
 /**
  * Side menu, 240px (handoff "Navigation", canvas ANav.dc.html).
  * Home badge counts items that need David; Active lists projects with a
- * one-line state. The running-task count lives in the header pill only —
+ * one-line state taken from the same activity list the header pill and the
+ * Home "Working now" panel count (owner observation 2 — the three places
+ * used to disagree). The running-task count lives in the header pill only —
  * showing it twice said the same thing in two places (visual review).
  *
  * Highlighting is path-based, not link-exact: "Projects" and the current
@@ -20,6 +22,11 @@ interface NavItem {
 export function SideMenu({ data }: { data: ShellData }) {
   const { pathname } = useLocation();
   const firstProject = data.activeProjects[0];
+  /** One-line state for a project: its current activity, else its status line. */
+  const stateLineFor = (projectId: string, fallback: string): string => {
+    const item = data.activity.find((entry) => entry.project_id === projectId);
+    return item === undefined ? fallback : item.label;
+  };
   const items: NavItem[] = [
     { to: '/', label: 'Home', badge: data.needsYouCount },
     { to: firstProject ? `/projects/${firstProject.id}/review` : '/library', label: 'Projects' },
@@ -77,7 +84,7 @@ export function SideMenu({ data }: { data: ShellData }) {
               <span
                 className={`side-project__state${project.needsYou ? ' side-project__state--needs-you' : ''}`}
               >
-                {project.state}
+                {stateLineFor(project.id, project.state)}
               </span>
             </Link>
           );

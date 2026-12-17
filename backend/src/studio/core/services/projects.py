@@ -18,6 +18,7 @@ from studio.core.models import (
     Run,
     Task,
 )
+from studio.core.services import shell as shell_service
 from studio.core.services.messages import _attach_cards
 from studio.core.services.serializers import (
     artifact_dict,
@@ -90,10 +91,15 @@ async def get_shell(session: AsyncSession) -> dict:
             select(func.count()).select_from(Task).where(Task.state.in_(("queued", "running")))
         )
     ).scalar_one()
+    # One activity list feeds the header pill, the Home panel and the sidebar
+    # (owner observation 2); running_tasks stays as the task-row count.
+    activity = await shell_service.get_activity(session)
     return {
         "badge": int(badge),
         "active_projects": [project_dict(p) for p in active_projects],
         "running_tasks": int(running_tasks),
+        "activity": activity,
+        "expectation": await shell_service.research_expectation(session),
     }
 
 
@@ -192,6 +198,8 @@ async def get_home(session: AsyncSession) -> dict:
         "messages": await _attach_cards(session, recent_msgs),
         "tasks": [task_dict(t) for t in tasks],
         "banners": banners,
+        "activity": await shell_service.get_activity(session),
+        "expectation": await shell_service.research_expectation(session),
     }
 
 

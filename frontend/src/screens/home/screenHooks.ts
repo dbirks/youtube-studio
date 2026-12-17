@@ -47,3 +47,16 @@ export function useShellPanelSlot(): HTMLElement | null {
   }, []);
   return slot;
 }
+
+/**
+ * A `Date.now()` that re-renders every `intervalMs`, so "time since it
+ * began" labels tick without a server round trip (owner observation 2).
+ */
+export function useNowTick(intervalMs = 30_000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+  return now;
+}

@@ -84,7 +84,12 @@ export default function HomeScreen() {
             <Banner key={banner.code} title={banner.text} />
           ))}
         {data.ready === null ? (
-          <HomeEmpty firstRun={firstRun} tasks={data.tasks} />
+          <HomeEmpty
+            firstRun={firstRun}
+            tasks={data.tasks}
+            activity={data.activity}
+            expectation={data.expectation}
+          />
         ) : (
           <HomeReadyCard ready={data.ready} />
         )}
@@ -106,6 +111,8 @@ export default function HomeScreen() {
               tasks={data.tasks}
               banners={data.banners}
               columnCardIds={columnCardIds}
+              activity={data.activity}
+              hideMic={firstRun}
             />,
             panelSlot,
           )

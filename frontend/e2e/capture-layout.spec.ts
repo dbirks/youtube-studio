@@ -6,6 +6,8 @@
  * Screenshots every state at 390x844 (other states are covered by the
  * scenario specs) and the main ones at 1440x900.
  */
+
+import { randomUUID } from 'node:crypto';
 import { chromium, expect, test } from '@playwright/test';
 import { ensureCaptureAudio } from './capture-audio';
 import {
@@ -299,6 +301,101 @@ test('after Sent, processing and an audio problem are shown in plain words (390x
     );
     await shot(page, 'sent-audio-problem', PHONE_VIEWPORT);
   } finally {
+    cleanupCaptures([clientId]);
+    await context.close();
+  }
+});
+
+/**
+ * Owner observation 1: after "Stop and send" the page must show the steps as
+ * they really happen — Saved, Transcribed (with the text), The director
+ * answered (with its text and "Open the project") — driven by the rows the
+ * director writes, not a frozen sentence. This failed before SentFollowUp:
+ * the view stayed on "the transcript appears when the server finishes it"
+ * forever. Runs against the REAL backend; the test writes the rows the
+ * director would write and watches the screen pick them up live.
+ */
+test('Sent shows the steps as they really happen, live from the rows (390x844)', async ({
+  browser,
+}) => {
+  test.setTimeout(150_000);
+  const context = await browser.newContext({ viewport: PHONE_VIEWPORT });
+  await context.grantPermissions(['microphone'], { origin: servers.origin });
+  const page = await context.newPage();
+  let clientId: string | null = null;
+  const written: string[] = [];
+  try {
+    await page.goto(`${servers.origin}/capture`);
+    await page.getByTestId('capture-start').click();
+    clientId = await page.evaluate(() => window.__studioCapture?.getClientId() ?? null);
+    await waitForSnapshot(page, (snapshot) => (snapshot.elapsedMs as number) >= 4_000, 20_000);
+    await page.getByTestId('capture-stop').click();
+    await expect(page.getByTestId('capture-sent')).toBeVisible({ timeout: 60_000 });
+
+    // "See the conversation" is there from the very start, before any step.
+    await expect(page.getByTestId('capture-see-conversation')).toBeVisible();
+    // Saved is the first step, and the length is said once.
+    await expect(page.getByTestId('capture-step-saved')).toContainText('Saved on the server');
+    const sentText = await page.getByTestId('capture-sent').innerText();
+    const lengths = sentText.match(/\d+:\d\d/g) ?? [];
+    expect(lengths.length, 'length said once').toBeGreaterThanOrEqual(1);
+
+    const serverId = await page.evaluate(() => window.__studioCapture?.getServerId() ?? null);
+    expect(serverId, 'server capture id').toBeTruthy();
+
+    // Write the rows the director would write, in pipeline order: the owner
+    // message for this capture, its finished transcript, a project, and the
+    // director's answer pointing at it.
+    const projectId = randomUUID();
+    const ownerId = randomUUID();
+    const transcriptId = randomUUID();
+    const directorId = randomUUID();
+    written.push(projectId, ownerId, transcriptId, directorId);
+    const quote = (value: string): string => `'${value.replaceAll("'", "''")}'`;
+    dbQuery(
+      `INSERT INTO project (id, slug, title, goal, state, status_line, needs_you, is_sample, created_at, updated_at)
+       VALUES (${quote(projectId)}, ${quote(`use1-${projectId.slice(0, 8)}`)}, ${quote('Why the sky is blue')}, '', 'researching', 'Research started', false, false, now(), now())`,
+      { commit: true },
+    );
+    dbQuery(
+      `INSERT INTO message (id, role, project_id, text, capture_id, spoken_ms, transcription_state, transcription_progress, created_at)
+       VALUES (${quote(ownerId)}, 'owner', NULL, '', ${quote(serverId ?? '')}, 4000, 'done', 1.0, now())`,
+      { commit: true },
+    );
+    dbQuery(
+      `INSERT INTO transcript (id, capture_id, message_id, project_id, variant, state, text, created_at, updated_at)
+       VALUES (${quote(transcriptId)}, ${quote(serverId ?? '')}, ${quote(ownerId)}, ${quote(projectId)}, 'cleaned', 'done', 'Why does the sky look blue? Air molecules scatter short wavelengths of light.', now(), now())`,
+      { commit: true },
+    );
+    dbQuery(
+      `INSERT INTO message (id, role, project_id, text, capture_id, spoken_ms, transcription_state, created_at)
+       VALUES (${quote(directorId)}, 'director', ${quote(projectId)}, 'Filed into a new project: Why the sky is blue. Research started.', NULL, NULL, NULL, now() + interval '1 second')`,
+      { commit: true },
+    );
+
+    // The transcript step fills in with the real text, live.
+    await expect(page.getByTestId('capture-step-transcribed')).toContainText(
+      'scatter short wavelengths',
+      { timeout: 30_000 },
+    );
+    // The director step fills in with its answer and an "Open the project".
+    await expect(page.getByTestId('capture-step-director')).toContainText(
+      'Filed into a new project',
+      { timeout: 30_000 },
+    );
+    const openProject = page.getByTestId('capture-open-project');
+    await expect(openProject).toBeVisible();
+    await shot(page, 'sent-steps-complete', PHONE_VIEWPORT);
+
+    // "Open the project" goes to that project's review.
+    await openProject.click();
+    await page.waitForURL(new RegExp(`/projects/${projectId}`));
+  } finally {
+    for (const id of written) {
+      dbQuery(`DELETE FROM message WHERE id = '${id}'`, { commit: true });
+      dbQuery(`DELETE FROM transcript WHERE id = '${id}'`, { commit: true });
+      dbQuery(`DELETE FROM project WHERE id = '${id}'`, { commit: true });
+    }
     cleanupCaptures([clientId]);
     await context.close();
   }

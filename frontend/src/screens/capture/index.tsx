@@ -5,9 +5,10 @@
  */
 
 import { useEffect, useState } from 'react';
-import { type CaptureSnapshot, describeServerStatus } from '../../capture/controller';
+import type { CaptureSnapshot } from '../../capture/controller';
 import { CaptureLiveBanners, CaptureSessionBanners } from '../../capture/states';
 import { Icon } from '../../ui';
+import { SentFollowUp } from './SentFollowUp';
 import { Waveform } from './Waveform';
 import './capture.css';
 import {
@@ -90,7 +91,6 @@ export default function CaptureScreen() {
     !live &&
     snapshot.state !== 'stopping' &&
     snapshot.state !== 'requesting';
-  const serverStatusText = describeServerStatus(snapshot.serverStatus);
 
   return (
     <div className="capture" data-testid="capture-screen" data-state={snapshot.state}>
@@ -107,31 +107,11 @@ export default function CaptureScreen() {
           onRequest={() => void controller.start()}
         />
       ) : snapshot.state === 'sent' ? (
-        <div className="capture__result" data-testid="capture-sent">
-          <h1>Sent</h1>
-          <p className="muted">
-            {formatClock(snapshot.sent?.durationMs ?? 0)} recorded · saved on the server through{' '}
-            {formatClock(snapshot.sent?.savedThroughMs ?? 0)}. You stopped; the transcript appears
-            when the server finishes it.
-          </p>
-          {serverStatusText ? (
-            <div
-              className="banner banner--warn capture__server-status"
-              role="status"
-              data-testid="capture-server-status"
-            >
-              <div className="banner__title">On the server</div>
-              <div className="banner__body">{serverStatusText}</div>
-            </div>
-          ) : null}
-          <button
-            type="button"
-            className="btn btn--lg btn--primary"
-            onClick={() => void controller.start()}
-          >
-            New recording
-          </button>
-        </div>
+        <SentFollowUp
+          controller={controller}
+          serverStatus={snapshot.serverStatus}
+          durationMs={snapshot.sent?.durationMs ?? 0}
+        />
       ) : snapshot.state === 'nothing_heard' ? (
         <div className="capture__result" data-testid="capture-nothing-heard">
           <h1>Nothing was heard, so nothing was sent</h1>

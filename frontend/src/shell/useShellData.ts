@@ -14,7 +14,7 @@ import { useContext, useEffect, useState } from 'react';
 import { apiGet } from '../api/client';
 import { onStudioEvents, startEventStream } from '../api/events';
 import { queryKeys } from '../api/queries';
-import type { ShellResponse, StudioEvent } from '../api/types';
+import type { ActivityItem, ShellResponse, StudioEvent } from '../api/types';
 
 export interface RunningTask {
   id: string;
@@ -39,19 +39,28 @@ export interface ShellData {
   activeProjects: ActiveProject[];
   /** Count shown as the Home badge: items that need David. */
   needsYouCount: number;
+  /**
+   * The single "what is running" list (GET /api/shell `activity`). The
+   * header pill, the Home panel and the sidebar all read this, so the three
+   * counts cannot disagree (owner observation 2).
+   */
+  activity: ActivityItem[];
 }
 
 const EMPTY: ShellData = {
   runningTasks: [],
   activeProjects: [],
   needsYouCount: 0,
+  activity: [],
 };
 
-/** Event names that can change the badge or the active project list. */
+/** Event names that can change the badge, the active project list or the
+ * activity list (tasks, transcription and project phase all feed it). */
 const SHELL_EVENTS = new Set([
   'task.updated',
   'project.updated',
   'message.created',
+  'message.updated',
   'capture.updated',
 ]);
 
@@ -63,16 +72,27 @@ function toShellData(response: ShellResponse | null | undefined): ShellData {
     state: project.status_line,
     needsYou: project.needs_you,
   }));
-  // GET /api/shell reports the running-task count, not the rows; the header
-  // pill and side link only render the count, so the list carries placeholders.
-  const runningCount = Math.max(0, response.running_tasks ?? 0);
-  const runningTasks: RunningTask[] = Array.from({ length: runningCount }, (_unused, index) => ({
-    id: `shell-running-${index}`,
-    goal: '',
-    projectName: '',
-    state: 'running' as const,
-  }));
-  return { runningTasks, activeProjects, needsYouCount: response.badge ?? 0 };
+  // The backend reports the single activity list; fixtures written before
+  // the field existed fall back to the bare task count.
+  const activity = response.activity ?? [];
+  const runningCount =
+    response.activity !== undefined ? activity.length : Math.max(0, response.running_tasks ?? 0);
+  const runningTasks: RunningTask[] =
+    response.activity !== undefined
+      ? activity.map((item) => ({
+          id: item.id,
+          goal: item.label,
+          projectName: item.project_title ?? '',
+          state: item.state === 'queued' ? ('queued' as const) : ('running' as const),
+          progress: item.progress === null ? undefined : Math.round(item.progress * 100),
+        }))
+      : Array.from({ length: runningCount }, (_unused, index) => ({
+          id: `shell-running-${index}`,
+          goal: '',
+          projectName: '',
+          state: 'running' as const,
+        }));
+  return { runningTasks, activeProjects, needsYouCount: response.badge ?? 0, activity };
 }
 
 export function useShellData(): ShellData {

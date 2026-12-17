@@ -41,6 +41,24 @@ export function formatAgo(iso: string | null): string | null {
 }
 
 /**
+ * "45 s", "7 min", "1 h 5 min" — time since a piece of work began, for the
+ * Working-now rows (owner observation 2: say how long it has been going).
+ */
+export function formatElapsed(iso: string | null, nowMs: number = Date.now()): string | null {
+  if (iso === null) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const deltaMs = Math.max(0, nowMs - date.getTime());
+  const totalSeconds = Math.round(deltaMs / 1000);
+  if (totalSeconds < 60) return `${totalSeconds} s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
+/**
  * The failure reason for a "Render failed" heading, without repeating the
  * heading's own first words (visual review 9): "Render failed: the sandbox
  * …" becomes "the sandbox …" under the heading.

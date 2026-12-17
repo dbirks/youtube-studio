@@ -15,7 +15,13 @@ from studio.core.models import REVISION_STATES, Card, JobOutbox, Project, Revisi
 
 async def test_shell_home_projects_and_seed(core_client, core_settings, db_session):
     empty_shell = (await core_client.get("/api/shell")).json()
-    assert empty_shell == {"badge": 0, "active_projects": [], "running_tasks": 0}
+    assert empty_shell == {
+        "badge": 0,
+        "active_projects": [],
+        "running_tasks": 0,
+        "activity": [],
+        "expectation": None,
+    }
 
     empty_home = (await core_client.get("/api/home")).json()
     assert empty_home["ready"] is None

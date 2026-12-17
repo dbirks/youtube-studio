@@ -5,7 +5,7 @@
  */
 
 import { expect, type Page, test } from '@playwright/test';
-import { type FixtureState, mockApi } from './fixtures';
+import { data, type FixtureState, mockApi } from './fixtures';
 
 const SCREENSHOTS = 'out/screens';
 
@@ -50,7 +50,9 @@ test.describe('home: first run (empty)', () => {
     await openHome(page, 'empty', { width: 1440, height: 900 });
     await expect(page.getByTestId('home-empty')).toBeVisible();
     await expect(page.getByText('Tell the director what you want to understand')).toBeVisible();
-    await expect(page.getByLabel('New voice note').first()).toBeVisible();
+    // Owner observation 4: on an empty Home the middle mic stays alone — the
+    // aside used to stand a second, identical microphone beside it.
+    await expect(page.getByLabel('New voice note')).toHaveCount(1);
     await expect(page.getByText('READY FOR YOU')).toHaveCount(0);
     // Truly empty fixture: no running count anywhere, no invented projects
     // (visual review 11 — the header is the only place the count would live).
@@ -116,7 +118,6 @@ test.describe('home: ready', () => {
     await expect(page.getByText('Still transcribing (62%)')).toBeVisible();
     await expect(page.getByText(/WORKING NOW · 2/)).toBeVisible();
     await expect(page.getByText('Render “Where memory goes”')).toBeVisible();
-
     await expectNoHorizontalScroll(page);
     await page.screenshot({ path: `${SCREENSHOTS}/home-ready-1440x900.png` });
   });
@@ -212,7 +213,9 @@ test.describe('home: partial', () => {
     const dashed = page.locator('.chip--dashed', { hasText: 'Where memory goes' });
     await expect(dashed).toBeVisible();
     await expect(page.getByText('The model endpoint timed out twice.')).toBeVisible();
-    await expect(page.getByText(/WORKING NOW · 4/)).toBeVisible();
+    // Owner observation 2: the count is the activity list — three pieces are
+    // running or queued; the failed task shows below with its reason, uncounted.
+    await expect(page.getByText(/WORKING NOW · 3/)).toBeVisible();
     await expect(page.getByText('GPU busy')).toBeVisible();
     await expectNoHorizontalScroll(page);
     await page.screenshot({ path: `${SCREENSHOTS}/home-partial-1440x900.png` });
@@ -240,5 +243,177 @@ test.describe('home: endpoint down', () => {
     await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
     await expectNoHorizontalScroll(page);
     await page.screenshot({ path: `${SCREENSHOTS}/home-down-1440x900.png` });
+  });
+});
+
+/* ---------- Owner observations 2–4: one activity source, honest waits,
+   one mic on an empty Home. These failed before services/shell.py and the
+   rebuilt home screens: the pill, the panel and the sidebar counted three
+   different things, the middle sentence claimed work that was not running,
+   and a second microphone stood beside the first. ---------- */
+
+const SEVEN_MIN_AG = new Date(Date.now() - 7 * 60_000).toISOString();
+
+const answeredNote = {
+  id: 'm-obs',
+  role: 'owner',
+  project_id: null,
+  text: 'I want to understand why the sky is blue.',
+  capture_id: null,
+  spoken_ms: 38_000,
+  transcription: { state: 'done', progress: null },
+  cards: [],
+  created_at: SEVEN_MIN_AG,
+};
+
+function phaseActivity(label = 'Planning research tasks') {
+  return [
+    {
+      kind: 'phase',
+      id: 'a1',
+      label,
+      detail: '',
+      state: 'researching',
+      started_at: SEVEN_MIN_AG,
+      project_id: data.PROJECT_ID,
+      project_title: data.project.title,
+      task_id: null,
+      progress: null,
+    },
+  ];
+}
+
+/**
+ * Open Home with explicit /api/shell and /api/home payloads registered after
+ * mockApi (later routes win), so the activity list is exactly what the test
+ * says the backend sent.
+ */
+async function openHomeWithActivity(
+  page: Page,
+  viewport: { width: number; height: number },
+  options: {
+    activity: unknown[];
+    expectation?: string | null;
+    runningTasks?: number;
+  },
+): Promise<void> {
+  await page.setViewportSize(viewport);
+  await mockApi(page, { state: 'empty' });
+  const expectation = options.expectation ?? null;
+  await page.route('**/api/shell', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        badge: 0,
+        active_projects: [data.project],
+        running_tasks: options.runningTasks ?? options.activity.length,
+        activity: options.activity,
+        expectation,
+      }),
+    });
+  });
+  await page.route('**/api/home', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ready: null,
+        questions: [],
+        ideas: [],
+        messages: [answeredNote],
+        tasks: [],
+        banners: [],
+        activity: options.activity,
+        expectation,
+      }),
+    });
+  });
+  await page.goto('/');
+  await page.evaluate(() => document.fonts.ready);
+}
+
+test.describe('home: working now comes from one place', () => {
+  test('header pill, panel and sidebar agree while a run is active', async ({ page }) => {
+    await openHomeWithActivity(
+      page,
+      { width: 1440, height: 900 },
+      {
+        activity: phaseActivity(),
+      },
+    );
+
+    // The top bar counts the activity list.
+    await expect(page.getByTestId('running-pill')).toHaveText(/1 running/);
+    // The panel beside the middle column shows the same one piece of work,
+    // in plain words, with the time since it began.
+    await expect(page.getByText(/WORKING NOW · 1/)).toBeVisible();
+    const row = page.getByTestId('working-row');
+    await expect(row).toContainText('Planning research tasks');
+    await expect(row).toContainText(data.project.title);
+    await expect(row).toContainText(/7 min in/);
+    // The sidebar shows the same plain words, not a raw state.
+    await expect(page.locator('.side-project__state')).toContainText('Planning research tasks');
+    // The middle sentence is honest: something IS running, and it says what.
+    await expect(page.getByTestId('home-empty')).toContainText('The director is working');
+    await expect(page.getByTestId('home-empty-activity')).toContainText('Planning research tasks');
+    await expectNoHorizontalScroll(page);
+    await page.screenshot({ path: `${SCREENSHOTS}/home-working-1440x900.png` });
+  });
+
+  test('nothing running: the middle says so and claims nothing else', async ({ page }) => {
+    await openHomeWithActivity(page, { width: 1440, height: 900 }, { activity: [] });
+
+    await expect(page.getByTestId('home-empty-idle')).toContainText(
+      'Nothing is running right now.',
+    );
+    await expect(page.getByTestId('home-empty')).not.toContainText('The director is working');
+    await expect(page.getByTestId('running-pill')).toHaveCount(0);
+    await expect(page.getByText(/WORKING NOW · 0/)).toBeVisible();
+    await expect(page.getByTestId('working-list')).toContainText('Nothing running.');
+    await expectNoHorizontalScroll(page);
+    await page.screenshot({ path: `${SCREENSHOTS}/home-working-idle-1440x900.png` });
+  });
+
+  test('the expectation is the stored-run sentence, or nothing at all', async ({ page }) => {
+    const taskActivity = [
+      {
+        kind: 'task',
+        id: 't1',
+        label: 'Source sweep',
+        detail: 'read 3 of 8 sources',
+        state: 'running',
+        started_at: SEVEN_MIN_AG,
+        project_id: data.PROJECT_ID,
+        project_title: data.project.title,
+        task_id: 't1',
+        progress: 0.4,
+      },
+    ];
+    await openHomeWithActivity(
+      page,
+      { width: 1440, height: 900 },
+      {
+        activity: taskActivity,
+        expectation: 'Research usually takes about 15 minutes.',
+      },
+    );
+    await expect(page.getByTestId('home-expectation')).toContainText(
+      'Research usually takes about 15 minutes.',
+    );
+    await page.screenshot({ path: `${SCREENSHOTS}/home-expectation-1440x900.png` });
+
+    // No stored runs: no made-up number anywhere.
+    const second = await page.context().newPage();
+    await openHomeWithActivity(
+      second,
+      { width: 1440, height: 900 },
+      {
+        activity: taskActivity,
+        expectation: null,
+      },
+    );
+    await expect(second.getByTestId('home-expectation')).toHaveCount(0);
+    await second.close();
   });
 });

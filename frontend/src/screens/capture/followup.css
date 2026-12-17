@@ -1,0 +1,83 @@
+/* Sent-view follow-up (owner observation 1): the step list, the neutral
+   status box and the "still waiting" note. Amber stays in ui.css for real
+   problems (.banner--warn); a normal wait never wears amber. */
+
+.capture__steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+  width: 100%;
+}
+
+.capture__step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+.capture__step--done {
+  color: var(--text);
+}
+
+.capture__step--failed {
+  color: var(--warn-title);
+}
+
+.capture__step-mark {
+  font-family: var(--font-mono);
+  width: 16px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.capture__step--done .capture__step-mark {
+  color: var(--ok);
+}
+
+.capture__step-text {
+  flex-basis: 100%;
+  margin-left: 24px;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+
+/* Neutral wait status: no amber, no alarm — just a plain line in a box. */
+.capture__status {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 14px;
+  text-align: left;
+  width: 100%;
+}
+
+.capture__waiting {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 14px;
+  text-align: left;
+  width: 100%;
+}
+
+.capture__sent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: center;
+  margin-top: 4px;
+}

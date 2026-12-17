@@ -2,15 +2,23 @@
  * Home right column (handoff 01 Home, canvas R2-home.dc.html aside): New note
  * mic, the director conversation, and Working now. Rendered through a portal
  * into the shell's panel slot.
+ *
+ * Owner observation 2: "Working now" lists the backend's single activity
+ * list (tasks, transcription, and the project phase between tasks) in plain
+ * words with the time since each piece began; the count in this header, the
+ * top bar and the sidebar are that same list's length. Owner observation 4:
+ * on an empty Home the middle mic stays alone — the aside mic hides there.
  */
 
 import type { ReactElement } from 'react';
 import { useNavigate } from 'react-router';
 import { useTaskRetry, useTaskStop } from '../../api/queries';
-import type { Card, HomeBanner, Message, Task } from '../../api/types';
+import type { ActivityItem, Card, HomeBanner, Message, Task } from '../../api/types';
 import { CardView, fallbackText } from '../../cards';
 import { MicButton, ProgressBar, SectionLabel, Banner as WarnBanner } from '../../ui';
-import { formatClock, formatSpoken } from './format';
+import { activityFor } from './activity';
+import { formatClock, formatElapsed, formatSpoken } from './format';
+import { useNowTick } from './screenHooks';
 
 export interface HomeAsideProps {
   messages: Message[];
@@ -21,6 +29,10 @@ export interface HomeAsideProps {
    * conversation they appear once as a one-line reference (visual review 12).
    */
   columnCardIds: ReadonlySet<string>;
+  /** The backend's single activity list when present (GET /api/home). */
+  activity?: ActivityItem[];
+  /** First run: the aside mic hides so the middle mic stays alone. */
+  hideMic?: boolean;
 }
 
 const CARD_REFERENCE_LABELS: Record<Card['kind'], string> = {
@@ -80,63 +92,97 @@ function MessageBubble({ message }: { message: Message }) {
   );
 }
 
-function TaskRow({ task }: { task: Task }) {
+/** One plain-words activity row with the time since it began. */
+function ActivityRow({ item, now }: { item: ActivityItem; now: number }) {
   const stop = useTaskStop();
   const retry = useTaskRetry();
-  const running = task.state === 'running' || task.state === 'queued';
+  const running = item.state === 'running' || item.state === 'queued';
+  const elapsed = formatElapsed(item.started_at, now);
   return (
-    <div className="working__row" data-testid="working-row">
+    <div className="working__row" data-testid="working-row" data-kind={item.kind}>
       <div className="working__row-head">
-        <span className="working__title">{task.title}</span>
-        {running ? (
+        <span className="working__title">{item.label}</span>
+        {item.task_id !== null && running ? (
           <button
             type="button"
             className="working__action"
             disabled={stop.isPending}
-            onClick={() => stop.mutate(task.id)}
+            onClick={() => stop.mutate(item.task_id as string)}
           >
             Stop
           </button>
         ) : null}
-        {task.state === 'failed' ? (
+        {item.task_id !== null && item.state === 'failed' ? (
           <button
             type="button"
             className="working__action"
             disabled={retry.isPending}
-            onClick={() => retry.mutate(task.id)}
+            onClick={() => retry.mutate(item.task_id as string)}
           >
             Retry
           </button>
         ) : null}
       </div>
-      {task.state === 'failed' && task.error !== null ? (
-        <span className="working__detail working__detail--failed">{task.error}</span>
-      ) : (
-        <span className="working__detail">
-          {task.detail}
-          {task.state === 'queued' ? ' · queued' : ''}
-        </span>
-      )}
-      {task.progress !== null && running ? (
-        <ProgressBar value={Math.round(task.progress * 100)} label={`${task.title} progress`} />
+      <span className="working__detail">
+        {item.detail === '' ? item.state : item.detail}
+        {item.project_title === null ? '' : ` · ${item.project_title}`}
+        {elapsed === null ? '' : ` · ${elapsed} in`}
+        {item.state === 'queued' && item.kind === 'task' ? ' · queued' : ''}
+      </span>
+      {item.progress !== null && running ? (
+        <ProgressBar value={Math.round(item.progress * 100)} label={`${item.label} progress`} />
       ) : null}
     </div>
   );
 }
 
-export function HomeAside({ messages, tasks, banners, columnCardIds }: HomeAsideProps) {
+function FailedTaskRow({ task }: { task: Task }) {
+  const retry = useTaskRetry();
+  return (
+    <div className="working__row" data-testid="working-row">
+      <div className="working__row-head">
+        <span className="working__title">{task.title}</span>
+        <button
+          type="button"
+          className="working__action"
+          disabled={retry.isPending}
+          onClick={() => retry.mutate(task.id)}
+        >
+          Retry
+        </button>
+      </div>
+      <span className="working__detail working__detail--failed">
+        {task.error ?? 'The task failed.'}
+      </span>
+    </div>
+  );
+}
+
+export function HomeAside({
+  messages,
+  tasks,
+  banners,
+  columnCardIds,
+  activity,
+  hideMic = false,
+}: HomeAsideProps) {
   const navigate = useNavigate();
+  const now = useNowTick();
   const endpointBanner = banners.find((banner) => banner.code === 'model_endpoint_down');
+  const items = activityFor(activity, tasks);
+  const failed = tasks.filter((task) => task.state === 'failed');
 
   return (
     <div className="home-aside" data-testid="home-aside">
-      <div className="home-aside__mic-row">
-        <MicButton size={56} aria-label="New voice note" onClick={() => navigate('/capture')} />
-        <div className="home-aside__mic-copy">
-          <span className="home-aside__mic-title">New note</span>
-          <span className="muted">Talk as long as you like. N to start.</span>
+      {hideMic ? null : (
+        <div className="home-aside__mic-row">
+          <MicButton size={56} aria-label="New voice note" onClick={() => navigate('/capture')} />
+          <div className="home-aside__mic-copy">
+            <span className="home-aside__mic-title">New note</span>
+            <span className="muted">Talk as long as you like. N to start.</span>
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="home-aside__label-row">
         <SectionLabel>DIRECTOR</SectionLabel>
@@ -167,7 +213,7 @@ export function HomeAside({ messages, tasks, banners, columnCardIds }: HomeAside
       </div>
 
       <div className="home-aside__label-row">
-        <SectionLabel>WORKING NOW · {tasks.length}</SectionLabel>
+        <SectionLabel>WORKING NOW · {items.length}</SectionLabel>
         <button
           type="button"
           className="home-aside__link"
@@ -179,10 +225,15 @@ export function HomeAside({ messages, tasks, banners, columnCardIds }: HomeAside
       {endpointBanner ? (
         <WarnBanner title="Model endpoint down">{endpointBanner.text}</WarnBanner>
       ) : null}
-      <div className="working">
-        {tasks.length === 0 ? <p className="muted working__empty">Nothing running.</p> : null}
-        {tasks.map((task) => (
-          <TaskRow key={task.id} task={task} />
+      <div className="working" data-testid="working-list">
+        {items.length === 0 && failed.length === 0 ? (
+          <p className="muted working__empty">Nothing running.</p>
+        ) : null}
+        {items.map((item) => (
+          <ActivityRow key={item.id} item={item} now={now} />
+        ))}
+        {failed.map((task) => (
+          <FailedTaskRow key={task.id} task={task} />
         ))}
       </div>
     </div>
