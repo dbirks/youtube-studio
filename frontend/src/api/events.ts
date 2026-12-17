@@ -76,6 +76,11 @@ export function invalidateForEvent(queryClient: QueryClient, event: StudioEvent)
     case 'publish.updated':
       if (projectId) void queryClient.invalidateQueries({ queryKey: queryKeys.project(projectId) });
       break;
+    case 'narration.updated':
+      // A take was posted, checked or chosen; the narration screen refetches.
+      void queryClient.invalidateQueries({ queryKey: ['narration'] });
+      if (projectId) void queryClient.invalidateQueries({ queryKey: queryKeys.project(projectId) });
+      break;
   }
 }
 
@@ -126,6 +131,7 @@ function decodeEvent(data: string): StudioEvent | null {
     'card.updated',
     'capture.updated',
     'publish.updated',
+    'narration.updated',
   ];
   if (!known.includes(parsed.name as StudioEventName)) return null;
   return {

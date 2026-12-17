@@ -263,10 +263,36 @@ export interface Card {
 
 /* ---------- Endpoint responses ---------- */
 
+/**
+ * One piece of work the studio is doing right now (GET /api/shell and
+ * /api/home `activity`, one computation in studio.core.services.shell).
+ * The header pill, the Home panel and the sidebar all count this list.
+ */
+export type ActivityKind = 'task' | 'transcription' | 'phase';
+
+export interface ActivityItem {
+  kind: ActivityKind;
+  id: string;
+  /** Plain words, e.g. "Planning research tasks" or "Transcribing your note". */
+  label: string;
+  detail: string;
+  state: string;
+  /** RFC3339 when the backend knows when this piece of work began. */
+  started_at: string | null;
+  project_id: string | null;
+  project_title: string | null;
+  /** Set for kind "task": the task row behind the item (Stop/Retry act on it). */
+  task_id: string | null;
+  progress: number | null;
+}
+
 export interface ShellResponse {
   badge: number;
   active_projects: Project[];
   running_tasks: number;
+  /** Optional in fixtures written before the field existed. */
+  activity?: ActivityItem[];
+  expectation?: string | null;
 }
 
 export interface HomeReady {
@@ -287,6 +313,9 @@ export interface HomeResponse {
   messages: Message[];
   tasks: Task[];
   banners: HomeBanner[];
+  /** The same single activity list as /api/shell (optional in fixtures). */
+  activity?: ActivityItem[];
+  expectation?: string | null;
 }
 
 export interface MessagesResponse {
@@ -309,6 +338,44 @@ export interface ProjectResponse {
   research: Artifact[];
 }
 
+/* ---------- Narration (docs/contracts/app.md "Narration in the owner's voice") ---------- */
+
+/** One recorded take of one script line; the word check runs server-side. */
+export interface NarrationTake {
+  id: string;
+  capture_id: string;
+  /** /api/captures/{capture_id}/audio — the take's audio. */
+  media_url: string;
+  duration_ms: number | null;
+  created_at: string;
+  /** checking | ok | differs | failed (contract: NarrationTake.state). */
+  state: string;
+  heard: string | null;
+  /** Contract shape: [{"expected": str|null, "heard": str|null}, ...]. */
+  differences: Array<{ expected: string | null; heard: string | null }>;
+  problem: string | null;
+}
+
+export interface NarrationSegment {
+  segment_id: string;
+  text: string;
+  start_ms: number;
+  end_ms: number;
+  takes: NarrationTake[];
+  chosen_take_id: string | null;
+}
+
+export interface Narration {
+  revision_id: string;
+  segments: NarrationSegment[];
+  /** True when every line has a chosen take. */
+  ready: boolean;
+  /** Lines with no chosen take; they keep the synthetic voice. */
+  missing: number;
+  /** The revision a narration build queued, once it exists. */
+  result_revision_id: string | null;
+}
+
 /* ---------- Server-sent events ---------- */
 
 export type StudioEventName =
@@ -319,8 +386,8 @@ export type StudioEventName =
   | 'revision.updated'
   | 'card.updated'
   | 'capture.updated'
-  | 'publish.updated';
-
+  | 'publish.updated'
+  | 'narration.updated';
 /** The AG-UI CUSTOM envelope from GET /api/events?after={seq}. */
 export interface StudioEvent {
   seq: number;

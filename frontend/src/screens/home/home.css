@@ -398,6 +398,23 @@ button.chip--candidate:hover {
 .phone-card--tap:active {
   background: var(--raised);
 }
+/* The whole-conversation link (phone home; the desktop aside carries its
+   own link). One full-width row under the last director message. */
+.phone-whole-conversation {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.phone-whole-conversation:active {
+  background: var(--raised);
+}
 .phone-card__line {
   font-size: 14px;
   line-height: 1.45;

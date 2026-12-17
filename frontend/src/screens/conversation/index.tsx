@@ -189,6 +189,14 @@ export default function ConversationScreen() {
   const scrolledToBottom = useRef(false);
   const pendingOlder = useRef<number | null>(null);
 
+  /* The page uses its full width: the shell's empty right panel is hidden. */
+  useEffect(() => {
+    document.body.dataset.screen = 'conversation';
+    return () => {
+      delete document.body.dataset.screen;
+    };
+  }, []);
+
   /* Flatten the pages (each newest first) into one oldest-to-newest list. */
   const messages = (conversation.data?.pages ?? []).flatMap((page) => page.messages).reverse();
   const hasMore = (conversation.data?.pages ?? []).some((page) => page.has_more);
@@ -258,9 +266,6 @@ export default function ConversationScreen() {
       ) : null}
 
       <div className="conversation__scroll" ref={scrollRef} onScroll={handleScroll}>
-        {messages.map((message) => (
-          <MessageRow key={message.id} message={message} />
-        ))}
         {hasMore ? (
           <button
             type="button"
@@ -272,8 +277,13 @@ export default function ConversationScreen() {
             {conversation.isFetchingNextPage ? 'Loading older messages…' : 'Load older messages'}
           </button>
         ) : messages.length > 0 ? (
-          <p className="muted conversation__end">The beginning of the conversation.</p>
+          <p className="muted conversation__beginning" data-testid="conversation-beginning">
+            The beginning of the conversation.
+          </p>
         ) : null}
+        {messages.map((message) => (
+          <MessageRow key={message.id} message={message} />
+        ))}
       </div>
     </div>
   );

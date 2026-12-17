@@ -1,19 +1,42 @@
-/* Record narration (handoff 05). Dark stage, teleprompter beside it,
-   takes list below. */
+/*
+ * Record narration (handoff 05). Desktop: three columns filling the page —
+ * video (272px, muted), teleprompter with its controls, takes (~260px).
+ * Phone: teleprompter first, record controls fixed at the bottom, takes
+ * below. All colours come from tokens.css.
+ */
+
+body[data-screen="narrate"] .shell-panel {
+  display: none;
+}
+
+body[data-screen="narrate"] .shell-main {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--header-height));
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 14px 24px 18px;
+}
 
 .narrate {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: 16px;
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: 16px;
+  gap: 10px;
+  min-height: 0;
+  min-width: 0;
 }
 
+.narrate__head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex: none;
+}
 .narrate__head h1 {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 600;
-  margin: 4px 0;
+  margin: 0;
 }
 .narrate__back {
   font-size: 13px;
@@ -27,19 +50,27 @@
   color: var(--muted);
 }
 
-.narrate__stage {
+/* Three columns: video | prompter + controls | takes. */
+.narrate__grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr) 260px;
+  gap: 20px;
+}
+
+/* --- video column --- */
+.narrate__video-col {
   display: flex;
   flex-direction: column;
-  align-items: center;
   gap: 8px;
-}
-.narrate__video-note {
-  font-size: 12px;
+  min-width: 0;
 }
 .narrate__video-box {
-  width: 270px;
+  position: relative;
+  width: 272px;
   max-width: 100%;
-  height: 480px;
+  aspect-ratio: 9 / 16;
   border-radius: var(--radius-card);
   overflow: hidden;
   border: 1px solid var(--line-strong);
@@ -53,81 +84,301 @@
   height: 100%;
   object-fit: contain;
 }
+.narrate__muted-chip {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  font-size: 11px;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  padding: 2px 8px;
+}
+.narrate__video-time {
+  font-size: 12px;
+  color: var(--muted);
+}
 
-.narrate__prompter-panel {
+/* --- prompter column --- */
+.narrate__prompter-col {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-height: 0;
+  min-width: 0;
+}
+.narrate__prompter {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   padding: 14px;
   border-radius: var(--radius-card);
   background: var(--panel);
   border: 1px solid var(--line);
 }
-
-.narrate__prompter {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 320px;
-  overflow-y: auto;
-}
 .narrate__line {
   display: flex;
+  align-items: baseline;
   gap: 12px;
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.5;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-control);
+  padding: 8px 10px;
+  cursor: pointer;
   color: var(--text-2);
+  font: inherit;
 }
-.narrate__line--done {
+.narrate__line:hover:not(:disabled) {
+  background: var(--surface);
+}
+.narrate__line:disabled {
+  cursor: default;
+}
+.narrate__line--current,
+.narrate__line[data-state="current"] {
+  color: var(--text);
+}
+.narrate__line[data-state="current"] .narrate__line-text {
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.narrate__line[data-state="done"] {
   color: var(--muted);
 }
-.narrate__line--current {
-  font-size: 19px;
-  font-weight: 500;
-  color: var(--text);
+.narrate__line[data-state="upcoming"] .narrate__line-text {
+  font-size: 16px;
+  line-height: 1.45;
 }
 .narrate__line-time {
   flex: none;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--label);
-  padding-top: 3px;
+}
+.narrate__line-text {
+  flex: 1;
+  min-width: 0;
+}
+.narrate__line-status {
+  flex: none;
+  font-size: 11px;
+  color: var(--label);
+  max-width: 40%;
+  text-align: right;
 }
 
-.narrate__note {
+.narrate__explain {
   font-size: 13px;
   margin: 0;
+  flex: none;
+  line-height: 1.5;
 }
 .narrate__controls {
   display: flex;
+  align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  flex: none;
 }
-.narrate__unavailable {
+.narrate__stop {
+  background: var(--record);
+  border-color: var(--record);
+  color: var(--on-record);
+  font-weight: 600;
+}
+.narrate__elapsed {
+  font-size: 13px;
+  color: var(--text-2);
+}
+.narrate__note {
   font-size: 13px;
   color: var(--assumed);
-  background: var(--warn-bg, #2a2214);
-  border: 1px solid #6b5225;
-  border-radius: 8px;
-  padding: 10px 12px;
   margin: 0;
 }
 
-.narrate__takes {
+.narrate__recovery {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  border: 1px solid var(--warn-border);
+  background: var(--warn-bg);
+  border-radius: var(--radius-card);
+  padding: 10px 12px;
+}
+.narrate__recovery-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+/* --- takes column --- */
+.narrate__takes-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+.narrate__takes-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 0;
+}
+.narrate__takes-line {
+  font-size: 12px;
+  flex: none;
 }
 .narrate__take {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: var(--radius-card);
-  background: var(--surface);
-  border: 1px solid var(--line);
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
   font-size: 13px;
+}
+.narrate__take--live {
+  color: var(--record);
+  border: 1px dashed var(--record);
+  border-radius: var(--radius-control);
+  padding: 8px 10px;
+}
+.narrate__take-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
 }
 .narrate__take-name {
   font-weight: 600;
+}
+.narrate__take-play {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 12px;
+  color: var(--text-2);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.narrate__take-play:hover {
+  color: var(--text);
+}
+.narrate__take-play:disabled {
+  color: var(--label);
+  cursor: default;
+}
+.narrate__take-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.narrate__take-state {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.narrate__take-state--ok {
+  color: var(--ok);
+}
+.narrate__take-state--differs {
+  color: var(--assumed);
+}
+.narrate__take-state--failed {
+  color: var(--needs-you);
+}
+.narrate__take-state--checking {
+  color: var(--running);
+}
+.narrate__take-chosen {
+  font-size: 12px;
+  color: var(--ok);
+}
+.narrate__choose-error {
+  font-size: 12px;
+  color: var(--needs-you);
+}
+
+/* --- build --- */
+.narrate__build {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.narrate__build-count {
+  font-size: 12px;
+  margin: 0;
+}
+.narrate__build-reason,
+.narrate__build-done,
+.narrate__build-error {
+  font-size: 12px;
+  color: var(--muted);
+}
+.narrate__build-error {
+  color: var(--needs-you);
+}
+
+/* --- below 1000px: one column, video hidden --- */
+@media (max-width: 999px) {
+  body[data-screen="narrate"] .shell-main {
+    overflow-y: auto;
+    height: auto;
+    min-height: calc(100vh - var(--header-height));
+  }
+  .narrate__grid {
+    display: flex;
+    flex-direction: column;
+  }
+  .narrate__video-col {
+    display: none;
+  }
+  .narrate__prompter {
+    max-height: 50vh;
+  }
+  .narrate__takes-body {
+    overflow-y: visible;
+  }
+}
+
+/* --- phone: teleprompter first, controls fixed at the bottom, takes below --- */
+@media (max-width: 699px) {
+  body[data-screen="narrate"] .shell-main {
+    padding: 12px 16px 0;
+  }
+  .narrate__prompter {
+    max-height: 46vh;
+  }
+  .narrate__controls {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    background: var(--bg);
+    border-top: 1px solid var(--line);
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    flex-wrap: nowrap;
+  }
+  .narrate__takes-col {
+    padding-bottom: 130px;
+  }
+  .narrate__line[data-state="current"] .narrate__line-text {
+    font-size: 19px;
+  }
+  .narrate__line-status {
+    max-width: 45%;
+  }
 }

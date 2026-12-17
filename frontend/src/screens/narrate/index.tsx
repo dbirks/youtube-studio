@@ -1,22 +1,83 @@
 /**
- * Record narration (handoff 05): the video muted and following the voice, a
- * teleprompter with done lines dimmed, the current line large and the next
- * lines readable, stop (orange), Redo this line and Pause, and the takes
- * list with the synthetic voice.
+ * Record narration (handoff 05, docs/contracts/app.md "Narration in the
+ * owner's voice"). Three columns on desktop: the muted video that follows
+ * the voice, the teleprompter (spoken lines dim, the current line large,
+ * upcoming lines readable) with Record/Stop, Redo this line and Pause under
+ * it, and the takes column with the synthetic voice. Phone: teleprompter
+ * first, record controls fixed at the bottom, takes below.
  *
- * The contract (docs/contracts/app.md, capture-api.md) has no narration
- * endpoints yet: no take list, no start/stop-take, no per-take audio. The
- * screen is built from the revision's script and voice; recording and the
- * takes list say in plain words that the server cannot do them yet, and
- * the exact endpoints needed are recorded in the task report. Nothing here
- * pretends a take was recorded.
+ * Recording reuses the shared capture engine (src/capture) with kind
+ * "narration": chunks are stored in IndexedDB as they are spoken, so
+ * leaving the page, going offline or reloading never loses a recording.
+ * When a recording is sent, the screen posts it as a take for the line it
+ * was recorded for (POST .../narration/takes); the server word-checks it
+ * and the state appears in plain words. No take is ever overwritten.
  */
 
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { useProject, useRevision } from '../../api/queries';
-import type { Revision } from '../../api/types';
+import {
+  useBuildNarration,
+  useChooseNarrationTake,
+  useNarration,
+  usePostNarrationTake,
+  useProject,
+  useRevision,
+} from '../../api/queries';
+import type { NarrationSegment, RevisionSummary } from '../../api/types';
+import { CaptureLiveBanners, CaptureSessionBanners } from '../../capture/states';
+import type { CaptureKind } from '../../capture/types';
+import {
+  formatClock,
+  formatWallClock,
+  useCaptureController,
+} from '../capture/useCaptureController';
 import { formatTimecode } from '../home/format';
+import { TakesColumn } from './takes';
+import { lineStatus } from './words';
 import './narrate.css';
+
+/* The server accepts kind "narration" (docs/contracts/capture-api.md,
+   backend CAPTURE_KINDS). The capture engine's CaptureKind union predates
+   it and this slice may not edit src/capture, so widen through unknown. */
+const NARRATION_KIND = 'narration' as unknown as CaptureKind;
+
+/** Which line a recording in flight (or awaiting recovery) is bound to. */
+interface TakeIntent {
+  revisionId: string;
+  segmentId: string;
+  /** The capture client this recording belongs to, once known. */
+  clientId: string | null;
+}
+
+const INTENT_KEY = 'studio.narration.intent';
+
+function readIntent(): TakeIntent | null {
+  try {
+    const raw = window.sessionStorage.getItem(INTENT_KEY);
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw) as Partial<TakeIntent>;
+    if (typeof parsed.revisionId !== 'string' || typeof parsed.segmentId !== 'string') {
+      return null;
+    }
+    return {
+      revisionId: parsed.revisionId,
+      segmentId: parsed.segmentId,
+      clientId: typeof parsed.clientId === 'string' ? parsed.clientId : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeIntent(intent: TakeIntent | null): void {
+  try {
+    if (intent === null) window.sessionStorage.removeItem(INTENT_KEY);
+    else window.sessionStorage.setItem(INTENT_KEY, JSON.stringify(intent));
+  } catch {
+    // Private mode: the in-memory intent still works for this page.
+  }
+}
 
 function pickRevisionId(
   candidates: {
@@ -39,28 +100,8 @@ function pickRevisionId(
   return candidates[0]?.revisions[0]?.id ?? null;
 }
 
-function Teleprompter({ revision, activeIndex }: { revision: Revision; activeIndex: number }) {
-  return (
-    <div className="narrate__prompter" data-testid="narrate-prompter">
-      {revision.script.map((line, index) => {
-        const done = index < activeIndex;
-        const current = index === activeIndex;
-        return (
-          <p
-            key={line.id}
-            className={`narrate__line${done ? ' narrate__line--done' : ''}${
-              current ? ' narrate__line--current' : ''
-            }`}
-            data-testid="narrate-line"
-            data-state={done ? 'done' : current ? 'current' : 'upcoming'}
-          >
-            <span className="narrate__line-time mono">{formatTimecode(line.start_ms)}</span>
-            <span className="narrate__line-text">{line.spoken}</span>
-          </p>
-        );
-      })}
-    </div>
-  );
+function errorText(error: unknown): string {
+  return error instanceof Error && error.message !== '' ? error.message : 'The request failed.';
 }
 
 export default function NarrateScreen() {
@@ -78,6 +119,149 @@ export default function NarrateScreen() {
       : pickRevisionId(projectQuery.data?.candidates ?? [], project?.suggested_revision_id ?? null);
   const revisionQuery = useRevision(suggested);
   const revision = revisionQuery.data ?? null;
+
+  const narrationQuery = useNarration(revision?.id ?? null);
+  const narration = narrationQuery.data ?? null;
+
+  const { controller, snapshot } = useCaptureController();
+  const postTake = usePostNarrationTake();
+  const chooseTake = useChooseNarrationTake();
+  const buildNarration = useBuildNarration();
+
+  const [targetIndex, setTargetIndex] = useState<number | null>(null);
+  const [intent, setIntentState] = useState<TakeIntent | null>(readIntent);
+  const [takeError, setTakeError] = useState<string | null>(null);
+  const [chooseError, setChooseError] = useState<string | null>(null);
+  const [videoCurrentMs, setVideoCurrentMs] = useState(0);
+  const postedServerIds = useRef<Set<string>>(new Set());
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  /* The screen fills the page: the shell's empty right panel is hidden. */
+  useEffect(() => {
+    document.body.dataset.screen = 'narrate';
+    return () => {
+      delete document.body.dataset.screen;
+    };
+  }, []);
+
+  const setIntent = useCallback((next: TakeIntent | null): void => {
+    setIntentState(next);
+    writeIntent(next);
+  }, []);
+
+  /* The lines: narration segments when loaded (they carry the takes and the
+     chosen take), else the revision script with no takes. */
+  const lines: NarrationSegment[] =
+    narration?.segments ??
+    (revision?.script ?? []).map((line) => ({
+      segment_id: line.id,
+      text: line.written || line.spoken,
+      start_ms: line.start_ms,
+      end_ms: line.end_ms,
+      takes: [],
+      chosen_take_id: null,
+    }));
+
+  const firstUngotten = lines.findIndex((line) => line.chosen_take_id === null);
+  const derivedTarget = Math.max(0, firstUngotten);
+  const isLive =
+    snapshot.state === 'recording' ||
+    snapshot.state === 'silent_warning' ||
+    snapshot.state === 'auto_paused' ||
+    snapshot.state === 'paused';
+  const recordingSegmentId = isLive ? (intent?.segmentId ?? null) : null;
+  const recordingIndex =
+    recordingSegmentId !== null
+      ? lines.findIndex((line) => line.segment_id === recordingSegmentId)
+      : -1;
+  const target = recordingIndex >= 0 ? recordingIndex : (targetIndex ?? derivedTarget);
+  const targetSegment = lines[target] ?? null;
+
+  /* A finished recording posts itself as the take for its line. The intent
+     lives in sessionStorage, so a reload (or an offline stop whose upload
+     finishes after a recovery send) still binds the take to the line. */
+  useEffect(() => {
+    if (intent === null || revision === null || intent.revisionId !== revision.id) return;
+    if (snapshot.state === 'nothing_heard') {
+      setIntent(null);
+      return;
+    }
+    if (snapshot.state !== 'sent') return;
+    const serverId = controller.currentServerId();
+    if (serverId === null || postedServerIds.current.has(serverId)) return;
+    postedServerIds.current.add(serverId);
+    const segmentId = intent.segmentId;
+    postTake.mutate(
+      { revisionId: intent.revisionId, captureId: serverId, segmentId },
+      {
+        onSuccess: () => {
+          setIntent(null);
+          setTakeError(null);
+        },
+        onError: (error) => {
+          postedServerIds.current.delete(serverId);
+          setTakeError(
+            `The recording is safe on the server, but the take could not be attached to the line: ${errorText(error)}`,
+          );
+        },
+      },
+    );
+  }, [snapshot.state, intent, revision, controller, setIntent, postTake]);
+
+  const startRecording = useCallback((): void => {
+    if (revision === null || targetSegment === null) return;
+    setTakeError(null);
+    setIntent({ revisionId: revision.id, segmentId: targetSegment.segment_id, clientId: null });
+    /* The video follows the voice: show the line being recorded. */
+    const video = videoRef.current;
+    if (video !== null) {
+      try {
+        video.currentTime = targetSegment.start_ms / 1000;
+      } catch {
+        // Metadata not loaded yet; the seek is cosmetic.
+      }
+    }
+    void controller
+      .start(undefined, NARRATION_KIND)
+      .catch(() => undefined)
+      .then(() => {
+        const current = controller.getSnapshot();
+        if (current.state === 'error' && controller.currentClientId() === null) {
+          // The microphone itself failed; nothing was recorded.
+          setIntent(null);
+          return;
+        }
+        const clientId = controller.currentClientId();
+        if (clientId !== null) {
+          setIntentState((existing) => {
+            const next = existing === null ? null : { ...existing, clientId };
+            writeIntent(next);
+            return next;
+          });
+        }
+      });
+  }, [revision, targetSegment, controller, setIntent]);
+
+  const stopRecording = useCallback((): void => {
+    void controller.stop().catch(() => undefined);
+  }, [controller]);
+
+  const togglePause = useCallback((): void => {
+    if (snapshot.state === 'paused') controller.resume();
+    else controller.pause();
+  }, [controller, snapshot.state]);
+
+  const chooseForTarget = useCallback(
+    (takeId: string | null): void => {
+      if (revision === null || targetSegment === null) return;
+      setChooseError(null);
+      chooseTake.mutate(
+        { revisionId: revision.id, segmentId: targetSegment.segment_id, takeId },
+        { onError: (error) => setChooseError(errorText(error)) },
+      );
+    },
+    [revision, targetSegment, chooseTake],
+  );
 
   if (projectQuery.isPending) {
     return (
@@ -112,6 +296,12 @@ export default function NarrateScreen() {
     );
   }
 
+  const totalLines = lines.length;
+  const missingLines = narration?.missing ?? totalLines;
+  const nothingChosen = narration === null || missingLines === totalLines;
+  const builtRevision: RevisionSummary | null = buildNarration.data ?? null;
+  const durationMs = revision.duration_ms ?? 0;
+
   return (
     <div className="narrate" data-testid="narrate">
       <div className="narrate__head">
@@ -121,76 +311,223 @@ export default function NarrateScreen() {
         <h1>Record narration</h1>
         <span className="mono narrate__meta">
           {revision.title} · rev {revision.number}
-          {revision.duration_ms !== null ? ` · ${formatTimecode(revision.duration_ms)}` : ''}
+          {durationMs > 0 ? ` · ${formatTimecode(durationMs)}` : ''}
         </span>
       </div>
 
-      <div className="narrate__stage">
-        <div className="narrate__video-note muted">video muted · follows your voice</div>
-        {revision.state === 'ready' ? (
+      <div className="narrate__grid">
+        <div className="narrate__video-col">
           <div className="narrate__video-box">
-            <video
-              src={revision.video_url}
-              poster={revision.poster_url === '' ? undefined : revision.poster_url}
-              muted
-              playsInline
-              preload="metadata"
-              data-testid="narrate-video"
-            />
+            {revision.state === 'ready' ? (
+              <video
+                ref={videoRef}
+                src={revision.video_url}
+                poster={revision.poster_url === '' ? undefined : revision.poster_url}
+                muted
+                playsInline
+                preload="metadata"
+                data-testid="narrate-video"
+                onTimeUpdate={(event) =>
+                  setVideoCurrentMs(Math.round(event.currentTarget.currentTime * 1000))
+                }
+              />
+            ) : (
+              <span className="mono">{revision.state}</span>
+            )}
+            <span className="narrate__muted-chip">video muted</span>
           </div>
-        ) : (
-          <div className="narrate__video-box narrate__video-box--static">
-            <span className="mono">{revision.state}</span>
-          </div>
-        )}
-      </div>
-
-      <div className="narrate__prompter-panel">
-        <span className="section-label">TELEPROMPTER</span>
-        <Teleprompter revision={revision} activeIndex={0} />
-        <p className="narrate__note muted">
-          When you stop, the director compares what you said with the script, then re-times the
-          visuals and captions to your voice. No take is overwritten.
-        </p>
-        <div className="narrate__controls">
-          <button
-            type="button"
-            className="btn btn--md btn--primary"
-            disabled
-            data-testid="narrate-record"
-          >
-            Recording your narration
-          </button>
-          <button type="button" className="btn btn--md btn--secondary" disabled>
-            Redo this line
-          </button>
-          <button type="button" className="btn btn--md btn--secondary" disabled>
-            Pause
-          </button>
-        </div>
-        <p className="narrate__unavailable" data-testid="narrate-unavailable">
-          Recording a take is not available yet: the server has no narration endpoint, so nothing
-          can be recorded, kept or re-timed. The script above is ready; when the endpoint lands, the
-          takes list appears here and no take is ever overwritten.
-        </p>
-      </div>
-
-      <div className="narrate__takes">
-        <span className="section-label">TAKES</span>
-        <p className="muted" data-testid="narrate-takes-empty">
-          No takes yet. The takes list (each take, its span and length, its state, and Play) appears
-          when the server can store takes.
-        </p>
-        <div
-          className="narrate__take narrate__take--synthetic"
-          data-testid="narrate-take-synthetic"
-        >
-          <span className="narrate__take-name">Synthetic</span>
-          <span className="muted">
-            {revision.voice.model} · {revision.voice.voice}
-            {revision.state === 'ready' ? ` · in rev ${revision.number}` : ''}
+          <span className="narrate__video-time mono" data-testid="narrate-video-time">
+            {formatTimecode(videoCurrentMs)} / {formatTimecode(durationMs)} · follows your voice
           </span>
         </div>
+
+        <div className="narrate__prompter-col">
+          <span className="section-label">TELEPROMPTER</span>
+          <div className="narrate__prompter" data-testid="narrate-prompter">
+            {lines.map((line, index) => {
+              const isTarget = index === target;
+              const spoken = line.chosen_take_id !== null || line.takes.length > 0;
+              const state = isTarget ? 'current' : spoken ? 'done' : 'upcoming';
+              return (
+                <button
+                  key={line.segment_id}
+                  type="button"
+                  className="narrate__line"
+                  data-testid="narrate-line"
+                  data-state={state}
+                  data-chosen={line.chosen_take_id !== null ? 'true' : 'false'}
+                  disabled={isLive}
+                  onClick={() => setTargetIndex(index)}
+                >
+                  <span className="narrate__line-time mono">{formatTimecode(line.start_ms)}</span>
+                  <span className="narrate__line-text">{line.text}</span>
+                  <span className="narrate__line-status" data-testid="narrate-line-status">
+                    {lineStatus(line, line.segment_id === recordingSegmentId)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="narrate__explain muted" data-testid="narrate-explain">
+            When you stop, I compare what you said with the script, then re-time the visuals and
+            captions to your voice. No take is overwritten.
+          </p>
+          <div className="narrate__controls" data-testid="narrate-controls">
+            {isLive || snapshot.state === 'stopping' ? (
+              <button
+                type="button"
+                className="btn btn--md narrate__stop"
+                data-testid="narrate-stop"
+                disabled={snapshot.state === 'stopping' || snapshot.busy}
+                onClick={stopRecording}
+              >
+                {snapshot.state === 'stopping' ? 'Stopping…' : 'Stop'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--md btn--primary"
+                data-testid="narrate-record"
+                disabled={totalLines === 0 || snapshot.busy}
+                onClick={startRecording}
+              >
+                Record this line
+              </button>
+            )}
+            {isLive ? (
+              <span className="narrate__elapsed mono" data-testid="narrate-elapsed">
+                {formatClock(snapshot.elapsedMs)}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              className="btn btn--md btn--secondary"
+              data-testid="narrate-redo"
+              disabled={
+                isLive || snapshot.state === 'stopping' || (targetSegment?.takes.length ?? 0) === 0
+              }
+              title={
+                (targetSegment?.takes.length ?? 0) === 0 && !isLive
+                  ? 'This line has no take yet — press Record this line.'
+                  : undefined
+              }
+              onClick={startRecording}
+            >
+              Redo this line
+            </button>
+            <button
+              type="button"
+              className="btn btn--md btn--secondary"
+              data-testid="narrate-pause"
+              disabled={!isLive}
+              onClick={togglePause}
+            >
+              {snapshot.state === 'paused' ? 'Resume' : 'Pause'}
+            </button>
+          </div>
+
+          <CaptureSessionBanners controller={controller} snapshot={snapshot} />
+          <CaptureLiveBanners controller={controller} snapshot={snapshot} />
+          {snapshot.state === 'nothing_heard' ? (
+            <p className="narrate__note" data-testid="narrate-nothing-heard">
+              Nothing was heard in that recording, so there is no take. Record the line again, a
+              little closer to the mic.
+            </p>
+          ) : null}
+          {takeError !== null ? (
+            <div className="banner banner--warn" role="alert" data-testid="narrate-take-error">
+              <div className="banner__title">The take could not be attached</div>
+              <div className="banner__body">{takeError}</div>
+            </div>
+          ) : null}
+          {snapshot.recovery.length > 0 ? (
+            <div className="narrate__recovery" data-testid="narrate-recovery">
+              <span className="banner__title">A recording that never reached the server</span>
+              {snapshot.recovery.map((offer) => (
+                <div key={offer.clientId} className="narrate__recovery-row">
+                  <span className="muted">
+                    Started {formatWallClock(offer.startedAt)} · {formatClock(offer.savedThroughMs)}{' '}
+                    saved
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn--sm btn--primary"
+                    data-testid="narrate-recovery-send"
+                    disabled={snapshot.busy}
+                    onClick={() => void controller.sendRecovery(offer)}
+                  >
+                    Send it
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--sm btn--secondary"
+                    data-testid="narrate-recovery-discard"
+                    disabled={snapshot.busy}
+                    onClick={() => void controller.discardRecovery(offer)}
+                  >
+                    Discard
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <aside className="narrate__takes-col">
+          <span className="section-label">TAKES</span>
+          <TakesColumn
+            segment={targetSegment}
+            linePosition={target + 1}
+            totalLines={totalLines}
+            recordingHere={
+              isLive && targetSegment !== null && targetSegment.segment_id === recordingSegmentId
+            }
+            voice={revision.voice}
+            revisionNumber={revision.number}
+            syntheticSrc={revision.video_url}
+            syntheticEnabled={revision.state === 'ready'}
+            onChoose={chooseForTarget}
+            choosing={chooseTake.isPending}
+            chooseError={chooseError}
+          />
+          <div className="narrate__build">
+            <p className="narrate__build-count muted" data-testid="narrate-build-count">
+              {totalLines === 0
+                ? 'No script lines yet.'
+                : nothingChosen
+                  ? `All ${totalLines} lines stay synthetic.`
+                  : `${missingLines} of ${totalLines} lines stay synthetic.`}
+            </p>
+            <button
+              type="button"
+              className="btn btn--md btn--primary"
+              data-testid="narrate-build"
+              disabled={nothingChosen || buildNarration.isPending}
+              onClick={() => buildNarration.mutate(revision.id)}
+            >
+              {buildNarration.isPending ? 'Queueing…' : 'Make a version with my voice'}
+            </button>
+            {nothingChosen ? (
+              <span className="narrate__build-reason" data-testid="narrate-build-reason">
+                Nothing is chosen yet — choose a take for at least one line first; every line would
+                stay synthetic.
+              </span>
+            ) : null}
+            {builtRevision !== null ? (
+              <span className="narrate__build-done" data-testid="narrate-build-done">
+                A new version (rev {builtRevision.number}) is being made with your voice.{' '}
+                <Link to={`/projects/${projectId}/review?revision=${builtRevision.id}`}>
+                  Open rev {builtRevision.number}
+                </Link>
+              </span>
+            ) : null}
+            {buildNarration.isError ? (
+              <span role="alert" data-testid="narrate-build-error">
+                {errorText(buildNarration.error)}
+              </span>
+            ) : null}
+          </div>
+        </aside>
       </div>
     </div>
   );

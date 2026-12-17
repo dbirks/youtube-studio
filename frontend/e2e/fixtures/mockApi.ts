@@ -15,6 +15,21 @@ export interface MockOptions {
   state?: FixtureState;
   /** Card ids whose actions answer 409 stale_card. */
   staleCardIds?: string[];
+  /**
+   * How a recorded narration take's word check finishes once the mock's
+   * short "checking" window passes (default 'ok'). 'differs' produces two
+   * word differences; 'failed' says plainly that the check could not run.
+   */
+  narrationCheckOutcome?: 'ok' | 'differs' | 'failed';
+  /**
+   * Takes present when a revision's narration is first fetched, for tests of
+   * the display states without recording (they are never overwritten).
+   */
+  seededTakes?: Array<{
+    segment_id: string;
+    state: 'ok' | 'differs' | 'failed';
+    capture_id?: string;
+  }>;
 }
 
 function json(route: Route, body: unknown, status = 200): Promise<void> {
@@ -61,6 +76,136 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
   const retriedRevisionIds = new Set<string>();
   const videoBuffer = ensureSampleVideo();
   const posterBuffers = ensurePosters();
+
+  /* --- Narration state (docs/contracts/app.md "Narration in the owner's
+     voice"). Takes start 'checking' and settle into the configured outcome
+     after a short window, so the screen's polling and plain words are
+     exercised the way the real server's background check exercises them. */
+  const narrationCheckOutcome = options.narrationCheckOutcome ?? 'ok';
+  interface MockTake {
+    id: string;
+    capture_id: string;
+    segment_id: string;
+    state: string;
+    heard: string | null;
+    differences: Array<{ expected: string | null; heard: string | null }>;
+    problem: string | null;
+    duration_ms: number | null;
+    created_at: string;
+    bornMs: number;
+  }
+  const takesByRevision = new Map<string, MockTake[]>();
+  const chosenBySegment = new Map<string, string | null>();
+  const resultRevisionByRevision = new Map<string, string>();
+  let takeSeq = 0;
+  let buildSeq = 0;
+
+  const takeOut = (take: MockTake): Record<string, unknown> => ({
+    id: take.id,
+    capture_id: take.capture_id,
+    media_url: `/api/captures/${take.capture_id}/audio`,
+    duration_ms: take.duration_ms,
+    created_at: take.created_at,
+    state: take.state,
+    heard: take.heard,
+    differences: take.differences,
+    problem: take.problem,
+  });
+
+  const DIFFERENCES = [
+    { expected: 'one row', heard: 'rows' },
+    { expected: 'a value', heard: 'values' },
+  ];
+  const CHECK_FAILURE =
+    'the word check could not finish: speech recognition is not configured on this server';
+
+  /** Seed the configured takes once, the first time a revision is asked. */
+  const takesForRevision = (revisionId: string): MockTake[] => {
+    const existing = takesByRevision.get(revisionId);
+    if (existing !== undefined) return existing;
+    const seeded = (options.seededTakes ?? []).map((entry, index) => ({
+      id: `take-seed-${index + 1}`,
+      capture_id: entry.capture_id ?? `cap-seed-${index + 1}`,
+      segment_id: entry.segment_id,
+      state: entry.state,
+      heard: entry.state === 'ok' ? 'Every token you add, one row.' : null,
+      differences: entry.state === 'differs' ? DIFFERENCES : [],
+      problem: entry.state === 'failed' ? CHECK_FAILURE : null,
+      duration_ms: 4_000,
+      created_at: '2026-12-16T17:00:00Z',
+      bornMs: 0,
+    }));
+    takesByRevision.set(revisionId, seeded);
+    return seeded;
+  };
+
+  const settleTake = (take: MockTake, revision: Revision): void => {
+    if (take.state !== 'checking') return;
+    if (Date.now() - take.bornMs < 1_200) return;
+    const segment = revision.script.find((line) => line.id === take.segment_id);
+    if (narrationCheckOutcome === 'differs') {
+      take.state = 'differs';
+      take.heard = 'Every token you add one rows, each layer keeps a key and a values.';
+      take.differences = DIFFERENCES;
+    } else if (narrationCheckOutcome === 'failed') {
+      take.state = 'failed';
+      take.problem = CHECK_FAILURE;
+    } else {
+      take.state = 'ok';
+      take.heard = segment === undefined ? '' : segment.written || segment.spoken;
+      take.differences = [];
+    }
+  };
+
+  const narrationBody = (revisionId: string, revision: Revision): Record<string, unknown> => {
+    const takes = takesForRevision(revisionId);
+    for (const take of takes) settleTake(take, revision);
+    const segments = revision.script.map((line) => {
+      const segmentId = line.id;
+      const chosen = chosenBySegment.get(`${revisionId}\u0000${segmentId}`) ?? null;
+      return {
+        segment_id: segmentId,
+        text: line.written || line.spoken,
+        start_ms: line.start_ms,
+        end_ms: line.end_ms,
+        takes: takes.filter((take) => take.segment_id === segmentId).map(takeOut),
+        chosen_take_id: chosen,
+      };
+    });
+    const missing = segments.filter(
+      (segment) => (segment as { chosen_take_id: string | null }).chosen_take_id === null,
+    ).length;
+    return {
+      revision_id: revisionId,
+      segments,
+      ready: missing === 0,
+      missing,
+      result_revision_id: resultRevisionByRevision.get(revisionId) ?? null,
+    };
+  };
+
+  /* --- Capture upload state for the narration recording flow. The capture
+     screen e2e runs against a real backend; these fixtures only serve the
+     narration screen's record->stop->take path without one. --- */
+  interface MockCapture {
+    id: string;
+    client_id: string;
+    kind: string;
+    state: string;
+    mime_type: string;
+    device_label: string | null;
+    started_at: string;
+    last_activity_at: string;
+    finalized_at: string | null;
+    next_seq: number;
+    saved_through_ms: number;
+    missing_seqs: number[];
+    interrupted: boolean;
+    transcription: null;
+    audio_problem: null;
+  }
+  const captures = new Map<string, MockCapture>();
+  let captureSeq = 0;
 
   /* A retried revision reports itself ready again (the fixture time scale). */
   const retriedRevision = (revisionId: string): Revision => {
@@ -114,8 +259,96 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
     }
     if (path === '/api/captures') {
       // The capture screen lists interrupted captures on mount; none here.
+      if (route.request().method() === 'POST') {
+        // The narration flow creates its capture before recording (capture
+        // contract: POST /api/captures, idempotent per client_id).
+        const body = JSON.parse(route.request().postData() ?? '{}') as {
+          client_id?: string;
+          kind?: string;
+          mime_type?: string;
+          started_at?: string;
+        };
+        const clientId = body.client_id ?? `client-${captureSeq}`;
+        const existing = [...captures.values()].find((capture) => capture.client_id === clientId);
+        if (existing !== undefined) {
+          await json(route, existing);
+          return;
+        }
+        captureSeq += 1;
+        const capture: MockCapture = {
+          id: `cap-mock-${captureSeq}`,
+          client_id: clientId,
+          kind: body.kind ?? 'note',
+          state: 'recording',
+          mime_type: body.mime_type ?? 'audio/webm',
+          device_label: null,
+          started_at: body.started_at ?? new Date().toISOString(),
+          last_activity_at: new Date().toISOString(),
+          finalized_at: null,
+          next_seq: 0,
+          saved_through_ms: 0,
+          missing_seqs: [],
+          interrupted: false,
+          transcription: null,
+          audio_problem: null,
+        };
+        captures.set(capture.id, capture);
+        await json(route, capture, 201);
+        return;
+      }
       await json(route, { captures: [] });
       return;
+    }
+    const captureMatch =
+      /^\/api\/captures\/([^/]+)(?:\/(chunks\/\d+|finalize|discard|events|audio))?$/.exec(path);
+    if (captureMatch !== null) {
+      const capture = captures.get(captureMatch[1] ?? '');
+      const sub = captureMatch[2];
+      const method = route.request().method();
+      const chunkSeq = sub?.startsWith('chunks/') === true ? sub.slice('chunks/'.length) : null;
+      if (capture === undefined) {
+        // Audio GETs for ids this fixture never created (e.g. conversation
+        // voice notes) fall through to the audio fixture below; everything
+        // else is genuinely unknown.
+        if (!(sub === 'audio' && method === 'GET')) {
+          await error(route, 'not_found', 'No such capture.', 404);
+          return;
+        }
+      } else if (sub === undefined && method === 'GET') {
+        await json(route, capture);
+        return;
+      } else if (chunkSeq !== null && method === 'PUT') {
+        const seq = Number(chunkSeq);
+        const durationMs = Number(route.request().headers()['x-chunk-duration-ms'] ?? 3_000);
+        capture.saved_through_ms += Math.max(0, durationMs);
+        capture.next_seq = Math.max(capture.next_seq, seq + 1);
+        capture.last_activity_at = new Date().toISOString();
+        await json(route, {
+          seq,
+          duplicate: false,
+          next_seq: capture.next_seq,
+          saved_through_ms: capture.saved_through_ms,
+          missing_seqs: [],
+        });
+        return;
+      } else if (sub === 'finalize' && method === 'POST') {
+        capture.state = 'finalized';
+        capture.finalized_at = new Date().toISOString();
+        capture.missing_seqs = [];
+        await json(route, capture);
+        return;
+      } else if (sub === 'discard' && method === 'POST') {
+        capture.state = 'discarded';
+        await json(route, capture);
+        return;
+      } else if (sub === 'events' && method === 'POST') {
+        const body = JSON.parse(route.request().postData() ?? '{}') as { events?: unknown[] };
+        await json(route, { accepted: body.events?.length ?? 0, duplicates: 0 });
+        return;
+      } else if (sub === 'audio' && method === 'DELETE') {
+        await route.fulfill({ status: 204, body: '' });
+        return;
+      }
     }
     const captureAudioMatch = /^\/api\/captures\/([^/]+)\/audio$/.exec(path);
     if (captureAudioMatch !== null) {
@@ -154,6 +387,99 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
     if (path.startsWith('/api/revisions/')) {
       const rest = path.slice('/api/revisions/'.length);
       const revisionId = rest.split('/')[0] ?? '';
+      /* Narration endpoints (contract: GET .../narration, POST .../narration/
+         takes|choose|build). Handled before the plain revision record. */
+      const narrationMatch = /^([^/]+)\/narration(?:\/(takes|choose|build))?$/.exec(rest);
+      if (narrationMatch !== null) {
+        const action = narrationMatch[2];
+        const revision =
+          data.revisionFor(revisionId) ??
+          (data.revisionReady.id === revisionId ? data.revisionReady : null);
+        if (revision === null) {
+          await error(route, 'not_found', 'No such revision.', 404);
+          return;
+        }
+        if (action === undefined) {
+          await json(route, narrationBody(revisionId, revision));
+          return;
+        }
+        const body = JSON.parse(route.request().postData() ?? '{}') as {
+          capture_id?: string;
+          segment_id?: string;
+          take_id?: string | null;
+        };
+        if (action === 'takes') {
+          const takes = takesForRevision(revisionId);
+          const existing = takes.find((take) => take.capture_id === body.capture_id);
+          if (existing !== undefined) {
+            // Contract: the same capture posted again returns the same take.
+            await json(route, takeOut(existing));
+            return;
+          }
+          if (!revision.script.some((line) => line.id === body.segment_id)) {
+            await error(route, 'validation_error', 'unknown segment_id for this revision', 422);
+            return;
+          }
+          takeSeq += 1;
+          const take: MockTake = {
+            id: `take-mock-${takeSeq}`,
+            capture_id: body.capture_id ?? `cap-mock-${takeSeq}`,
+            segment_id: body.segment_id ?? '',
+            state: 'checking',
+            heard: null,
+            differences: [],
+            problem: null,
+            duration_ms: null,
+            created_at: new Date().toISOString(),
+            bornMs: Date.now(),
+          };
+          takes.push(take);
+          await json(route, takeOut(take), 201);
+          return;
+        }
+        if (action === 'choose') {
+          const segmentId = body.segment_id ?? '';
+          if (!revision.script.some((line) => line.id === segmentId)) {
+            await error(route, 'validation_error', 'unknown segment_id for this revision', 422);
+            return;
+          }
+          chosenBySegment.set(`${revisionId}\u0000${segmentId}`, body.take_id ?? null);
+          await json(route, narrationBody(revisionId, revision));
+          return;
+        }
+        // action === 'build'
+        const chosenCount = revision.script.filter((line) =>
+          chosenBySegment.has(`${revisionId}\u0000${line.id}`),
+        ).length;
+        if (chosenCount === 0) {
+          await error(
+            route,
+            'nothing_chosen',
+            'choose at least one take before building; nothing is chosen yet',
+            409,
+          );
+          return;
+        }
+        buildSeq += 1;
+        const newRevisionId = `rev-narration-${buildSeq}`;
+        resultRevisionByRevision.set(revisionId, newRevisionId);
+        await json(
+          route,
+          {
+            ...data.revisionReady,
+            id: newRevisionId,
+            number: data.revisionReady.number + buildSeq,
+            state: 'queued',
+            progress: 0,
+            detail: 'Queued narration rebuild',
+            change_summary: `Narration rebuild: ${chosenCount} segment(s) in the owner's voice`,
+            ready_at: null,
+            video_url: '/api/media/sample.webm',
+          },
+          202,
+        );
+        return;
+      }
       if (rest.endsWith('/retry')) {
         // POST /api/revisions/{id}/retry (contract): 202 RevisionSummary;
         // the client refetches the full record, which now reports ready.

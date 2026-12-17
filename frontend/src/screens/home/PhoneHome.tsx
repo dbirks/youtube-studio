@@ -187,6 +187,15 @@ export function PhoneHome({ data }: PhoneHomeProps) {
         </div>
       ) : null}
 
+      <button
+        type="button"
+        className="phone-whole-conversation"
+        data-testid="phone-whole-conversation"
+        onClick={() => navigate('/conversation')}
+      >
+        Whole conversation ›
+      </button>
+
       <PhoneMic onTalk={openTalk} />
 
       <Sheet

@@ -1,14 +1,22 @@
 /**
  * Conversation screen e2e (handoff 01 "Whole conversation"): every message
- * and card, newest at the bottom, the Home link opens it, voice notes play
- * from the server, the transcription state shows inline, and the transcript
- * block says in plain words what is available. Mock data (fixtures).
+ * and card, newest at the bottom, the beginning marker at the top above the
+ * oldest message, the full page width (no empty right panel), opened scrolled
+ * to the newest, the Home link (desktop aside and phone home) opens it,
+ * voice notes play from the server, and the transcript block says in plain
+ * words what is available. Mock data (fixtures).
  */
 
 import { expect, type Page, test } from '@playwright/test';
-import { mockApi } from './fixtures';
+import { data, mockApi } from './fixtures';
 
 const SCREENSHOTS = 'out/screens';
+
+/* One screenshot file per project and viewport size. */
+async function shot(page: Page, name: string): Promise<void> {
+  const size = page.viewportSize() ?? { width: 1440, height: 900 };
+  await page.screenshot({ path: `${SCREENSHOTS}/${name}-${size.width}x${size.height}.png` });
+}
 
 async function openConversation(page: Page): Promise<void> {
   await mockApi(page, { state: 'ready' });
@@ -18,16 +26,14 @@ async function openConversation(page: Page): Promise<void> {
 }
 
 test.describe('conversation', () => {
-  test('the Home link opens the whole conversation', async ({ page }, testInfo) => {
-    // The desktop Home aside carries the link; the phone home shows the
-    // director's last message instead (home screen, another slice).
-    testInfo.skip(
-      testInfo.project.name !== 'desktop',
-      'the phone home does not carry the Whole conversation link yet',
-    );
+  test('the Home link opens the whole conversation', async ({ page }) => {
     await mockApi(page, { state: 'ready' });
     await page.goto('/');
-    const link = page.getByRole('button', { name: 'Whole conversation' });
+    const isPhone = (page.viewportSize()?.width ?? 1440) < 700;
+    // Desktop: the Home aside carries the link; phone: the phone home does.
+    const link = isPhone
+      ? page.getByTestId('phone-whole-conversation')
+      : page.getByRole('button', { name: 'Whole conversation' });
     await expect(link).toBeVisible();
     await link.click();
     await page.waitForURL('**/conversation');
@@ -49,7 +55,50 @@ test.describe('conversation', () => {
     await expect(rows.first()).toContainText('12:41 spoken');
     // A running transcription shows inline with a percentage.
     await expect(rows.last()).toContainText('Still transcribing (62%)');
-    await page.screenshot({ path: `${SCREENSHOTS}/conversation-1440x900.png` });
+    await shot(page, 'conversation');
+  });
+
+  test('the beginning marker sits above the oldest message; the page is full width', async ({
+    page,
+  }) => {
+    await openConversation(page);
+    const beginning = page.getByTestId('conversation-beginning');
+    await expect(beginning).toContainText('The beginning of the conversation.');
+    // Above the oldest message (the first row in the scroller).
+    const beginningBox = await beginning.boundingBox();
+    const firstRowBox = await page.getByTestId('conversation-message').first().boundingBox();
+    expect(beginningBox, 'marker has a box').not.toBeNull();
+    expect(firstRowBox, 'first message has a box').not.toBeNull();
+    expect(
+      (beginningBox?.y ?? 0) < (firstRowBox?.y ?? 0),
+      'the beginning is above the oldest message',
+    ).toBe(true);
+    // Full page width: the shell's empty right panel is hidden.
+    await expect(page.getByTestId('shell-panel')).toBeHidden();
+  });
+
+  test('opens scrolled to the newest message', async ({ page }) => {
+    await mockApi(page, { state: 'ready' });
+    // Enough messages to overflow the scroller, delivered newest first.
+    const many = Array.from({ length: 40 }, (_, index) => ({
+      ...data.messages[0],
+      id: `m-bulk-${index}`,
+      text: `Bulk message ${index}`,
+    }));
+    await page.route('**/api/messages**', (route) =>
+      route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [...many].reverse(), has_more: false }),
+      }),
+    );
+    await page.goto('/conversation');
+    await expect(page.getByTestId('conversation')).toBeVisible();
+    await expect(page.getByTestId('conversation-message')).toHaveCount(40);
+    const atBottom = await page.locator('.conversation__scroll').evaluate((element) => {
+      return element.scrollHeight - element.clientHeight - element.scrollTop <= 2;
+    });
+    expect(atBottom, 'the page opens at the newest message').toBe(true);
   });
 
   test('a voice note plays from the server; the transcript block is honest', async ({ page }) => {

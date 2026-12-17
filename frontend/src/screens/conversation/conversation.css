@@ -1,14 +1,17 @@
 /* Whole conversation page (handoff 01: the full thread, newest at the
    bottom). Bubble styles mirror the Home aside so a message looks the
-   same wherever it is shown. */
+   same wherever it is shown. The page uses its full width; the shell's
+   empty right panel is hidden. */
+
+body[data-screen="conversation"] .shell-panel {
+  display: none;
+}
 
 .conversation {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  max-width: 760px;
-  margin: 0 auto;
   padding: 16px;
   gap: 12px;
 }
@@ -41,7 +44,7 @@
 }
 
 .conversation__older,
-.conversation__end {
+.conversation__beginning {
   align-self: center;
   font-size: 12px;
 }

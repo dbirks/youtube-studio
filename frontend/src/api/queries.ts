@@ -12,6 +12,8 @@ import type {
   Card,
   HomeResponse,
   MessagesResponse,
+  Narration,
+  NarrationTake,
   ProjectResponse,
   Revision,
   RevisionSummary,
@@ -26,6 +28,7 @@ export const queryKeys = {
   project: (projectId: string) => ['project', projectId] as const,
   revision: (revisionId: string) => ['revision', revisionId] as const,
   card: (cardId: string) => ['card', cardId] as const,
+  narration: (revisionId: string) => ['narration', revisionId] as const,
 };
 
 /* ---------- Queries ---------- */
@@ -153,4 +156,73 @@ export function useRevisionRetry() {
 /** True when an error from a card action means the card moved on. */
 export function isStaleCardError(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'stale_card' && error.status === 409;
+}
+
+/* ---------- Narration ---------- */
+
+/**
+ * The narration for a revision: segments with their takes and chosen take.
+ * While any take is still being word-checked the query polls as a backstop;
+ * the narration.updated event (api/events.ts) is the primary refetch trigger.
+ */
+export function useNarration(revisionId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.narration(revisionId ?? ''),
+    queryFn: () => apiGet<Narration>(`/revisions/${revisionId ?? ''}/narration`),
+    enabled: revisionId !== null && revisionId !== '',
+    refetchInterval: (query) => {
+      const narration = query.state.data;
+      const checking =
+        narration?.segments.some((segment) =>
+          segment.takes.some((take) => take.state === 'checking'),
+        ) ?? false;
+      return checking ? 1_500 : false;
+    },
+  });
+}
+
+/** Bind a finalized narration capture to a segment (POST .../narration/takes). */
+export function usePostNarrationTake() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: { revisionId: string; captureId: string; segmentId: string }) =>
+      apiPost<NarrationTake>(`/revisions/${variables.revisionId}/narration/takes`, {
+        capture_id: variables.captureId,
+        segment_id: variables.segmentId,
+      }),
+    onSuccess: (_take, variables) => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.narration(variables.revisionId),
+      });
+    },
+  });
+}
+
+/** Choose a take for a segment, or null to return to synthetic (POST .../narration/choose). */
+export function useChooseNarrationTake() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: { revisionId: string; segmentId: string; takeId: string | null }) =>
+      apiPost<Narration>(`/revisions/${variables.revisionId}/narration/choose`, {
+        segment_id: variables.segmentId,
+        take_id: variables.takeId,
+      }),
+    onSuccess: (narration, variables) => {
+      queryClient.setQueryData(queryKeys.narration(variables.revisionId), narration);
+    },
+  });
+}
+
+/** Queue a rebuild with the chosen takes (POST .../narration/build, 202). */
+export function useBuildNarration() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (revisionId: string) =>
+      apiPost<RevisionSummary>(`/revisions/${revisionId}/narration/build`),
+    onSuccess: (_revision, revisionId) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.narration(revisionId) });
+      void queryClient.invalidateQueries({ queryKey: ['project'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.home });
+    },
+  });
 }
