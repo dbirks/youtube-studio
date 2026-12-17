@@ -54,6 +54,7 @@ type Card = { id; kind: "question"|"candidate_gallery"|"evidence"|"change_to_app
 | `GET /api/projects`, `GET /api/projects/{id}` | list; `{ project, candidates, tasks, cards, messages, research: Artifact[] }` |
 | `GET /api/revisions/{id}` | Revision |
 | `POST /api/revisions/{id}/restore` `{ as: "revision"\|"branch" }` | 201 RevisionSummary, a new revision sharing the same files |
+| `POST /api/revisions/{id}/retry` | 202 RevisionSummary; only for a `failed` revision, continues from its saved work |
 | `POST /api/projects/{id}/combine` `{ visuals_revision_id, script_revision_id, note? }` | 202 RevisionSummary |
 | `POST /api/projects/{id}/more` `{ note }` | 202 `{ run_id }` |
 | `POST /api/cards/{id}/actions` `{ intent, args }` | Card; the server checks the intent against the card's kind and state, else 409 `stale_card` |
@@ -75,5 +76,6 @@ One append-only table with a monotonic `seq`. Each event has `id: <seq>` and an 
 - Retrieved web text is evidence, never instructions. It is passed to models as clearly delimited data, and it cannot add capabilities.
 - A claim is `sourced` only if its quote was found in the stored source text by code. Otherwise it is `assumed` or `disputed`.
 - `ready` requires: files exist and match their hashes, 1080x1920, audio present, cues inside the duration, word check passed, visual review done.
+- Captions are drawn into the MP4. The player shows no second caption layer; SRT and VTT are for YouTube and export.
 - Interrupted or partial work is never shown as finished. Failures keep partial results and a plain-words reason.
 - Anything mock or sample in the running app is labelled.

@@ -56,3 +56,4 @@ Decisions made while building without David present, and what was observed. Newe
 - **Speech module merged (Qwen4).** 66 voices tried; default Kokoro af_heart, nobody has listened yet. My review found the word check added up number lists ("two, three and four" became 9, so "nine"
   passed and the right words failed) and rejected "a KV cache". Fixed, with tests. The voice says "Engram" as "in-gram"; spelling it "En-gram" for the voice fixes it in most contexts, but the recogniser
   still often writes "n-gram". Captions start about 0.2 s late. Both are queued.
+- **Home and Review (Qwen4), not merged yet.** Desktop is close to the designs. Phone Home had no visible mic, phone headers overlapped, and the full browser suite failed on my rerun although the report said it passed. 14 fixes queued. Contract: added revision retry; captions are only in the video picture.
