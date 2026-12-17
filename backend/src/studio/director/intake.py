@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from studio.config import Settings
 from studio.core.jobs import OutboxJobLauncher
+from studio.director import production_intake
 from studio.director.config import DEFAULT_DBOS_SCHEMA, sync_dsn
 from studio.director.db import (
     append_event_sync,
@@ -47,6 +48,9 @@ HANDLED_JOB_TYPES = (
     "stop_task",
     "retry_task",
     "card_answered",
+    "start_produce",
+    "start_revise",
+    "retry_revision",
 )
 
 
@@ -142,6 +146,7 @@ class DirectorWorker:
         self.dbos_schema = dbos_schema
         self.poll_interval_s = poll_interval_s
         self._task: asyncio.Task[None] | None = None
+        self._handoff_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self._launched = False
 
@@ -167,15 +172,22 @@ class DirectorWorker:
         DBOS.launch()
         if register_queues:
             register_director_queues()
+            production_intake.register_production_queues()
         self._launched = True
 
     async def start(self) -> None:
         if not self._launched:
             self.launch_dbos(register_queues=False)
             await register_director_queues_async()
+            await production_intake.register_production_queues_async()
         self._stop_event.clear()
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._intake_loop(), name="director-intake")
+        if self._handoff_task is None or self._handoff_task.done():
+            self._handoff_task = asyncio.create_task(
+                production_intake.run_research_handoff_loop(self.settings, self._stop_event),
+                name="production-handoff",
+            )
 
     async def stop(self, *, destroy_dbos: bool = False) -> None:
         self._stop_event.set()
@@ -183,6 +195,10 @@ class DirectorWorker:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
         self._task = None
+        if self._handoff_task is not None and not self._handoff_task.done():
+            self._handoff_task.cancel()
+            await asyncio.gather(self._handoff_task, return_exceptions=True)
+        self._handoff_task = None
         if destroy_dbos and self._launched:
             DBOS.destroy(destroy_registry=False)
             self._launched = False
@@ -263,7 +279,24 @@ class DirectorWorker:
                               'start_explore',
                               'stop_task',
                               'retry_task',
-                              'card_answered'
+                              'card_answered',
+                              'start_produce',
+                              'start_revise',
+                              'retry_revision'
+                          )
+                          AND (
+                              job_type NOT IN (
+                                  'start_produce', 'start_revise', 'retry_revision'
+                              )
+                              OR (
+                                  job_type IN ('start_revise', 'retry_revision')
+                                  AND payload ->> 'revision_id' IS NOT NULL
+                              )
+                              OR (
+                                  job_type = 'start_produce'
+                                  AND payload ->> 'revision_id' IS NOT NULL
+                                  AND payload ->> 'candidate_id' IS NOT NULL
+                              )
                           )
                         ORDER BY created_at ASC
                         FOR UPDATE SKIP LOCKED
@@ -353,6 +386,15 @@ class DirectorWorker:
             elif jtype == "card_answered":
                 with SetWorkflowID(f"card-answered-{target_id}-{uuid.UUID(outbox_id).hex[:8]}"):
                     run_q.enqueue(card_answered_workflow, str(target_id), outbox_id)
+            elif jtype in production_intake.PRODUCTION_JOB_TYPES:
+                # Malformed rows never reach here (the claim SQL filters them);
+                # a workflow id derived from the revision gives exactly-once.
+                wfid = production_intake.production_workflow_id(jtype, target_id, run_id, payload)
+                prod_q = production_intake.retrieve_produce_queue()
+                with SetWorkflowID(wfid):
+                    production_intake.enqueue_production_job(
+                        prod_q, jtype, target_id, run_id, payload, outbox_id
+                    )
 
             conn.execute(
                 text("UPDATE job_outbox SET state = 'dispatched' WHERE id = :id"),

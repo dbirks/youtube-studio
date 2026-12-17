@@ -73,6 +73,13 @@ services:
       STUDIO_ROLES: worker
       STUDIO_INFERENCE_BASE_URL: ${STUDIO_INFERENCE_BASE_URL:-}
       LLMC_API_KEY: ${LLMC_API_KEY:-}
+      # Production limits (backend/src/studio/director/production_intake.py):
+      # at most N videos in the scene and render stage at a time (default 1;
+      # scripts and narration still run in parallel), and how long a render
+      # job may sit unanswered before the revision says "Waiting for the
+      # renderer" (default 120 s).
+      STUDIO_RENDER_SLOTS: ${STUDIO_RENDER_SLOTS:-1}
+      STUDIO_RENDERER_WAITING_AFTER_S: ${STUDIO_RENDERER_WAITING_AFTER_S:-120}
     volumes:
       - media:/data/media
       - spool:/data/spool

@@ -37,7 +37,17 @@ Environment (all `STUDIO_*`, see `backend/src/studio/config.py`):
 `STUDIO_FRONTEND_DIR` (directory with the built SPA; unset/empty serves no
 pages), `STUDIO_MIGRATIONS_DIR` (used by `/readyz`; defaults to `./migrations`,
 which is `/opt/studio/migrations` in the image),
-`LLMC_API_KEY` (inference; empty disables). Probes: `GET /healthz` is the
+`LLMC_API_KEY` (inference; empty disables). Wherever the worker role runs
+(`STUDIO_ROLES` including `worker`, i.e. the `director` service), two production
+settings apply (see `backend/src/studio/director/production_intake.py`):
+`STUDIO_RENDER_SLOTS` (default `1`) caps how many videos may be in the scene
+and render stage at a time - scripts and narration still run in parallel, and
+waiting revisions say they wait for a render slot; `STUDIO_RENDERER_WAITING_AFTER_S`
+(default `120`) is how long a submitted render job may sit unanswered before the
+revision detail says "Waiting for the renderer" instead of staying silent. The
+scene/render slot is a Postgres advisory lock held on the worker's connection,
+so a killed worker releases it; DBOS recovery continues unfinished videos of
+both kinds after a restart. Probes: `GET /healthz` is the
 cheap liveness check (database `SELECT 1` + media-dir write probe); `GET
 /readyz` additionally requires the database to be migrated to the newest
 alembic revision and answers plain JSON (`{"status": "ready", "revision":
