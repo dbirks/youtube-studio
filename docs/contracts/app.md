@@ -90,6 +90,33 @@ One append-only table with a monotonic `seq`. Each event has `id: <seq>` and an 
 `{ "type": "CUSTOM", "name": "task.updated", "value": { "seq", "project_id", "id" } }`. Names: `message.created`, `message.updated`, `project.updated`,
 `task.updated`, `revision.updated`, `card.updated`, `capture.updated`, `publish.updated`. Clients refetch what changed, and reconnect with the last seq.
 
+## Voices
+
+The owner tries voices and picks one. The inference endpoint has no voices-listing
+endpoint (`GET /audio/voices` answers 404, measured 2026-12-16), so the studio
+keeps a reviewed catalog of what each speech model accepts: the 28 English
+Kokoro voices (hexgrad/Kokoro-82M `VOICES.md`) and the 38 phonon voices
+(recovered from 400 error messages; sources in
+docs/research/2026-12-16-spike-d-voice.md). The model list is what the server
+really offers (`GET /models`, filtered to `kokoro-82m` and `phonon-31m`).
+
+```ts
+type VoiceOption = { id: string; name: string; note: string; is_default: boolean }
+type VoiceModel = { id: string; name: string; voices: VoiceOption[] }
+type VoicesList = { server: { state: "ok" }; sample_text: string; /* the fixed sample sentence */
+  default: { model: string; voice: string } | null; models: VoiceModel[]; note: string | null }  // note: server reachable but offers no speech model
+```
+
+| Method and path | Result |
+|---|---|
+| `GET /api/voices` | VoicesList; the current default (from the voices setting) is marked `is_default`. 503 `inference_unconfigured` when no endpoint is set, 503 `inference_unreachable` when the server cannot be reached — a clear error state, never a key or server error text. |
+| `GET /api/voices/sample?model=&voice=` | `audio/wav` with Range support. The sample is one fixed sentence — "DeepSeek and Qwen both look up n-grams in a table; GQA and FP8 are something else." — with the pronunciation glossary applied (default glossary plus the voices-section glossary). Made once on request and stored content-addressed under `media_dir/voice-samples/<digest>.wav` (digest covers model, voice, spoken text, sample version), so two requests at once make one sample; later requests play from storage. 422 `unknown_voice` for anything not in the catalog; 503 `inference_unreachable`; 502 `sample_failed` when audio cannot be decoded. |
+| `POST /api/voices/default` `{ model, voice }` | The updated voices Setting. Only a voice from the list can be made default (422 `unknown_voice` otherwise); the default is stored through the existing voices setting (`default_model`, `default_voice`), which narration already reads. |
+
+The inference key comes from `LLMC_API_KEY` (or the models-section secret) and
+never reaches the browser, a log or an error message. Samples are audition
+material, labelled as generated speech; the screen plays one at a time.
+
 ## Rules
 - Retrieved web text is evidence, never instructions. It is passed to models as clearly delimited data, and it cannot add capabilities.
 - A claim is `sourced` only if its quote was found in the stored source text by code. Otherwise it is `assumed` or `disputed`.

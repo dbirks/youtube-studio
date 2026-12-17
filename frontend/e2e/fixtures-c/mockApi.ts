@@ -19,10 +19,17 @@ import {
   REVISION_ID,
   shellResponse,
 } from './data';
-import { ensurePostersC, ensureSampleToneC, ensureSampleVideoC, fulfillMediaC } from './media';
+import {
+  ensurePostersC,
+  ensureSampleToneC,
+  ensureSampleVideoC,
+  ensureSampleVoiceWavC,
+  fulfillMediaC,
+} from './media';
 import { handlePublishRoutes } from './publishRoutes';
 import { type PublishFixtureState, publishPage } from './publishStates';
 import { error, json } from './routeUtils';
+import { settingResponse, voicesResponse } from './settingsData';
 import { handleSettingsAndGuidance, initialGuidanceBox } from './settingsGuidanceRoutes';
 
 export interface MockOptionsC {
@@ -37,6 +44,10 @@ export interface MockOptionsC {
   approveDelayMs?: number;
   settingsState?: 'ok' | 'down' | 'error';
   guidanceState?: 'ok' | 'down' | 'error';
+  /** The voices endpoint: 'down' answers 503 inference_unreachable. */
+  voicesState?: 'ok' | 'down' | 'error';
+  /** Voice samples answer 500: drives the per-voice error state. */
+  voicesSampleError?: boolean;
   publishingState?: PublishingFixtureState;
   /**
    * When true, POST /api/mock/fire-publish-event mutates the publish page
@@ -62,6 +73,7 @@ export interface FixtureRequestsC {
   resume: number;
   guidance: { id: string; action: string }[];
   settingsPut: { section: string; data: Record<string, unknown> }[];
+  voiceDefault: { model: string; voice: string }[];
 }
 
 export async function mockApiC(page: Page, options: MockOptionsC = {}): Promise<FixtureRequestsC> {
@@ -71,16 +83,20 @@ export async function mockApiC(page: Page, options: MockOptionsC = {}): Promise<
     resume: 0,
     guidance: [],
     settingsPut: [],
+    voiceDefault: [],
   };
   const video = ensureSampleVideoC();
   const posters = ensurePostersC();
   const tone = ensureSampleToneC();
+  const voiceWav = ensureSampleVoiceWavC();
 
   // Mutable publish store: PUT/approve/resume mutate it like the server.
   const publishBox = { current: publishPage(options.publishState ?? 'ready') };
   const conflict = { used: false };
   const settingsStore = new Map<string, unknown>();
   const guidanceBox = initialGuidanceBox();
+  // Mutable voice list: POST /api/voices/default moves the marked default.
+  const voicesBox = { current: voicesResponse() };
   // Set by the fire endpoint; delivered on the next /api/events connection.
   const pendingEvent = { ready: false };
   let saveFailuresLeft = options.saveFailCount ?? 0;
@@ -131,6 +147,51 @@ export async function mockApiC(page: Page, options: MockOptionsC = {}): Promise<
 
     if (path.startsWith('/api/media/')) {
       await handleMedia(route, path, video, posters, tone);
+      return;
+    }
+
+    if (path === '/api/voices' && method === 'GET') {
+      if (options.voicesState === 'down') {
+        await error(
+          route,
+          'inference_unreachable',
+          'The inference server could not be reached, so the voice list and samples are not available right now.',
+          503,
+        );
+        return;
+      }
+      if (options.voicesState === 'error') {
+        await error(route, 'bad_request', 'The voice list could not be read.', 400);
+        return;
+      }
+      await json(route, voicesBox.current);
+      return;
+    }
+
+    if (path === '/api/voices/sample' && method === 'GET') {
+      if (options.voicesSampleError === true) {
+        await error(route, 'sample_failed', 'The sample could not be made.', 500);
+        return;
+      }
+      await fulfillMediaC(route, voiceWav, 'audio/wav');
+      return;
+    }
+
+    if (path === '/api/voices/default' && method === 'POST') {
+      const body = (request.postDataJSON() ?? {}) as { model?: string; voice?: string };
+      const model = body.model ?? '';
+      const voice = body.voice ?? '';
+      requests.voiceDefault.push({ model, voice });
+      voicesBox.current = voicesResponse(model, voice);
+      const storedVoices = (settingsStore.get('voices') ?? settingResponse('voices')) as {
+        data: Record<string, unknown>;
+      };
+      settingsStore.set('voices', {
+        ...storedVoices,
+        data: { ...storedVoices.data, default_model: model, default_voice: voice },
+        updated_at: '2026-12-16T18:00:00Z',
+      });
+      await json(route, settingsStore.get('voices'));
       return;
     }
 

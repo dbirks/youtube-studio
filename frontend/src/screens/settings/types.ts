@@ -88,6 +88,36 @@ export interface ChannelData {
   default_playlists: string[];
 }
 
+/* ---------- Voices (GET /api/voices, docs/contracts/app.md) ---------- */
+
+export interface VoiceOption {
+  id: string;
+  name: string;
+  note: string;
+  is_default: boolean;
+}
+
+export interface VoiceModel {
+  id: string;
+  name: string;
+  voices: VoiceOption[];
+}
+
+export interface VoicesResponse {
+  server: { state: string };
+  /** The fixed sentence every sample speaks (glossary applied). */
+  sample_text: string;
+  default: { model: string; voice: string } | null;
+  models: VoiceModel[];
+  /** Set when the server is reachable but offers no speech model. */
+  note: string | null;
+}
+
+/** Stable testid fragment for a model/voice pair. */
+export function voiceSlug(model: string, voice: string): string {
+  return `${model}--${voice}`.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+}
+
 /* ---------- Guidance (docs/contracts/app.md) ---------- */
 
 /** The backend emits the full names; the contract doc uses the short ones. */

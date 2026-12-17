@@ -10,11 +10,20 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiGet, apiPost, apiRequest } from '../../api/client';
-import type { GuidanceResponse, SettingResponse, SettingSectionName } from './types';
+import type {
+  GuidanceResponse,
+  SettingResponse,
+  SettingSectionName,
+  VoicesResponse,
+} from './types';
 
 export const settingsQueryKeys = {
   section: (section: string) => ['settings', section] as const,
   guidance: () => ['guidance'] as const,
+};
+
+export const voicesQueryKeys = {
+  list: () => ['voices', 'list'] as const,
 };
 
 export function useSetting(section: SettingSectionName | null) {
@@ -39,6 +48,36 @@ export function useSaveSetting(section: SettingSectionName) {
       void queryClient.invalidateQueries({ queryKey: settingsQueryKeys.section(section) });
     },
   });
+}
+
+/** GET /api/voices: the models and voices the inference server offers. */
+export function useVoices() {
+  return useQuery({
+    queryKey: voicesQueryKeys.list(),
+    queryFn: () => apiGet<VoicesResponse>('/voices'),
+    retry: false,
+  });
+}
+
+/** POST /api/voices/default: only a listed voice can become the default. */
+export function useMakeDefaultVoice() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (voice: { model: string; voice: string }) =>
+      apiPost<SettingResponse>('/voices/default', voice),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: voicesQueryKeys.list() });
+      void queryClient.invalidateQueries({
+        queryKey: settingsQueryKeys.section('voices'),
+      });
+    },
+  });
+}
+
+/** Sample playback URL; the server synthesizes once and stores it. */
+export function voiceSampleUrl(model: string, voice: string): string {
+  const params = new URLSearchParams({ model, voice });
+  return `/api/voices/sample?${params.toString()}`;
 }
 
 export function useGuidance() {

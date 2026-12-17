@@ -3,9 +3,57 @@
  * backend/src/studio/core/services/settings.py and the guidance service).
  */
 
-import type { GuidanceResponse, SettingResponse } from '../../src/screens/settings/types';
+import type {
+  GuidanceResponse,
+  SettingResponse,
+  VoicesResponse,
+} from '../../src/screens/settings/types';
 
 const UPDATED = '2026-12-15T10:00:00Z';
+
+export const SAMPLE_TEXT =
+  'DeepSeek and Qwen both look up n-grams in a table; GQA and FP8 are something else.';
+
+/** The voice list shape GET /api/voices answers (docs/contracts/app.md). */
+export function voicesResponse(
+  defaultModel = 'kokoro-82m',
+  defaultVoice = 'af_heart',
+): VoicesResponse {
+  const kokoroVoices = ['af_heart', 'af_bella', 'bf_emma', 'am_adam'];
+  const phononVoices = ['Easton', 'Harper', 'default'];
+  return {
+    server: { state: 'ok' },
+    sample_text: SAMPLE_TEXT,
+    default: { model: defaultModel, voice: defaultVoice },
+    models: [
+      {
+        id: 'kokoro-82m',
+        name: 'Kokoro 82M',
+        voices: kokoroVoices.map((voice) => ({
+          id: voice,
+          name: voice,
+          note: voice.startsWith('af_')
+            ? 'American English, female'
+            : voice.startsWith('bf_')
+              ? 'British English, female'
+              : 'American English, male',
+          is_default: defaultModel === 'kokoro-82m' && defaultVoice === voice,
+        })),
+      },
+      {
+        id: 'phonon-31m',
+        name: 'Phonon 31M',
+        voices: phononVoices.map((voice) => ({
+          id: voice,
+          name: voice,
+          note: '',
+          is_default: defaultModel === 'phonon-31m' && defaultVoice === voice,
+        })),
+      },
+    ],
+    note: null,
+  };
+}
 
 export function settingResponse(section: string): SettingResponse {
   if (section === 'voices') {

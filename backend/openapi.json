@@ -1521,6 +1521,112 @@
           }
         }
       }
+    },
+    "/api/voices": {
+      "get": {
+        "summary": "Get Voices",
+        "operationId": "get_voices_api_voices_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Voices Api Voices Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/voices/sample": {
+      "get": {
+        "summary": "Get Voice Sample",
+        "operationId": "get_voice_sample_api_voices_sample_get",
+        "parameters": [
+          {
+            "name": "model",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Model"
+            }
+          },
+          {
+            "name": "voice",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Voice"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/voices/default": {
+      "post": {
+        "summary": "Post Voice Default",
+        "operationId": "post_voice_default_api_voices_default_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceDefaultRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Post Voice Default Api Voices Default Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3708,6 +3814,24 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VoiceDefaultRequest": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "voice": {
+            "type": "string",
+            "title": "Voice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "voice"
+        ],
+        "title": "VoiceDefaultRequest"
       },
       "VoiceOut": {
         "properties": {

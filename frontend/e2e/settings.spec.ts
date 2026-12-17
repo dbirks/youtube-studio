@@ -1,10 +1,12 @@
 /**
  * Settings screen e2e (docs/contracts/app.md, handoff 08/09, ADR 0010):
- * the menu, each section, secrets shown only as Configured / Not
- * configured with the environment variable to set (never an input), and
- * guidance proposals with kind, reason, a readable +/- diff, evidence
- * links and the four owner actions, plus older versions. Screenshots into
- * out/screens/. Fixtures from e2e/fixtures-c (mock data).
+ * the menu, each section — Voices auditions the server's voice list with
+ * sample play/stop/loading/error and make-default (GET /api/voices,
+ * GET /api/voices/sample, POST /api/voices/default) — secrets shown only as
+ * Configured / Not configured with the environment variable to set (never an
+ * input), and guidance proposals with kind, reason, a readable +/- diff,
+ * evidence links and the four owner actions, plus older versions.
+ * Screenshots into out/screens/. Fixtures from e2e/fixtures-c (mock data).
  */
 
 import { expect, type Page, test } from '@playwright/test';
@@ -52,22 +54,89 @@ test.describe('settings: menu and sections', () => {
     await page.screenshot({ path: `${SCREENSHOTS}/settings-voices-desktop.png`, fullPage: true });
   });
 
-  test('voices: current default shown; list and samples plainly unavailable', async ({ page }) => {
+  test('voices: the server list, default marked, one sample plays at a time', async ({ page }) => {
     await openSettings(page, DESKTOP);
-    // The contract has no voice-listing or sample endpoint, so the section
-    // shows the stored default voice and says plainly that auditioning is
-    // unavailable — it never offers controls the server cannot do.
+    // The list comes from GET /api/voices: the models the inference server
+    // really offers, with the stored default marked (docs/contracts/app.md).
     await expect(page.getByTestId('settings-voices-default')).toContainText('af_heart');
     await expect(page.getByTestId('settings-voices-default')).toContainText('kokoro-82m');
-    await expect(page.getByTestId('settings-voices-unavailable')).toContainText(
-      'not available yet',
-    );
-    await expect(page.locator('[data-testid^="settings-voice-play-"]')).toHaveCount(0);
-    await expect(page.locator('[data-testid^="settings-voice-make-default-"]')).toHaveCount(0);
-    // The old audition names are gone: nothing pretends the list exists.
+    await expect(page.getByTestId('settings-voices-list')).toContainText('Kokoro 82M');
+    await expect(page.getByTestId('settings-voices-list')).toContainText('Phonon 31M');
+    await expect(
+      page.getByTestId('settings-voice-default-badge-kokoro-82m-af-heart'),
+    ).toBeVisible();
+
+    // Play a sample: loading, then playing. One shared element: starting
+    // another voice stops the first.
+    const bella = page.getByTestId('settings-voice-play-kokoro-82m-af-bella');
+    await bella.click();
+    await expect(bella).toHaveAttribute('data-state', 'loading');
+    await expect(bella).toHaveAttribute('data-state', 'playing');
+    const heart = page.getByTestId('settings-voice-play-kokoro-82m-af-heart');
+    await heart.click();
+    await expect(heart).toHaveAttribute('data-state', 'playing');
+    await expect(bella).toHaveAttribute('data-state', 'idle');
+    await expect(
+      page.locator('[data-testid^="settings-voice-play-"][data-state="playing"]'),
+    ).toHaveCount(1);
+
+    // The same button stops it.
+    await heart.click();
+    await expect(heart).toHaveAttribute('data-state', 'idle');
+    await expect(
+      page.locator('[data-testid^="settings-voice-play-"][data-state="playing"]'),
+    ).toHaveCount(0);
+    // The old audition names are gone: nothing pretends beyond the server list.
     const body = (await page.textContent('body')) ?? '';
     expect(body).not.toContain('Calm technical');
     await page.screenshot({ path: `${SCREENSHOTS}/settings-voices-desktop.png`, fullPage: true });
+  });
+
+  test('voices: a failed sample shows an error and can retry', async ({ page }) => {
+    await openSettings(page, DESKTOP, 'voices', { voicesSampleError: true });
+    const play = page.getByTestId('settings-voice-play-kokoro-82m-af-bella');
+    await play.click();
+    const row = page.getByTestId('settings-voice-row-kokoro-82m-af-bella');
+    await expect(row).toHaveAttribute('data-state', 'error');
+    await expect(row).toContainText('could not be played');
+    // Retrying is the same button; the server still fails, so the error stays.
+    await play.click();
+    await expect(row).toHaveAttribute('data-state', 'error');
+    await page.screenshot({
+      path: `${SCREENSHOTS}/settings-voices-sample-error.png`,
+      fullPage: true,
+    });
+  });
+
+  test('voices: make default moves the marked voice through the setting', async ({ page }) => {
+    const requests = await openSettings(page, DESKTOP);
+    await page.getByTestId('settings-voice-make-default-phonon-31m-easton').click();
+    expect(requests.voiceDefault).toEqual([{ model: 'phonon-31m', voice: 'Easton' }]);
+    await expect(page.getByTestId('settings-voice-default-badge-phonon-31m-easton')).toBeVisible();
+    await expect(page.getByTestId('settings-voice-default-badge-kokoro-82m-af-heart')).toHaveCount(
+      0,
+    );
+    await expect(page.getByTestId('settings-voices-default')).toContainText('Easton');
+    await expect(page.getByTestId('settings-voices-default')).toContainText('phonon-31m');
+  });
+
+  test('voices: an unreachable inference server is a clear error state', async ({ page }) => {
+    await openSettings(page, DESKTOP, 'voices', { voicesState: 'down' });
+    await expect(page.getByTestId('settings-voices-down')).toBeVisible();
+    await expect(page.getByTestId('settings-voices-down')).toContainText('could not be reached');
+    await expect(page.getByTestId('settings-voices-retry')).toBeVisible();
+    await page.screenshot({ path: `${SCREENSHOTS}/settings-voices-down.png`, fullPage: true });
+  });
+
+  test('phone: the voices list is usable at 390 px', async ({ page }) => {
+    await openSettings(page, PHONE);
+    await expect(page.getByTestId('settings-voices-list')).toBeVisible();
+    await expectNoHorizontalScroll(page);
+    const play = page.getByTestId('settings-voice-play-kokoro-82m-af-heart');
+    await expect(play).toBeVisible();
+    const box = await play.boundingBox();
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+    await page.screenshot({ path: `${SCREENSHOTS}/settings-voices-phone.png`, fullPage: true });
   });
 
   test('models: secrets are status only, with the env var to set', async ({ page }) => {
@@ -103,9 +172,6 @@ test.describe('settings: menu and sections', () => {
   });
 
   test('endpoint-down and error states per section', async ({ page }) => {
-    await openSettings(page, DESKTOP, 'voices', { settingsState: 'down' });
-    await expect(page.getByTestId('settings-voices-down')).toBeVisible();
-    await page.screenshot({ path: `${SCREENSHOTS}/settings-voices-down.png` });
     await openSettings(page, DESKTOP, 'models', { settingsState: 'error' });
     await expect(page.getByTestId('settings-models-error')).toBeVisible();
     await page.screenshot({ path: `${SCREENSHOTS}/settings-models-error.png` });

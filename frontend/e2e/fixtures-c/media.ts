@@ -21,6 +21,7 @@ const MEDIA_DIR = resolve(FIXTURES_C_DIR, '../../out/test-media');
 const SAMPLE_PATH = join(MEDIA_DIR, 'sample-c-6s.webm');
 const POSTER_PATHS = [join(MEDIA_DIR, 'poster-c-1.png'), join(MEDIA_DIR, 'poster-c-2.png')];
 const TONE_PATH = join(MEDIA_DIR, 'sample-c-tone.m4a');
+const TONE_WAV_PATH = join(MEDIA_DIR, 'sample-c-tone.wav');
 
 /** 6 s of 270x480 (9:16) test pattern; the publish preview shape. */
 export function ensureSampleVideoC(): MediaBuffer {
@@ -77,6 +78,32 @@ export function ensureSampleToneC(): MediaBuffer {
     );
   }
   return readFileSync(TONE_PATH);
+}
+
+/**
+ * The same tone as PCM WAV: the voices samples route serves it as
+ * audio/wav, and Chromium decodes WAV natively (the AAC fixture above is a
+ * proprietary codec the test browser may lack).
+ */
+export function ensureSampleVoiceWavC(): MediaBuffer {
+  if (!existsSync(TONE_WAV_PATH)) {
+    mkdirSync(MEDIA_DIR, { recursive: true });
+    execFileSync(
+      'ffmpeg',
+      [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=220:duration=2',
+        '-c:a',
+        'pcm_s16le',
+        TONE_WAV_PATH,
+      ],
+      { stdio: 'pipe' },
+    );
+  }
+  return readFileSync(TONE_WAV_PATH);
 }
 
 function parseRange(range: string, total: number): { start: number; end: number } | null {
