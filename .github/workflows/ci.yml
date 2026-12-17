@@ -111,6 +111,8 @@ jobs:
       - name: Install the backend
         working-directory: backend
         run: uv sync --frozen
+      - name: Create the capture test database
+        run: PGPASSWORD=studio createdb -h 127.0.0.1 -p 55440 -U studio studio_e2e_capture
       - name: Install Chromium for Playwright
         run: pnpm exec playwright install --with-deps chromium
       - name: E2E (mocked API and the real backend; no live endpoints)
