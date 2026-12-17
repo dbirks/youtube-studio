@@ -304,14 +304,15 @@ async def run_round_review(
     max_depth: int,
     models_cfg: RuntimeModels,
     *,
+    require_gap_plan: bool = False,
     failure_ctx: dict[str, Any] | None = None,
 ) -> tuple[RoundReview, dict[str, Any]]:
     model_name = models_cfg.director_model
     model = build_chat_model(model_name, models_cfg, role_hint="round_review")
-    agent: Agent[tuple[frozenset[str], int], RoundReview] = Agent(
+    agent: Agent[tuple[frozenset[str], int, bool], RoundReview] = Agent(
         model,
         name="director_round_review",
-        deps_type=tuple[frozenset[str], int],
+        deps_type=tuple[frozenset[str], int, bool],
         system_prompt=PLAN_SYSTEM_PROMPT,
         output_type=structured_output(RoundReview, model),
         model_settings=build_model_settings(effort="low", max_tokens=12288, timeout_s=240.0),
@@ -321,9 +322,16 @@ async def run_round_review(
     last_refusal: list[GrantRefused] = []
 
     @agent.output_validator
-    def _check_round2(ctx: RunContext[tuple[frozenset[str], int]], out: RoundReview) -> RoundReview:
+    def _check_round2(
+        ctx: RunContext[tuple[frozenset[str], int, bool]], out: RoundReview
+    ) -> RoundReview:
+        caps, depth_limit, must_replan = ctx.deps
+        if must_replan and (not out.needs_more_research or not out.tasks):
+            raise ModelRetry(
+                "One or more Round 1 tasks ended partial or failed. Set "
+                "needs_more_research=True and propose at least one follow-up task for the gap."
+            )
         if out.needs_more_research and out.tasks:
-            caps, depth_limit = ctx.deps
             try:
                 validate_plan_tasks(out.tasks, caps, depth=1, max_depth=depth_limit)
             except GrantRefused as exc:
@@ -341,7 +349,7 @@ async def run_round_review(
         repair_message="Could not validate follow-up research tasks after two repairs.",
         failure_ctx=failure_ctx,
         last_refusal=last_refusal,
-        deps=(parent_caps, max_depth),
+        deps=(parent_caps, max_depth, require_gap_plan),
     )
     return res.output, usage
 

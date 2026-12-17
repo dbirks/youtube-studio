@@ -173,9 +173,9 @@ def test_claims_code_verification(director_settings: Settings):
 
     proposals = [
         ClaimProposal(
-            text="DeepSeek uses an n-gram table.",
+            text="DeepSeek uses an n-gram table with 256 dimensions across 4 layers.",
             source_url=SAMPLE_SOURCE_URL,
-            quote="DeepSeek uses an n-gram table indexed by local token hashes across layers.",
+            quote="Each lookup retrieves 256 dimensions per layer before residual projection.",
         ),
         ClaimProposal(
             text="Bad quote becomes assumed.",
@@ -194,7 +194,17 @@ def test_claims_code_verification(director_settings: Settings):
                 inputs={"layers": 4, "dims": 256},
                 result=1024.0,
                 unit="dims",
-                derived_from=["PLE Paper dims=256"],
+                derived_from=["DeepSeek uses an n-gram table with 256 dimensions across 4 layers."],
+            ),
+        ),
+        ClaimProposal(
+            text="Missing input in named claim stays assumed.",
+            calculation=CalculationSpec(
+                expression="layers * dims",
+                inputs={"layers": 8, "dims": 256},
+                result=2048.0,
+                unit="dims",
+                derived_from=["DeepSeek uses an n-gram table with 256 dimensions across 4 layers."],
             ),
         ),
         ClaimProposal(
@@ -204,6 +214,7 @@ def test_claims_code_verification(director_settings: Settings):
                 inputs={"layers": 4, "dims": 256},
                 result=999.0,
                 unit="dims",
+                derived_from=["DeepSeek uses an n-gram table with 256 dimensions across 4 layers."],
             ),
         ),
         ClaimProposal(
@@ -226,6 +237,7 @@ def test_claims_code_verification(director_settings: Settings):
         "sourced",
         "assumed",
         "assumed",
+        "derived",
         "assumed",
         "assumed",
         "disputed",
@@ -233,10 +245,14 @@ def test_claims_code_verification(director_settings: Settings):
     assert rows[0]["quote_verified"] is True
     assert rows[1]["quote_verified"] is False
     assert rows[3]["locator"].startswith("calculation:")
-    assert "layers * dims = 1024 dims" in rows[3]["text"]
-    assert "PLE Paper dims=256" in rows[3]["text"]
-    assert rows[5]["quote_verified"] is True
-    assert "256 dimensions" in rows[5]["quote"] and "128 dimensions" in rows[5]["quote"]
+    assert rows[3]["text"] == "Total dims across 4 layers is 1024."
+    assert "[calc:" not in rows[3]["text"]
+    assert rows[3]["calculation"]["expression"] == "layers * dims"
+    assert rows[3]["calculation"]["derived_from"] == [
+        "DeepSeek uses an n-gram table with 256 dimensions across 4 layers."
+    ]
+    assert rows[6]["quote_verified"] is True
+    assert "256 dimensions" in rows[6]["quote"] and "128 dimensions" in rows[6]["quote"]
 
 
 async def test_triage_repair_at_most_twice(director_settings: Settings):

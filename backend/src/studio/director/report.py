@@ -56,7 +56,7 @@ def build_project_report(
         artifacts = (
             conn.execute(
                 text(
-                    "SELECT kind, title, content, created_at FROM artifact "
+                    "SELECT id, kind, title, content, created_at FROM artifact "
                     "WHERE project_id = :pid ORDER BY created_at ASC"
                 ),
                 {"pid": project_id},
@@ -157,6 +157,11 @@ def build_project_report(
             )
     lines.append("")
 
+    calc_by_id = {
+        str(a["id"]): dict(a["content"] or {})
+        for a in artifacts
+        if a["kind"] == "calculation" and isinstance(a["content"], dict)
+    }
     lines.append(f"## Claims ({len(claims)})")
     for c in claims:
         src_info = f" — [{c['source_title']}]({c['source_url']})" if c["source_url"] else ""
@@ -165,6 +170,15 @@ def build_project_report(
             lines.append(
                 f"  - Quote (verified={c['quote_verified']}, {c['locator']}): `{c['quote']}`"
             )
+        if c["locator"] and str(c["locator"]).startswith("calculation:"):
+            cid = str(c["locator"]).removeprefix("calculation:").strip()
+            calc = calc_by_id.get(cid)
+            if calc:
+                lines.append(
+                    f"  - Calculation: `{calc.get('expression')} = {calc.get('result')} "
+                    f"{calc.get('unit') or ''}` (inputs={calc.get('inputs')}, "
+                    f"uses={calc.get('derived_from')})"
+                )
     lines.append("")
 
     mo_art = next((a for a in reversed(artifacts) if a["kind"] == "mental_object"), None)
@@ -215,6 +229,18 @@ def build_project_report(
         lines.append(
             f"- **Total tokens**: input={total_in}, output={total_out}, sum={total_in + total_out}"
         )
+
+    review_arts = [a for a in artifacts if a["kind"] == "grounding_review"]
+    if review_arts:
+        lines.append("")
+        lines.append("## Reviewer Grounding Flags")
+        for ra in review_arts:
+            rc = dict(ra["content"] or {})
+            lines.append(
+                f"- Remaining suspicious items after repair: "
+                f"claim_names={rc.get('claim_names')}, numbers={rc.get('numbers')}, "
+                f"proper_names={rc.get('proper_names')}"
+            )
 
     failure_arts = [a for a in artifacts if a["kind"] == "model_failure"]
     run_errors = [r for r in runs if r["error"]]

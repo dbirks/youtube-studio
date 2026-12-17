@@ -278,449 +278,6 @@ def find_meta_work_text(texts: Iterable[str]) -> list[str]:
     return hits
 
 
-_GENERIC_ACRONYMS: frozenset[str] = frozenset(
-    {
-        "CPU",
-        "GPU",
-        "RAM",
-        "VRAM",
-        "HBM",
-        "SSD",
-        "DRAM",
-        "SRAM",
-        "PCIE",
-        "NVLINK",
-        "RDMA",
-        "UVA",
-        "LLM",
-        "LLMS",
-        "MOE",
-        "FFN",
-        "MLP",
-        "KV",
-        "FLOP",
-        "FLOPS",
-        "ITL",
-        "TTFT",
-        "TPP",
-        "IO",
-        "OS",
-        "API",
-        "URL",
-        "JSON",
-        "HTML",
-        "PDF",
-        "BF16",
-        "FP16",
-        "FP8",
-        "FP4",
-        "INT8",
-        "INT4",
-        "UINT4",
-        "W8A8",
-        "E4M3",
-        "E8M0",
-        "ID",
-        "IDS",
-        "RMSNORM",
-        "LAYERNORM",
-        "SILU",
-        "GELU",
-        "NFKC",
-        "ROPE",
-        "MLA",
-        "GQA",
-        "MHA",
-        "MTP",
-        "SXM",
-        "TP",
-        "DP",
-        "PP",
-        "OOM",
-        "O",
-        "1D",
-        "2D",
-        "3D",
-        "4D",
-        "VS",
-    }
-)
-
-_COMMON_CAPITALIZED_WORDS: frozenset[str] = frozenset(
-    {
-        "a",
-        "an",
-        "the",
-        "this",
-        "that",
-        "these",
-        "those",
-        "each",
-        "every",
-        "both",
-        "all",
-        "some",
-        "many",
-        "most",
-        "no",
-        "one",
-        "two",
-        "three",
-        "four",
-        "five",
-        "first",
-        "second",
-        "third",
-        "when",
-        "which",
-        "who",
-        "whom",
-        "whose",
-        "how",
-        "what",
-        "where",
-        "while",
-        "if",
-        "as",
-        "in",
-        "on",
-        "at",
-        "by",
-        "for",
-        "from",
-        "with",
-        "without",
-        "during",
-        "before",
-        "after",
-        "between",
-        "across",
-        "through",
-        "into",
-        "only",
-        "even",
-        "here",
-        "there",
-        "unlike",
-        "instead",
-        "however",
-        "therefore",
-        "because",
-        "since",
-        "given",
-        "once",
-        "until",
-        "works",
-        "breaks",
-        "moves",
-        "shows",
-        "adds",
-        "reads",
-        "predict",
-        "assumes",
-        "ensures",
-        "means",
-        "lets",
-        "makes",
-        "allows",
-        "forces",
-        "requires",
-        "avoids",
-        "prevents",
-        "reduces",
-        "increases",
-        "improves",
-        "degrades",
-        "why",
-        "large",
-        "small",
-        "early",
-        "late",
-        "fixed",
-        "static",
-        "dynamic",
-        "direct",
-        "hashed",
-        "shared",
-        "split",
-        "vertical",
-        "horizontal",
-        "single",
-        "double",
-        "primary",
-        "official",
-        "selected",
-        "retrieved",
-        "quantized",
-        "uncalibrated",
-        "long",
-        "short",
-        "full",
-        "total",
-        "capacity",
-        "memory",
-        "host",
-        "device",
-        "compute",
-        "lookups",
-        "lookup",
-        "tokens",
-        "token",
-        "layers",
-        "layer",
-        "models",
-        "model",
-        "tables",
-        "table",
-        "rows",
-        "row",
-        "columns",
-        "column",
-        "gates",
-        "gate",
-        "heads",
-        "head",
-        "dimensions",
-        "dimension",
-        "placement",
-        "routing",
-        "offload",
-        "prefetch",
-        "prefetching",
-        "architecture",
-        "mental",
-        "viewer",
-        "compare",
-        "separating",
-        "doubling",
-        "switching",
-        "changing",
-        "moving",
-        "shifting",
-        "keeping",
-        "taking",
-        "using",
-        "assuming",
-        "leaving",
-        "blank",
-        "do",
-        "does",
-        "are",
-        "is",
-        "can",
-        "will",
-        "may",
-        "must",
-        "not",
-        "stack",
-        "side",
-        "context",
-        "stream",
-        "residual",
-        "attention",
-        "embedding",
-        "embeddings",
-        "input",
-        "output",
-        "cache",
-        "decode",
-        "prefill",
-        "band",
-        "bands",
-        "grid",
-        "pipe",
-        "pipes",
-        "rail",
-        "strip",
-        "map",
-        "pool",
-        "slice",
-        "slices",
-        "value",
-        "values",
-        "key",
-        "keys",
-        "index",
-        "hash",
-        "hashes",
-        "hashing",
-        "byte",
-        "bytes",
-        "width",
-        "depth",
-        "mass",
-        "block",
-        "blocks",
-        "cell",
-        "cells",
-        "unit",
-        "units",
-        "frame",
-        "frames",
-        "page",
-        "panel",
-        "panels",
-        "zone",
-        "zones",
-        "line",
-        "lines",
-        "step",
-        "steps",
-        "rate",
-        "cost",
-        "ratio",
-        "scale",
-        "scales",
-        "scaling",
-        "time",
-        "latency",
-        "bandwidth",
-        "traffic",
-        "footprint",
-        "throughput",
-        "accuracy",
-        "collision",
-        "collisions",
-        "window",
-        "windows",
-        "weight",
-        "weights",
-        "parameter",
-        "parameters",
-        "activation",
-        "backbone",
-        "training",
-        "inference",
-        "hardware",
-        "other",
-        "more",
-        "less",
-        "same",
-        "different",
-        "separate",
-        "later",
-        "earlier",
-        "higher",
-        "lower",
-        "bigger",
-        "smaller",
-        "narrow",
-        "wide",
-        "tall",
-        "top",
-        "bottom",
-        "left",
-        "right",
-        "below",
-        "above",
-        "under",
-        "over",
-        "around",
-        "within",
-        "plus",
-        "minus",
-        "times",
-        "per",
-        "via",
-        "then",
-        "so",
-        "or",
-        "and",
-        "but",
-        "yet",
-        "also",
-        "still",
-        "just",
-        "already",
-        "never",
-        "always",
-        "often",
-        "sometimes",
-        "usually",
-        "typically",
-        "roughly",
-        "nearly",
-        "about",
-        "exact",
-        "normal",
-        "standard",
-        "classic",
-        "modern",
-        "new",
-        "old",
-        "real",
-        "true",
-        "false",
-        "clear",
-        "good",
-        "bad",
-        "best",
-        "worst",
-        "next",
-        "last",
-        "final",
-        "initial",
-        "main",
-        "core",
-        "base",
-        "raw",
-        "synchronous",
-        "asynchronous",
-        "deterministic",
-        "conditional",
-        "local",
-        "global",
-        "external",
-        "internal",
-        "accelerator",
-        "storage",
-        "warehouse",
-        "conveyor",
-        "shelf",
-        "shelves",
-        "rung",
-        "rungs",
-        "ladder",
-        "reservoir",
-        "lattice",
-        "valve",
-        "valves",
-        "tape",
-        "ribbon",
-        "tree",
-        "balance",
-        "diagram",
-        "figure",
-        "picture",
-        "summary",
-        "mechanism",
-        "fails",
-        "stops",
-        "starts",
-        "grows",
-        "shrinks",
-        "drops",
-        "rises",
-        "crosses",
-        "holds",
-        "keeps",
-        "pulls",
-        "feeds",
-        "enters",
-        "exits",
-        "stays",
-        "runs",
-        "matters",
-        "depends",
-        "ignores",
-        "hides",
-        "omits",
-        "replaces",
-        "matches",
-        "differs",
-    }
-)
-
 _UNIT_SCALE: dict[str, float] = {
     "k": 1e3,
     "m": 1e6,
@@ -734,10 +291,7 @@ _NUMBER_RE = re.compile(
 _IGNORE_NUM_SPAN_RE = re.compile(
     r"\b(?:1080\s*[x×]\s*1920|1080|1920|[1-4][Dd]|O\(1\)|[A-Za-z]\s*[+-]\s*1)\b"
 )
-_PROPER_TOKEN_RE = re.compile(
-    r"\b([A-Z][A-Za-z0-9_.]*(?:-[A-Za-z0-9_.]+)*|vLLM|llama\.cpp|arXiv|py[A-Z]\w*)\b"
-)
-_MID_SENTENCE_CAP_RE = re.compile(r"(?<=[a-z,)]\s)([A-Z][A-Za-z0-9_.-]*)\b")
+_NAME_TOKEN_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9_.-]*)\b")
 
 
 def _strip_ignored_num_spans(text: str) -> str:
@@ -797,96 +351,55 @@ def _number_in_claims(raw: str, val: float, claim_strs: set[str], claim_vals: li
     return False
 
 
-def _is_mixed_or_tagged_proper(tok: str) -> bool:
-    """True for CamelCase, brand-dot, or digit-containing model/system tokens."""
-    if tok.upper() in _GENERIC_ACRONYMS:
-        return False
-    if tok in ("vLLM", "llama.cpp", "arXiv"):
-        return True
+def _has_digit_or_inner_cap(tok: str) -> bool:
+    """True when *tok* has any digit or an inner capital letter inside a sub-part."""
     for part in tok.split("-"):
-        if not part or part.upper() in _GENERIC_ACRONYMS:
+        if not part:
             continue
-        has_digit = any(ch.isdigit() for ch in part)
-        has_internal_cap = any(ch.isupper() for ch in part[1:])
-        has_lower = any(ch.islower() for ch in part)
-        if has_digit and any(ch.isalpha() for ch in part):
+        if any(ch.isdigit() for ch in part):
             return True
-        if has_internal_cap and has_lower:
-            return True
-        if "." in part and any(ch.isalpha() for ch in part):
+        if len(part) >= 2 and any(ch.isupper() for ch in part[1:]):
             return True
     return False
 
 
-_PLAIN_ENGLISH_SUFFIXES = (
-    "ing",
-    "ed",
-    "ly",
-    "tion",
-    "sion",
-    "ment",
-    "ness",
-    "ity",
-    "able",
-    "ible",
-    "ful",
-    "less",
-    "ous",
-    "ive",
-    "um",
-    "line",
-)
+def _is_sentence_start(text: str, pos: int) -> bool:
+    """True when *pos* starts a sentence, line, bullet, or colon/semicolon clause."""
+    before = text[:pos]
+    stripped = before.rstrip(" \t\"'([")
+    if not stripped:
+        return True
+    if stripped.endswith(("\n", ".", "!", "?", ":", ";", "—", "–")):
+        return True
+    last_nl = before.rfind("\n")
+    line_prefix = before[last_nl + 1 :].lstrip(" \t")
+    if line_prefix in ("-", "*", "•"):
+        return True
+    return False
 
 
-def _extract_proper_names(
-    text: str, lowercase_vocab: set[str], *, is_title: bool = False
-) -> list[str]:
+def _extract_suspicious_name_candidates(text: str, *, is_title: bool = False) -> list[str]:
+    """Extract candidate names: digit, inner capital, or mid-sentence capitalisation."""
     names: list[str] = []
     seen: set[str] = set()
-    mid_caps = set(_MID_SENTENCE_CAP_RE.findall(text))
-    for tok in _PROPER_TOKEN_RE.findall(text):
-        clean = tok.strip(".,;:!?\"'()[]")
-        if not clean or clean in seen or len(clean) < 2:
-            continue
-        if clean.upper() in _GENERIC_ACRONYMS:
-            continue
+    for m in _NAME_TOKEN_RE.finditer(text):
+        clean = m.group(1).strip(".,;:!?\"'()[]")
         if clean.endswith("'s"):
             clean = clean[:-2]
-        if clean.lower() in {"n-gram", "n-grams", "k-gram", "k-grams"}:
+        if len(clean) < 2 or clean in seen:
             continue
-        if _is_mixed_or_tagged_proper(clean):
-            seen.add(clean)
-            names.append(clean)
-            continue
-        # Ordinary English hyphenated compounds like "Side-channel", "Layer-indexed", "Per-Layer".
-        if re.match(r"^[A-Z][a-z]+-[a-z]+$", clean):
-            continue
-        if "-" in clean and all(
-            p.casefold() in _COMMON_CAPITALIZED_WORDS or p.casefold() in lowercase_vocab
-            for p in clean.split("-")
-            if p
-        ):
-            continue
-        if is_title:
-            continue
-        low = clean.casefold()
-        if clean in mid_caps:
-            if low not in _COMMON_CAPITALIZED_WORDS and low not in lowercase_vocab:
-                seen.add(clean)
-                names.append(clean)
-        elif (
-            len(clean) >= 3
-            and low not in _COMMON_CAPITALIZED_WORDS
-            and low not in lowercase_vocab
-            and not low.endswith(_PLAIN_ENGLISH_SUFFIXES)
-        ):
+        has_special = _has_digit_or_inner_cap(clean)
+        mid_cap = (not is_title) and clean[0].isupper() and not _is_sentence_start(text, m.start())
+        if has_special or mid_cap:
             seen.add(clean)
             names.append(clean)
     return names
 
 
-def _collect_reference_tokens(texts: Iterable[str]) -> set[str]:
-    tokens: set[str] = set()
+def _collect_reference_tokens(texts: Iterable[str]) -> tuple[set[str], set[str]]:
+    """Return (exact_tokens, lowercase_words) from claims, quotes, sources, and owner note."""
+    exact: set[str] = set()
+    lower_words: set[str] = set()
     for t in texts:
         if not t:
             continue
@@ -896,22 +409,41 @@ def _collect_reference_tokens(texts: Iterable[str]) -> set[str]:
                 continue
             if clean.endswith("'s"):
                 clean = clean[:-2]
-            tokens.add(clean)
+            exact.add(clean)
+            if clean.islower():
+                lower_words.add(clean)
+                if clean.endswith("s") and len(clean) > 3:
+                    lower_words.add(clean[:-1])
             for sub in clean.split("-"):
-                if sub:
-                    tokens.add(sub)
-                    # Alpha family root (e.g. Qwen4 -> Qwen, DeepSeek-V4 -> DeepSeek)
-                    m = re.match(r"^([A-Za-z]{3,})\d", sub)
-                    if m:
-                        tokens.add(m.group(1))
-    return tokens
+                if not sub:
+                    continue
+                exact.add(sub)
+                if sub.islower():
+                    lower_words.add(sub)
+                    if sub.endswith("s") and len(sub) > 3:
+                        lower_words.add(sub[:-1])
+                # Alpha family root (e.g. Qwen4 -> Qwen, DeepSeek-V4 -> DeepSeek)
+                root_m = re.match(r"^([A-Za-z]{3,})\d", sub)
+                if root_m:
+                    exact.add(root_m.group(1))
+    return exact, lower_words
 
 
-def _proper_name_supported(name: str, ref_tokens: set[str]) -> bool:
-    if name in ref_tokens:
+def _proper_name_supported(name: str, exact_tokens: set[str], lower_words: set[str]) -> bool:
+    if name in exact_tokens:
         return True
-    parts = [p for p in name.split("-") if p and p.upper() not in _GENERIC_ACRONYMS]
-    if parts and all(p in ref_tokens or p.rstrip("s") in ref_tokens or p.isdigit() for p in parts):
+    low = name.casefold()
+    if not _has_digit_or_inner_cap(name) and (
+        low in lower_words or (low.endswith("s") and low[:-1] in lower_words)
+    ):
+        return True
+    parts = [p for p in name.split("-") if p]
+    if parts and all(
+        p in exact_tokens
+        or p.isdigit()
+        or (not _has_digit_or_inner_cap(p) and p.casefold() in lower_words)
+        for p in parts
+    ):
         return True
     return False
 
@@ -920,8 +452,9 @@ def find_ungrounded_details(
     mental_object: MentalObjectSpec,
     treatments: Sequence[TreatmentSpec],
     claims: Sequence[ClaimProposal],
+    evidence_texts: Iterable[str] = (),
 ) -> dict[str, list[str]]:
-    """Check every number and proper name in mental_object and treatments against claims."""
+    """Check numbers against claims and suspicious names against claims/quotes/sources/note."""
     claim_texts: list[str] = []
     for c in claims:
         claim_texts.append(c.text)
@@ -930,7 +463,9 @@ def find_ungrounded_details(
         if c.calculation is not None:
             claim_texts.extend(c.calculation.derived_from)
     claim_strs, claim_vals = _collect_claim_numbers(claims)
-    ref_tokens = _collect_reference_tokens(claim_texts)
+    exact_tokens, lower_words = _collect_reference_tokens(
+        [*claim_texts, *(t for t in evidence_texts if t)]
+    )
 
     title_texts: list[str] = []
     target_texts = [
@@ -953,9 +488,6 @@ def find_ungrounded_details(
             ]
         )
 
-    combined_all = "\n".join(claim_texts + title_texts + target_texts)
-    lowercase_vocab = {w for w in re.findall(r"\b[a-z][a-z0-9_-]{2,}\b", combined_all)}
-
     bad_numbers: list[str] = []
     bad_names: list[str] = []
     seen_num: set[str] = set()
@@ -966,8 +498,11 @@ def find_ungrounded_details(
             if not _number_in_claims(raw, val, claim_strs, claim_vals) and raw not in seen_num:
                 seen_num.add(raw)
                 bad_numbers.append(raw)
-        for name in _extract_proper_names(block, lowercase_vocab, is_title=True):
-            if not _proper_name_supported(name, ref_tokens) and name not in seen_name:
+        for name in _extract_suspicious_name_candidates(block, is_title=True):
+            if (
+                not _proper_name_supported(name, exact_tokens, lower_words)
+                and name not in seen_name
+            ):
                 seen_name.add(name)
                 bad_names.append(name)
 
@@ -976,8 +511,11 @@ def find_ungrounded_details(
             if not _number_in_claims(raw, val, claim_strs, claim_vals) and raw not in seen_num:
                 seen_num.add(raw)
                 bad_numbers.append(raw)
-        for name in _extract_proper_names(block, lowercase_vocab):
-            if not _proper_name_supported(name, ref_tokens) and name not in seen_name:
+        for name in _extract_suspicious_name_candidates(block, is_title=False):
+            if (
+                not _proper_name_supported(name, exact_tokens, lower_words)
+                and name not in seen_name
+            ):
                 seen_name.add(name)
                 bad_names.append(name)
 
@@ -987,23 +525,210 @@ def find_ungrounded_details(
 def find_ungrounded_claim_names(
     claims: Sequence[ClaimProposal], evidence_texts: Iterable[str]
 ) -> list[str]:
-    """Return proper names in claim texts that do not appear in fetched sources/notes/quotes."""
+    """Return suspicious names in claim texts that do not appear in sources/notes/quotes."""
     ev_list = [t for t in evidence_texts if t]
     for c in claims:
         if c.quote:
             ev_list.append(c.quote)
-    ref_tokens = _collect_reference_tokens(ev_list)
-    combined = "\n".join(ev_list + [c.text for c in claims])
-    lowercase_vocab = {w for w in re.findall(r"\b[a-z][a-z0-9_-]{2,}\b", combined)}
+    exact_tokens, lower_words = _collect_reference_tokens(ev_list)
 
     bad: list[str] = []
     seen: set[str] = set()
     for c in claims:
-        for name in _extract_proper_names(c.text, lowercase_vocab):
-            if not _proper_name_supported(name, ref_tokens) and name not in seen:
+        for name in _extract_suspicious_name_candidates(c.text, is_title=False):
+            if not _proper_name_supported(name, exact_tokens, lower_words) and name not in seen:
                 seen.add(name)
                 bad.append(name)
     return bad
+
+
+_QUESTION_CLAUSE_SPLIT_RE = re.compile(
+    r",\s+and\s+(?=(?:do|does|did|is|are|was|were|can|could|will|would|why|how|what|which|when|where|whether)\b)",
+    re.I,
+)
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[?!])\s+|(?<!\d)\.(?!\d)\s+")
+_DIRECTIVE_START_RE = re.compile(
+    r"^(?:compare|check|explain|analyze|analyse|describe|show|find\s+out|see\s+how|look\s+at)\b",
+    re.I,
+)
+_STYLE_PREF_RE = re.compile(
+    r"\b(?:short\s+video|makes?\s+it\s+click|spec\s+sheet|separate\s+projects?|keep\s+those)\b",
+    re.I,
+)
+_Q_SKIP_WORDS = frozenset(
+    {
+        "what",
+        "when",
+        "where",
+        "which",
+        "would",
+        "could",
+        "should",
+        "there",
+        "their",
+        "these",
+        "those",
+        "about",
+        "already",
+        "actually",
+        "really",
+        "something",
+        "someone",
+        "anything",
+        "everything",
+        "compare",
+        "same",
+        "different",
+        "differently",
+        "explain",
+        "check",
+        "have",
+        "with",
+        "from",
+        "that",
+        "this",
+        "they",
+        "them",
+        "want",
+        "does",
+        "doing",
+        "into",
+        "your",
+        "both",
+        "model",
+        "models",
+    }
+)
+_WHY_REASON_WORDS = (
+    "because",
+    "relieve",
+    "free",
+    "trade",
+    "reduce",
+    "lower",
+    "save",
+    "avoid",
+    "instead",
+    "offload",
+    "benefit",
+    "improve",
+    "speed",
+    "latency",
+    "bandwidth",
+    "memory",
+    "reason",
+    "allow",
+    "enable",
+    "capacity",
+    "deepen",
+    "reconstruct",
+    "overhead",
+    "cost",
+    "help",
+    "helps",
+    "skip",
+    "cache",
+)
+
+
+def extract_owner_questions(note: str) -> list[str]:
+    """Extract distinct owner questions and technical asks from *note* as data."""
+    cleaned = " ".join((note or "").split()).strip()
+    if not cleaned:
+        return []
+    sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(cleaned) if s.strip()]
+    questions: list[str] = []
+    directives: list[str] = []
+    seen: set[str] = set()
+
+    def _add(target: list[str], item: str) -> None:
+        key = item.casefold().rstrip("?.! ")
+        if key and key not in seen:
+            seen.add(key)
+            target.append(item)
+
+    for sent in sentences:
+        if sent.endswith("?"):
+            clauses = _QUESTION_CLAUSE_SPLIT_RE.split(sent)
+            for idx, cl in enumerate(clauses):
+                part = cl.strip()
+                if not part:
+                    continue
+                if not part.endswith("?"):
+                    part += "?"
+                if idx == 0 and len(clauses) > 1:
+                    # Drop leading filler like "Specifically," when splitting.
+                    part = re.sub(r"^(?:specifically|also|and|so|like),?\s+", "", part, flags=re.I)
+                _add(questions, part)
+        elif not _STYLE_PREF_RE.search(sent) and (
+            _DIRECTIVE_START_RE.search(sent) or " whether " in sent.lower()
+        ):
+            _add(directives, sent.rstrip(".") + ".")
+
+    if questions:
+        return questions + [d for d in directives if len(d.split()) >= 5]
+    if directives:
+        return directives
+    return [cleaned]
+
+
+def map_questions_to_claims(
+    questions: Sequence[str], claims: Sequence[dict[str, Any]], *, context_text: str = ""
+) -> list[dict[str, Any]]:
+    """Map each owner question to the claims that answer it."""
+    ctx_entities = {
+        tok
+        for tok in _extract_suspicious_name_candidates(context_text, is_title=False)
+        if len(tok) >= 2
+    }
+    mapped: list[dict[str, Any]] = []
+    for q in questions:
+        q_low = q.lower()
+        q_entities = {
+            tok for tok in _extract_suspicious_name_candidates(q, is_title=False) if len(tok) >= 2
+        }
+        # If question asks "do both do it..." without naming both, inherit note's named entities.
+        if not q_entities and any(w in q_low for w in ("both", "same", "differ", "compare")):
+            q_entities = set(ctx_entities)
+        q_keywords = {
+            w
+            for w in re.findall(r"[a-z0-9]{4,}", q_low)
+            if w not in _Q_SKIP_WORDS and w.casefold() not in {e.casefold() for e in q_entities}
+        }
+        is_why = "why" in re.findall(r"[a-z]+", q_low)
+        is_compare = any(
+            w in re.findall(r"[a-z]+", q_low)
+            for w in ("same", "differ", "differently", "compare", "both")
+        )
+
+        matched: list[dict[str, Any]] = []
+        covered_entities: set[str] = set()
+        for c in claims:
+            blob = f"{c.get('text') or ''} {c.get('quote') or ''}"
+            blob_low = blob.lower()
+            ent_hits = {e for e in q_entities if e.casefold() in blob_low}
+            kw_hits = {kw for kw in q_keywords if kw in blob_low}
+            why_hit = is_why and any(rw in blob_low for rw in _WHY_REASON_WORDS)
+            if ent_hits or kw_hits or why_hit:
+                if q_entities and not ent_hits and not is_compare:
+                    # Question names specific entity(ies); require at least one if non-comparative
+                    if not kw_hits and not why_hit:
+                        continue
+                if kw_hits or why_hit or (is_compare and ent_hits) or (q_entities and ent_hits):
+                    matched.append(c)
+                    covered_entities.update(ent_hits)
+
+        entities_ok = not q_entities or all(e in covered_entities for e in q_entities)
+        why_ok = (not is_why) or any(
+            any(
+                rw in f"{c.get('text') or ''} {c.get('quote') or ''}".lower()
+                for rw in _WHY_REASON_WORDS
+            )
+            for c in matched
+        )
+        answered = bool(matched) and entities_ok and why_ok
+        mapped.append({"question": q, "claims": matched, "answered": answered})
+    return mapped
 
 
 _DEDUP_STOPWORDS: frozenset[str] = frozenset(

@@ -43,7 +43,7 @@ def test_prompts_have_no_topic_specific_hints_and_check_unanswered_questions():
     for forbidden in ("DeepSeek", "Qwen", "Engram", "V2/V3", "Qwen2.5", "hashing", "convolution"):
         assert forbidden.lower() not in combined.lower(), f"topic hint left in prompt: {forbidden}"
     assert "which question of the owner is not answered yet" in prompts.PLAN_SYSTEM_PROMPT.lower()
-    assert "disambiguation first" in prompts.SYNTHESIS_SYSTEM_PROMPT.lower()
+    assert "both occur in the owner's subject" in prompts.SYNTHESIS_SYSTEM_PROMPT.lower()
 
 
 def test_json_config_and_table_quotes_verify_as_sourced(director_settings: Settings):

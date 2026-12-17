@@ -134,3 +134,28 @@ class CardAnswerResponse(BaseModel):
     corrected_assumption: str = Field(min_length=1)
     follow_up_goal: str | None = None
     needs_more_research: bool = False
+
+
+class FallbackExtractionOut(BaseModel):
+    summary: str = Field(min_length=1)
+    findings: list[str] = Field(default_factory=list)
+    claims: list[ClaimProposal] = Field(default_factory=list)
+    coverage_complete: bool = True
+    gaps_reason: str = ""
+
+
+class EngineerComprehension(BaseModel):
+    what_is_stored_or_happening: str = Field(min_length=1)
+    why_it_helps: str = Field(min_length=1)
+    unseen_example_prediction: str = Field(min_length=1)
+    unclear_or_jargon: list[str] = Field(default_factory=list)
+
+
+class MentalObjectGrade(BaseModel):
+    passed: bool
+    gaps: list[str] = Field(default_factory=list)
+    feedback: str = ""
+
+
+class MentalObjectRewrite(BaseModel):
+    mental_object: MentalObjectSpec

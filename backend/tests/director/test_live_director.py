@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 import uvicorn
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from tests.core.conftest import _ReadyServer
 
@@ -385,6 +385,133 @@ async def test_live_kokoro_capture_director_and_two_sigkills(
             {"cid": uuid.UUID(capture_id)},
         ).all()
         assert {v for v, _ in transcripts} == {"raw", "cleaned", "interpretation"}
+
+    report_path.write_text("\n---\n\n".join(sections), encoding="utf-8")
+    print(f"\nLIVE_REPORT_PATH={report_path.resolve()}")
+
+
+LOOKUP_NOTE_TEXT = (
+    "I keep hearing that the new DeepSeek and the new Qwen models have these giant lookup "
+    "tables, n-gram weights, or P L E. What is actually in the table? Why would you want to "
+    "look something up when you already have all those layers? Do DeepSeek and Qwen do it "
+    "the same way or not? I'd like a short video that makes it click for me. "
+    "Don't just read me a spec sheet."
+)
+
+
+async def test_live_lookup_table_note_brief(
+    director_settings: Settings, dbos_schema: str, tmp_path: Path
+):
+    started_at = time.monotonic()
+    base_url, api_key = _resolve_live_creds(director_settings)
+    live_settings = Settings(
+        database_url=director_settings.database_url,
+        media_dir=director_settings.media_dir,
+        allowed_origins="http://testserver,http://localhost",
+        inference_base_url=base_url,
+        inference_api_key=api_key,
+    )
+    app = create_app(live_settings)
+    app.state.director_worker = None
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as http:
+        resp = await http.post("/api/messages", json={"text": LOOKUP_NOTE_TEXT})
+        assert resp.status_code == 201, resp.text
+    await app.state.engine.dispose()
+
+    hook_dir = tmp_path / "hooks"
+    hook_dir.mkdir(parents=True)
+    proc = _spawn_live_worker(
+        database_url=director_settings.database_url,
+        media_dir=director_settings.media_dir,
+        hook_dir=hook_dir,
+        dbos_schema=dbos_schema,
+        executor_id=f"live-note-{uuid.uuid4().hex[:6]}",
+        base_url=base_url,
+        api_key=api_key,
+        pause_step="",
+        log_path=tmp_path / "live-note-worker.log",
+    )
+    eng = get_sync_engine(director_settings.database_url)
+    try:
+        deadline = time.time() + 2400.0
+        last_log = 0.0
+        while time.time() < deadline:
+            with eng.connect() as conn:
+                runs = conn.execute(text("SELECT id, kind, state, error FROM run")).all()
+                task_counts = conn.execute(
+                    text("SELECT state, count(*) FROM task GROUP BY state")
+                ).all()
+            if time.monotonic() - last_log >= 20.0:
+                print(
+                    f"[live-note] runs={[(str(r[0])[:8], r[1], r[2]) for r in runs]} "
+                    f"tasks={dict(task_counts)}",
+                    flush=True,
+                )
+                last_log = time.monotonic()
+            explore_runs = [r for r in runs if r[1] == "explore"]
+            if explore_runs and all(r[2] == "done" for r in runs):
+                break
+            if any(r[2] == "failed" for r in runs):
+                log_txt = (tmp_path / "live-note-worker.log").read_text(
+                    encoding="utf-8", errors="replace"
+                )
+                pytest.fail(f"Live run failed: {runs}\nWorker log:\n{log_txt}")
+            if proc.poll() is not None:
+                log_txt = (tmp_path / "live-note-worker.log").read_text(
+                    encoding="utf-8", errors="replace"
+                )
+                pytest.fail(f"Live worker exited ({proc.returncode}):\n{log_txt}")
+            await asyncio.sleep(1.0)
+        else:
+            log_txt = (tmp_path / "live-note-worker.log").read_text(
+                encoding="utf-8", errors="replace"
+            )
+            pytest.fail(f"Live run timed out. runs={runs}\nWorker log:\n{log_txt}")
+    finally:
+        _stop_proc(proc)
+
+    elapsed_min = (time.monotonic() - started_at) / 60.0
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    report_path = OUT_DIR / f"live-note-report-{ts}.md"
+
+    with eng.connect() as conn:
+        projects = (
+            conn.execute(text("SELECT id, title FROM project ORDER BY created_at ASC"))
+            .mappings()
+            .all()
+        )
+        assert len(projects) >= 1
+        sections = [
+            f"# Live Director Note Run ({ts})\n",
+            f"- Total wall time: {elapsed_min:.2f} min\n",
+        ]
+        for proj in projects:
+            pid = proj["id"]
+            sections.append(
+                build_project_report(
+                    director_settings.database_url,
+                    project_id=pid,
+                    elapsed_minutes=elapsed_min,
+                )
+            )
+            tr_art = conn.execute(
+                text(
+                    "SELECT content FROM artifact WHERE project_id = :pid AND kind = 'treatments'"
+                ),
+                {"pid": pid},
+            ).scalar_one()
+            assert len(tr_art["treatments"]) == 4
+            dir_msg = conn.execute(
+                text(
+                    "SELECT text FROM message "
+                    "WHERE project_id = :pid AND role = 'director' "
+                    "ORDER BY created_at DESC LIMIT 1"
+                ),
+                {"pid": pid},
+            ).scalar_one()
+            print(f"\nSUMMARY_REPLY ({proj['title']}): {dir_msg}")
+            assert len(dir_msg.split()) <= 120
 
     report_path.write_text("\n---\n\n".join(sections), encoding="utf-8")
     print(f"\nLIVE_REPORT_PATH={report_path.resolve()}")

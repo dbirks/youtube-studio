@@ -465,8 +465,8 @@ def make_scripted_model_factory(scenario: str = "happy"):
                                 ],
                                 "mental_object": {
                                     "summary": (
-                                        "Per-layer token embeddings trade host/SSD lookup "
-                                        "for runtime FLOPs."
+                                        "Per-layer token embeddings trade host lookup "
+                                        "for runtime compute."
                                     ),
                                     "mechanism": (
                                         "Local token n-gram hashes index an external table "
@@ -481,7 +481,7 @@ def make_scripted_model_factory(scenario: str = "happy"):
                                         "Row -> residual stream",
                                     ],
                                     "breaks_at": [
-                                        "Breaks when batch size saturates PCIe bandwidth"
+                                        "Breaks when batch size saturates host bandwidth"
                                     ],
                                     "viewer_can_predict": [
                                         "Which layers need external bandwidth vs compute"
@@ -507,12 +507,12 @@ def make_scripted_model_factory(scenario: str = "happy"):
                                     },
                                     {
                                         "title": "Compute vs Bandwidth Scale",
-                                        "mental_model": "Trading FFN FLOPs for embedding bytes",
+                                        "mental_model": "Trading layer compute for embedding bytes",
                                         "spatial_representation": (
-                                            "Two-pan balance comparing FLOPs and DRAM reads"
+                                            "Two-pan balance comparing compute and memory reads"
                                         ),
                                         "what_moves_and_why": (
-                                            "Shifting parameters into tables lowers FLOPs "
+                                            "Shifting parameters into tables lowers compute "
                                             "but raises bytes moved"
                                         ),
                                         "where_it_breaks": (
@@ -603,7 +603,7 @@ def make_scripted_model_factory(scenario: str = "happy"):
                                 "treatment": {
                                     "title": "Prefetch Pipeline Timeline",
                                     "mental_model": (
-                                        "Overlapping async PCIe fetch ahead of layer execution"
+                                        "Overlapping async host fetch ahead of layer execution"
                                     ),
                                     "spatial_representation": (
                                         "Horizontal staggered swimlanes for compute and transfer"
@@ -618,6 +618,66 @@ def make_scripted_model_factory(scenario: str = "happy"):
                                         "Minimum batch size to hide offload latency"
                                     ),
                                 },
+                            },
+                        )
+                    ]
+                )
+
+            if role_hint == "mo_reader":
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            tool_name,
+                            {
+                                "what_is_stored_or_happening": (
+                                    "Token n-gram hashes index static rows in an external table."
+                                ),
+                                "why_it_helps": (
+                                    "Lookups trade runtime layer compute for cheap host reads."
+                                ),
+                                "unseen_example_prediction": (
+                                    "A rare phrase hashes to a row and injects into the residual."
+                                ),
+                                "unclear_or_jargon": [],
+                            },
+                        )
+                    ]
+                )
+
+            if role_hint == "mo_grader":
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            tool_name,
+                            {
+                                "passed": True,
+                                "gaps": [],
+                                "feedback": "Clear explanation.",
+                            },
+                        )
+                    ]
+                )
+
+            if role_hint == "mo_rewrite":
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            tool_name,
+                            {
+                                "mental_object": {
+                                    "summary": (
+                                        "Looking up 'San Francisco' grabs a prebuilt row "
+                                        "directly instead of recomputing it across layers."
+                                    ),
+                                    "mechanism": (
+                                        "Local token n-gram hashes index an external table "
+                                        "and inject into each layer."
+                                    ),
+                                    "picture": "A vertical stack fed by hash shelves.",
+                                    "maps_to": ["Hash index -> table row"],
+                                    "breaks_at": ["Hash collisions mix unrelated phrases"],
+                                    "viewer_can_predict": ["Which layers receive lookups"],
+                                }
                             },
                         )
                     ]
