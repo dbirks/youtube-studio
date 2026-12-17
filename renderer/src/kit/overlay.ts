@@ -93,6 +93,8 @@ export class OverlayRegistry {
   readonly cards: CardRecord[] = [];
   /** Cards are things in the scene: a closer camera shows them larger. */
   cardScale = 1;
+  /** Fixed side per stack across shots, so stack labels never flip left/right. */
+  stackSides: Record<string, "left" | "right"> = {};
   private readonly cardOf = new WeakMap<object, CardRecord>();
 
   cardRecord(handle: object): CardRecord | undefined {

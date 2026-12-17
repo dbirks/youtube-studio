@@ -1,8 +1,8 @@
 // Overlay drawing for code panels and plain 2D text.
-import { contrastRatio, hexToRgb, mixHex } from "../shared/colors.js";
+import { contrastRatio, hexToRgb } from "../shared/colors.js";
 import type { Palette, Rect } from "../shared/types.js";
-import { GONE } from "./drawable.js";
 import type { CardRecord, OverlayItem, PanelRecord, TextRecord } from "./overlay.js";
+import { drawCardsImpl } from "./overlay-cards.js";
 import type { Block, ProjectFn } from "./overlay-labels.js";
 
 export function fontString(font: "mono" | "sans", weight: number, size: number): string {
@@ -10,7 +10,7 @@ export function fontString(font: "mono" | "sans", weight: number, size: number):
   return `${weight} ${size}px ${family}`;
 }
 
-function measureBlock(
+export function measureBlock(
   ctx: CanvasRenderingContext2D,
   text: string,
   font: "mono" | "sans",
@@ -89,47 +89,6 @@ export function readableOn(color: string, bg: string, alpha: number, palette: Pa
   return on(ink) > on(text) ? ink : text;
 }
 
-/** Where words may stand: inside the safe area and above the captions. */
-const CARD_AREA = { x1: 94, y1: 124, x2: 986, y2: 1290 };
-
-/**
- * A card keeps to its place in the world as long as it can be read there. One that would be cut
- * off moves inside; one that would cover an earlier card moves up or down beside it. The shift
- * grows with the overlap, so a travelling card slides past instead of jumping.
- */
-function placeCard(
-  cx: number,
-  cy: number,
-  w: number,
-  h: number,
-  placed: Block[],
-): { x: number; y: number } {
-  // Far outside the picture means: not part of this shot.
-  if (cx < -200 || cx > 1280 || cy < -200 || cy > 1600) return { x: cx, y: cy };
-  const inside = (v: number, half: number, low: number, high: number) =>
-    half * 2 > high - low ? (low + high) / 2 : Math.min(high - half, Math.max(low + half, v));
-  const x = inside(cx, w / 2, CARD_AREA.x1, CARD_AREA.x2);
-  let y = inside(cy, h / 2, CARD_AREA.y1, CARD_AREA.y2);
-  for (let round = 0; round < 4; round++) {
-    let moved = false;
-    for (const other of placed) {
-      const r = other.rect;
-      const overX = Math.min(x + w / 2, r.x2) - Math.max(x - w / 2, r.x1);
-      const overY = Math.min(y + h / 2, r.y2) - Math.max(y - h / 2, r.y1) + 8;
-      if (overX <= 0 || overY <= 8) continue;
-      const down = y >= (r.y1 + r.y2) / 2 - 2;
-      const step = overY * Math.min(1, overX / 60);
-      const target = y + (down ? step : -step);
-      const kept = inside(target, h / 2, CARD_AREA.y1, CARD_AREA.y2);
-      // At the edge there is no room on this side: use the other one.
-      y = kept === target ? target : down ? r.y1 - h / 2 - 8 : r.y2 + h / 2 + 8;
-      moved = true;
-    }
-    if (!moved) break;
-  }
-  return { x, y };
-}
-
 export function drawCards(
   ctx: CanvasRenderingContext2D,
   cards: CardRecord[],
@@ -137,57 +96,7 @@ export function drawCards(
   palette: Palette,
   scale = 1,
 ): { items: OverlayItem[]; plates: Block[] } {
-  const items: OverlayItem[] = [];
-  const plates: Block[] = [];
-  for (const record of cards) {
-    if (!record.visible || record.alpha <= GONE || record.text.length === 0) continue;
-    const at = typeof record.at === "function" ? record.at() : record.at;
-    const centre = project(at);
-    if (!Number.isFinite(centre.x) || !Number.isFinite(centre.y)) continue;
-    // Solid like everything else in the scene: a fading card gets darker, never see-through,
-    // and its words can always be read against the plate.
-    const back = palette.resolve("bg");
-    const bg = mixHex(back, record.bg, record.alpha);
-    const color = readableOn(mixHex(back, record.color, record.alpha), bg, record.alpha, palette);
-    const size = record.size * scale;
-    const m = measureBlock(ctx, record.text, record.font, 600, size);
-    const padX = size * 0.5;
-    const padY = size * 0.36;
-    const w = m.width + padX * 2;
-    const h = m.height + padY * 2;
-    const spot = placeCard(centre.x, centre.y, w, h, plates);
-    const x = spot.x - w / 2;
-    const y = spot.y - h / 2;
-    ctx.save();
-    ctx.fillStyle = bg;
-    ctx.strokeStyle = mixHex(back, record.border, record.alpha);
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, size * 0.2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.font = fontString(record.font, 600, size);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = color;
-    for (let i = 0; i < m.lines.length; i++) {
-      ctx.fillText(m.lines[i], spot.x, y + padY + m.ascent + i * m.lineHeight);
-    }
-    ctx.restore();
-    const plate: Rect = { x1: x, y1: y, x2: x + w, y2: y + h };
-    plates.push({ id: record.id, rect: plate });
-    items.push({
-      id: record.id,
-      kind: "card",
-      text: record.text,
-      bounds: plate,
-      fontSize: size,
-      color,
-      alpha: 1,
-      bgColor: bg,
-    });
-  }
-  return { items, plates };
+  return drawCardsImpl(ctx, cards, project, palette, scale);
 }
 
 export function panelGeometry(

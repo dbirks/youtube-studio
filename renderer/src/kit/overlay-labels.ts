@@ -3,7 +3,15 @@ import { mixHex } from "../shared/colors.js";
 import type { Palette, Rect, Vec3 } from "../shared/types.js";
 import { SAFE_AREA } from "../shared/types.js";
 import type { LabelRecord, OverlayItem } from "./overlay.js";
+import {
+  detectLabelGroups,
+  findOwnerGeometry,
+  type GroupPlacement,
+  type MeasuredLabel,
+  placeTokenRow,
+} from "./overlay-groups.js";
 import { fontString, readableOn } from "./overlay-panels.js";
+import { placeStackColumn } from "./overlay-stack.js";
 import { type Point2, pointInPoly, polygonRectArea } from "./polygon.js";
 import { clippedSegmentLength } from "./segment.js";
 
@@ -11,6 +19,11 @@ export interface GeometryBlock {
   id: string;
   rect: Rect;
   poly: Point2[];
+  stackId?: string;
+  stackIndex?: number;
+  worldCenter?: Vec3;
+  worldSize?: Vec3;
+  baseColor?: string;
 }
 
 export interface ArrowObstacleSegment {
@@ -137,6 +150,103 @@ function leaderEnd(
   };
 }
 
+function emitLabel(
+  ctx: CanvasRenderingContext2D,
+  m: MeasuredLabel,
+  best: Rect,
+  textBlocks: Block[],
+  geometryBlocks: GeometryBlock[],
+  palette: Palette,
+  items: OverlayItem[],
+  labelBlocks: Block[],
+  opts: {
+    skipDraw?: boolean;
+    isGroup?: boolean;
+    leaderFrom?: { x: number; y: number };
+    leaderTo?: { x: number; y: number };
+  },
+): void {
+  const { record, width, height, ascent, anchor } = m;
+  // Words that must stand on an object get a dark plate, so they are readable on any colour.
+  const bg = palette.resolve("bg");
+  const onObject = geometryBlocks.some((g) => polygonRectArea(g.poly, best) > 0.5);
+  const color = onObject
+    ? readableOn(mixHex(bg, palette.resolve(record.color), record.alpha), bg, record.alpha, palette)
+    : palette.resolve(record.color);
+  if (!opts.skipDraw) {
+    ctx.save();
+    ctx.globalAlpha = record.alpha;
+    if (record.leader) {
+      let target: { x: number; y: number } | null = null;
+      let end: { x: number; y: number } | null = null;
+      if (opts.leaderFrom && opts.leaderTo) {
+        target = opts.leaderFrom;
+        end = opts.leaderTo;
+      } else if (!opts.isGroup) {
+        const candidateTarget = nearestOnRect(anchor, best);
+        const anchorInside =
+          anchor.x >= best.x1 && anchor.x <= best.x2 && anchor.y >= best.y1 && anchor.y <= best.y2;
+        const dist = Math.hypot(candidateTarget.x - anchor.x, candidateTarget.y - anchor.y);
+        if (!anchorInside && dist > 40) {
+          target = candidateTarget;
+          end = leaderEnd(candidateTarget, anchor, geometryBlocks);
+        }
+      }
+      if (target && end) {
+        let blocked = false;
+        for (const block of textBlocks) {
+          if (clippedSegmentLength(target.x, target.y, end.x, end.y, block.rect, 0) > 0.5) {
+            blocked = true;
+            break;
+          }
+        }
+        if (!blocked) {
+          ctx.strokeStyle = palette.resolve("muted");
+          ctx.lineWidth = 2.2;
+          ctx.lineCap = "butt";
+          ctx.beginPath();
+          ctx.moveTo(target.x, target.y);
+          ctx.lineTo(end.x, end.y);
+          ctx.stroke();
+          ctx.lineCap = "round";
+          ctx.fillStyle = palette.resolve("lavender");
+          ctx.beginPath();
+          ctx.arc(end.x, end.y, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    if (onObject) {
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.roundRect(best.x1 - 10, best.y1 - 8, width + 20, height + 16, 8);
+      ctx.fill();
+    }
+    ctx.font = fontString(record.font, record.weight, record.size);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = color;
+    ctx.fillText(record.text, best.x1, best.y1 + ascent);
+    ctx.restore();
+  }
+  const item: OverlayItem = {
+    id: record.id,
+    kind: "label",
+    bgColor: onObject ? bg : undefined,
+    text: record.text,
+    bounds: best,
+    fontSize: record.size,
+    color,
+    alpha: onObject ? 1 : record.alpha,
+    anchor: { x: anchor.x, y: anchor.y },
+  };
+  items.push(item);
+  const block: Block = { id: record.id, rect: best };
+  labelBlocks.push(block);
+  textBlocks.push(block);
+}
+
 export function drawLabels(
   ctx: CanvasRenderingContext2D,
   records: LabelRecord[],
@@ -146,11 +256,17 @@ export function drawLabels(
   captionBlocks: Block[],
   project: ProjectFn,
   palette: Palette,
-  opts: { measureOnly?: boolean; skipDraw?: boolean } = {},
+  opts: {
+    measureOnly?: boolean;
+    skipDraw?: boolean;
+    ownerIds?: Map<string, string>;
+    stackSides?: Record<string, "left" | "right">;
+  } = {},
 ): { items: OverlayItem[]; labelBlocks: Block[] } {
   const items: OverlayItem[] = [];
   const textBlocks: Block[] = [...fixedBlocks, ...captionBlocks];
   const labelBlocks: Block[] = [];
+  const measured: MeasuredLabel[] = [];
   for (const record of records) {
     if (!record.visible || record.alpha <= 0.01) continue;
     ctx.font = fontString(record.font, record.weight, record.size);
@@ -162,6 +278,38 @@ export function drawLabels(
     const anchorWorld = typeof record.at === "function" ? record.at() : record.at;
     const anchor = project([anchorWorld[0], anchorWorld[1], anchorWorld[2]] as Vec3);
     if (!Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) continue;
+    const owner = findOwnerGeometry(record.id, anchor, geometryBlocks, opts.ownerIds);
+    measured.push({ record, width, height, ascent, descent, anchor, owner });
+  }
+
+  const { stacks, tokenRows, handledIds } = detectLabelGroups(measured, geometryBlocks);
+  const groupPlacements = new Map<string, GroupPlacement>();
+  for (const stack of stacks) {
+    for (const p of placeStackColumn(stack, textBlocks, captionBlocks, palette, opts.stackSides)) {
+      groupPlacements.set(p.label.record.id, p);
+      textBlocks.push({ id: p.label.record.id, rect: p.rect });
+    }
+  }
+  for (const row of tokenRows) {
+    for (const p of placeTokenRow(row, textBlocks, geometryBlocks, arrowObstacles)) {
+      groupPlacements.set(p.label.record.id, p);
+      textBlocks.push({ id: p.label.record.id, rect: p.rect });
+    }
+  }
+
+  for (const m of measured) {
+    const { record, width, height, anchor } = m;
+    if (handledIds.has(record.id)) {
+      const p = groupPlacements.get(record.id);
+      if (!p) continue;
+      emitLabel(ctx, m, p.rect, textBlocks, geometryBlocks, palette, items, labelBlocks, {
+        skipDraw: opts.skipDraw,
+        isGroup: true,
+        leaderFrom: p.leaderFrom,
+        leaderTo: p.leaderTo,
+      });
+      continue;
+    }
     const offsets = record.locked
       ? [lockedOffset(width, height, record.offset, record.prefer)]
       : candidateOffsets(width, height, record.offset, record.prefer);
@@ -204,79 +352,9 @@ export function drawLabels(
         best = rect;
       }
     }
-    // Words that must stand on an object get a dark plate, so they are readable on any colour.
-    const bg = palette.resolve("bg");
-    const onObject = geometryBlocks.some((g) => polygonRectArea(g.poly, best) > 0.5);
-    const color = onObject
-      ? readableOn(
-          mixHex(bg, palette.resolve(record.color), record.alpha),
-          bg,
-          record.alpha,
-          palette,
-        )
-      : palette.resolve(record.color);
-    if (!opts.skipDraw) {
-      ctx.save();
-      ctx.globalAlpha = record.alpha;
-      if (record.leader) {
-        const target = nearestOnRect(anchor, best);
-        const anchorInside =
-          anchor.x >= best.x1 && anchor.x <= best.x2 && anchor.y >= best.y1 && anchor.y <= best.y2;
-        const dist = Math.hypot(target.x - anchor.x, target.y - anchor.y);
-        if (!anchorInside && dist > 40) {
-          let blocked = false;
-          for (const block of textBlocks) {
-            if (clippedSegmentLength(target.x, target.y, anchor.x, anchor.y, block.rect, 0) > 0.5) {
-              blocked = true;
-              break;
-            }
-          }
-          const end = leaderEnd(target, anchor, geometryBlocks);
-          if (!blocked && end) {
-            ctx.strokeStyle = palette.resolve("muted");
-            ctx.lineWidth = 2.2;
-            ctx.lineCap = "butt";
-            ctx.beginPath();
-            ctx.moveTo(target.x, target.y);
-            ctx.lineTo(end.x, end.y);
-            ctx.stroke();
-            ctx.lineCap = "round";
-            ctx.fillStyle = palette.resolve("lavender");
-            ctx.beginPath();
-            ctx.arc(end.x, end.y, 3.2, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-      }
-      if (onObject) {
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = bg;
-        ctx.beginPath();
-        ctx.roundRect(best.x1 - 10, best.y1 - 8, width + 20, height + 16, 8);
-        ctx.fill();
-      }
-      ctx.font = fontString(record.font, record.weight, record.size);
-      ctx.textAlign = "left";
-      ctx.textBaseline = "alphabetic";
-      ctx.fillStyle = color;
-      ctx.fillText(record.text, best.x1, best.y1 + ascent);
-      ctx.restore();
-    }
-    const item: OverlayItem = {
-      id: record.id,
-      kind: "label",
-      bgColor: onObject ? bg : undefined,
-      text: record.text,
-      bounds: best,
-      fontSize: record.size,
-      color,
-      alpha: onObject ? 1 : record.alpha,
-      anchor: { x: anchor.x, y: anchor.y },
-    };
-    items.push(item);
-    const block: Block = { id: record.id, rect: best };
-    labelBlocks.push(block);
-    textBlocks.push(block);
+    emitLabel(ctx, m, best, textBlocks, geometryBlocks, palette, items, labelBlocks, {
+      skipDraw: opts.skipDraw,
+    });
   }
   return { items, labelBlocks };
 }

@@ -36,6 +36,7 @@ export function buildRows(ctx: KitContext, options: RowsOptions): RowsHandleImpl
   const at: Vec3 = [...options.at];
   const group = new THREE.Group();
   ctx.addObject(group);
+  const stackId = ctx.nextId("stack");
   const slabs: BoxHandleImpl[] = [];
   for (let i = 0; i < count; i++) {
     const perIndex = typeof options.colors === "function" ? options.colors(i) : options.colors?.[i];
@@ -51,6 +52,7 @@ export function buildRows(ctx: KitContext, options: RowsOptions): RowsHandleImpl
           opacity: options.opacity,
         },
         group,
+        { stackId, stackIndex: i },
       ),
     );
   }

@@ -23,6 +23,15 @@ export interface GeometryEntry {
   kind: string;
   object: THREE.Object3D;
   bounds?: () => THREE.Box3;
+  stackId?: string;
+  stackIndex?: number;
+  baseColor?: () => string;
+  isVisible?: () => boolean;
+}
+
+export interface StackMeta {
+  stackId: string;
+  stackIndex: number;
 }
 
 export interface KitContext {
@@ -48,5 +57,6 @@ export interface KitContext {
     kind: string,
     object: THREE.Object3D,
     bounds?: () => THREE.Box3,
+    extra?: Partial<Omit<GeometryEntry, "id" | "kind" | "object" | "bounds">>,
   ): string;
 }

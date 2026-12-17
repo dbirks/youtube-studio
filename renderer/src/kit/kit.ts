@@ -24,7 +24,13 @@ import type { ArrowObstacle, GeometryBlock } from "./overlay-labels.js";
 import { convexHull, type Point2 } from "./polygon.js";
 import { createResources, type Resources } from "./resources.js";
 import { buildBars, buildRows, buildTable } from "./shapes.js";
-import { type CardSize, createShots, type ShotDirector, type ShotPlan } from "./shots.js";
+import {
+  type CardSize,
+  createShots,
+  type LabelHint,
+  type ShotDirector,
+  type ShotPlan,
+} from "./shots.js";
 import type {
   ArrowHandle,
   ArrowOptions,
@@ -120,8 +126,9 @@ function makeContext(options: SceneKitOptions): KitContext {
       kind: string,
       object: THREE.Object3D,
       bounds?: () => THREE.Box3,
+      extra?: Partial<Omit<GeometryEntry, "id" | "kind" | "object" | "bounds">>,
     ): string {
-      geometryEntries.push({ id, kind, object, bounds });
+      geometryEntries.push({ id, kind, object, bounds, ...extra });
       return id;
     },
   };
@@ -145,15 +152,28 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     };
   }
 
+  function entryVisible(entry: GeometryEntry): boolean {
+    if (entry.isVisible) return entry.isVisible();
+    let cur: THREE.Object3D | null = entry.object;
+    while (cur) {
+      if (!cur.visible) return false;
+      cur = cur.parent;
+    }
+    return true;
+  }
+
   function geometryBlocks(): GeometryBlock[] {
     camera.updateMatrixWorld(true);
     const blocks: GeometryBlock[] = [];
     const tmp = new THREE.Box3();
     const v = new THREE.Vector3();
+    const wbox = new THREE.Box3();
     for (const entry of ctx.geometryEntries) {
+      if (!entryVisible(entry)) continue;
       const corners: Point2[] = [];
       entry.object.updateMatrixWorld(true);
       const mesh = entry.object as THREE.Mesh;
+      wbox.makeEmpty();
       if (!entry.bounds && mesh.geometry) {
         if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
         const bb = mesh.geometry.boundingBox;
@@ -162,6 +182,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
           for (const cy of [bb.min.y, bb.max.y]) {
             for (const cz of [bb.min.z, bb.max.z]) {
               v.set(cx, cy, cz).applyMatrix4(mesh.matrixWorld);
+              wbox.expandByPoint(v);
               const p = projectPoint([v.x, v.y, v.z] as Vec3);
               corners.push([p.x, p.y]);
             }
@@ -171,6 +192,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
         if (entry.bounds) tmp.copy(entry.bounds());
         else tmp.setFromObject(entry.object);
         if (tmp.isEmpty()) continue;
+        wbox.copy(tmp);
         for (const cx of [tmp.min.x, tmp.max.x]) {
           for (const cy of [tmp.min.y, tmp.max.y]) {
             for (const cz of [tmp.min.z, tmp.max.z]) {
@@ -193,9 +215,64 @@ export function createKit(options: SceneKitOptions): CreatedKit {
         x2 = Math.max(x2, p[0]);
         y2 = Math.max(y2, p[1]);
       }
-      blocks.push({ id: entry.id, rect: { x1, y1, x2, y2 }, poly: hull });
+      const center = wbox.getCenter(new THREE.Vector3());
+      const size = wbox.getSize(new THREE.Vector3());
+      blocks.push({
+        id: entry.id,
+        rect: { x1, y1, x2, y2 },
+        poly: hull,
+        stackId: entry.stackId,
+        stackIndex: entry.stackIndex,
+        worldCenter: [center.x, center.y, center.z],
+        worldSize: [size.x, size.y, size.z],
+        baseColor: entry.baseColor?.(),
+      });
     }
     return blocks;
+  }
+
+  function matchOwnerEntry(anchorWorld: Vec3): GeometryEntry | null {
+    const pt = new THREE.Vector3(anchorWorld[0], anchorWorld[1], anchorWorld[2]);
+    const local = new THREE.Vector3();
+    const inv = new THREE.Matrix4();
+    const tmp = new THREE.Box3();
+    let best: GeometryEntry | null = null;
+    let bestDist = Infinity;
+    for (const entry of ctx.geometryEntries) {
+      if (!entryVisible(entry)) continue;
+      entry.object.updateMatrixWorld(true);
+      const mesh = entry.object as THREE.Mesh;
+      if (!entry.bounds && mesh.geometry === ctx.resources.unitBox) {
+        inv.copy(mesh.matrixWorld).invert();
+        local.copy(pt).applyMatrix4(inv);
+        if (
+          local.x >= -0.03 &&
+          local.x <= 1.03 &&
+          local.y >= -0.03 &&
+          local.y <= 1.03 &&
+          local.z >= -0.03 &&
+          local.z <= 1.03
+        ) {
+          const d = local.distanceToSquared(new THREE.Vector3(0.5, 0.5, 0.5));
+          if (d < bestDist) {
+            bestDist = d;
+            best = entry;
+          }
+        }
+      } else {
+        if (entry.bounds) tmp.copy(entry.bounds());
+        else tmp.setFromObject(entry.object);
+        if (tmp.isEmpty()) continue;
+        if (tmp.clone().expandByScalar(0.03).containsPoint(pt)) {
+          const d = pt.distanceToSquared(tmp.getCenter(new THREE.Vector3()));
+          if (d < bestDist) {
+            bestDist = d;
+            best = entry;
+          }
+        }
+      }
+    }
+    return best;
   }
 
   function arrowObstacles(): ArrowObstacle[] {
@@ -281,6 +358,63 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     };
   }
 
+  function labelHintsFor(targets: FitTarget[]): LabelHint[] {
+    const targetObjects = new Set<THREE.Object3D>();
+    const addTarget = (t: FitTarget) => {
+      if (Array.isArray(t)) {
+        for (const item of t) addTarget(item);
+        return;
+      }
+      const obj = (t as THREE.Object3D).isObject3D
+        ? (t as THREE.Object3D)
+        : ((t as { object?: THREE.Object3D; mesh?: THREE.Object3D; group?: THREE.Object3D })
+            .object ??
+          (t as { mesh?: THREE.Object3D }).mesh ??
+          (t as { group?: THREE.Object3D }).group);
+      if (obj) obj.traverse((child) => targetObjects.add(child));
+    };
+    for (const t of targets) addTarget(t);
+    const rightVec = new THREE.Vector3(Math.cos(Math.PI / 4), 0, -Math.sin(Math.PI / 4));
+    const stackBounds = new Map<string, { uMin: number; uMax: number }>();
+    const box = new THREE.Box3();
+    const corner = new THREE.Vector3();
+    for (const entry of ctx.geometryEntries) {
+      if (!entry.stackId || !entryVisible(entry) || !targetObjects.has(entry.object)) continue;
+      entry.object.updateMatrixWorld(true);
+      box.setFromObject(entry.object);
+      let sb = stackBounds.get(entry.stackId);
+      if (!sb) {
+        sb = { uMin: Infinity, uMax: -Infinity };
+        stackBounds.set(entry.stackId, sb);
+      }
+      for (const x of [box.min.x, box.max.x])
+        for (const y of [box.min.y, box.max.y])
+          for (const z of [box.min.z, box.max.z]) {
+            const u = corner.set(x, y, z).dot(rightVec);
+            sb.uMin = Math.min(sb.uMin, u);
+            sb.uMax = Math.max(sb.uMax, u);
+          }
+    }
+    const hints: LabelHint[] = [];
+    for (const rec of ctx.overlay.labels) {
+      if (!rec.visible || rec.alpha <= 0.01 || rec.locked || rec.offset !== null) continue;
+      const at = typeof rec.at === "function" ? rec.at() : rec.at;
+      const owner = matchOwnerEntry(at);
+      if (!owner || !targetObjects.has(owner.object)) continue;
+      const sb = owner.stackId ? stackBounds.get(owner.stackId) : undefined;
+      hints.push({
+        width: rec.text.length * rec.size * 0.61,
+        height: rec.size * 0.9,
+        at,
+        uMin: sb?.uMin,
+        uMax: sb?.uMax,
+        prefer: rec.prefer,
+        stackId: owner.stackId,
+      });
+    }
+    return hints;
+  }
+
   function applyCamera(): void {
     if (director) {
       ctx.overlay.cardScale = director.apply(ctx.currentT);
@@ -361,6 +495,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
         options.duration_ms,
         play,
         cardSize,
+        labelHintsFor,
       );
     },
     add(object: THREE.Object3D, addOptions?: { geometry?: boolean }): THREE.Object3D {
@@ -425,7 +560,10 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     applyCamera,
     usesShots: () => director !== null,
     planShots: () => director?.plan() ?? null,
-    useShotPlan: (plan) => director?.use(plan),
+    useShotPlan: (plan) => {
+      director?.use(plan);
+      if (plan) ctx.overlay.stackSides = plan.stackSides;
+    },
     project(p: Vec3): { x: number; y: number } {
       return projectPoint(p);
     },
@@ -443,6 +581,13 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       camera.updateMatrixWorld(true);
       const blocks = geometryBlocks();
       const arrows = arrowObstacles();
+      const ownerIds = new Map<string, string>();
+      for (const rec of ctx.overlay.labels) {
+        if (!rec.visible || rec.alpha <= 0.01) continue;
+        const at = typeof rec.at === "function" ? rec.at() : rec.at;
+        const owner = matchOwnerEntry(at);
+        if (owner) ownerIds.set(rec.id, owner.id);
+      }
       const result = drawOverlay(
         ctx2d,
         ctx.overlay,
@@ -451,6 +596,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
         captionBounds,
         projectPoint,
         ctx.palette,
+        ownerIds,
       );
       return { items: result.items, geometryBlocks: blocks, arrowObstacles: arrows };
     },

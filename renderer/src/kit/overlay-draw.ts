@@ -21,6 +21,7 @@ export function drawOverlay(
   captionBounds: Rect[],
   project: ProjectFn,
   palette: Palette,
+  ownerIds?: Map<string, string>,
 ): OverlayDrawResult {
   ctx.save();
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -42,6 +43,7 @@ export function drawOverlay(
     captionBlocks,
     project,
     palette,
+    { ownerIds, stackSides: registry.stackSides },
   );
   ctx.restore();
   return { items: [...panelItems, ...textItems, ...cards.items, ...labelResult.items] };

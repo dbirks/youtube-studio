@@ -46,10 +46,21 @@ export interface CardSize {
   halfH: number;
 }
 
+export interface LabelHint {
+  width: number;
+  height: number;
+  at: Vec3;
+  uMin?: number;
+  uMax?: number;
+  prefer: "auto" | "above" | "below" | "left" | "right";
+  stackId?: string;
+}
+
 /** What a shot needs to be shown; worked out once, on a copy of the scene. */
 export interface ShotPlan {
   views: View[];
   widest: number;
+  stackSides: Record<string, "left" | "right">;
 }
 
 export interface ShotDirector {
@@ -68,12 +79,13 @@ export function createShots(
   durationMs: number,
   seek: (tMs: number) => void,
   cardSize: (card: CardHandle) => CardSize | null,
+  labelHintsFor?: (targets: FitTarget[]) => LabelHint[],
 ): ShotDirector {
   if (shots.length === 0)
     throw new Error("k.shots needs at least one shot: k.shots([{ at: 0, show: [box] }])");
   const order = [...shots].sort((a, b) => a.at - b.at);
 
-  function measure(shot: ShotOptions): { things: Extent; cards: CardSize[] } {
+  function measure(shot: ShotOptions): { things: Extent; cards: CardSize[]; labels: LabelHint[] } {
     const things: Extent = { ...EMPTY };
     const cards: CardSize[] = [];
     const geometry: FitTarget[] = [];
@@ -93,7 +105,8 @@ export function createShots(
             grow(things, p.dot(RIGHT), p.dot(UP), 0, 0);
           }
     }
-    return { things, cards };
+    const labels = labelHintsFor ? labelHintsFor(geometry) : [];
+    return { things, cards, labels };
   }
 
   function grow(e: Extent, u: number, v: number, du: number, dv: number): void {
@@ -104,11 +117,31 @@ export function createShots(
   }
 
   /** `widest`: pixels per world unit at which a card has its own size. */
-  function frame(m: { things: Extent; cards: CardSize[] }, padding: number, widest: number): View {
+  function frame(
+    m: { things: Extent; cards: CardSize[]; labels: LabelHint[] },
+    padding: number,
+    widest: number,
+    stackSides: Record<string, "left" | "right">,
+  ): View {
     const e = { ...m.things };
     for (const card of m.cards) {
       const p = new THREE.Vector3(...card.at);
       grow(e, p.dot(RIGHT), p.dot(UP), card.halfW / widest, card.halfH / widest);
+    }
+    for (const lbl of m.labels) {
+      const p = new THREE.Vector3(...lbl.at);
+      const u = p.dot(RIGHT);
+      const v = p.dot(UP);
+      const side = lbl.stackId ? (stackSides[lbl.stackId] ?? "right") : lbl.prefer;
+      if (lbl.stackId || side === "left" || side === "right") {
+        const margin = (lbl.width + 24) / widest;
+        if (side === "left") e.u1 = Math.min(e.u1, (lbl.uMin ?? u) - margin);
+        else e.u2 = Math.max(e.u2, (lbl.uMax ?? u) + margin);
+      } else if (side === "below") {
+        grow(e, u, v - (lbl.height + 16) / widest, lbl.width / 2 / widest, 0);
+      } else {
+        grow(e, u, v + (lbl.height + 16) / widest, lbl.width / 2 / widest, 0);
+      }
     }
     const room = 1 - clamp(padding, 0, 0.35);
     const scale = Math.min(
@@ -121,12 +154,50 @@ export function createShots(
   let views: View[] | null = null;
   let widest = 1;
 
-  function prepare(): View[] {
+  function chooseStackSides(
+    measured: Array<{ things: Extent; cards: CardSize[]; labels: LabelHint[] }>,
+  ): Record<string, "left" | "right"> {
+    const stackSides: Record<string, "left" | "right"> = {};
+    const byStack = new Map<
+      string,
+      { explicit?: "left" | "right"; leftScore: number; rightScore: number }
+    >();
+    for (const m of measured) {
+      for (const lbl of m.labels) {
+        if (!lbl.stackId) continue;
+        let rec = byStack.get(lbl.stackId);
+        if (!rec) {
+          rec = { leftScore: 0, rightScore: 0 };
+          byStack.set(lbl.stackId, rec);
+        }
+        if (lbl.prefer === "left" || lbl.prefer === "right") rec.explicit = lbl.prefer;
+        const uMin = lbl.uMin ?? 0;
+        const uMax = lbl.uMax ?? 0;
+        const spaceRight = Math.max(0, uMax - m.things.u2);
+        const spaceLeft = Math.max(0, m.things.u1 - uMin);
+        // Prefer the outer side away from other objects in the shot; break ties to "right".
+        if (m.things.u2 > uMax + 0.5) rec.leftScore += 1;
+        if (m.things.u1 < uMin - 0.5) rec.rightScore += 1;
+        void spaceRight;
+        void spaceLeft;
+      }
+    }
+    for (const [sid, rec] of byStack) {
+      stackSides[sid] = rec.explicit ?? (rec.leftScore > rec.rightScore ? "left" : "right");
+    }
+    return stackSides;
+  }
+
+  function prepare(): { views: View[]; stackSides: Record<string, "left" | "right"> } {
     // Things move while a shot lasts: look at them from the arrival until the next shot.
     const measured = order.map((shot, i) => {
       const from = i === 0 ? shot.at : shot.at + (shot.move ?? 900);
       const until = Math.max(from, order[i + 1]?.at ?? durationMs);
-      const all = { things: { ...EMPTY }, cards: [] as CardSize[] };
+      const all = {
+        things: { ...EMPTY },
+        cards: [] as CardSize[],
+        labels: [] as LabelHint[],
+      };
       for (let s = 0; s < SAMPLES; s++) {
         seek(from + ((until - from) * s) / (SAMPLES - 1));
         const m = measure(shot);
@@ -135,22 +206,25 @@ export function createShots(
           grow(all.things, m.things.u2, m.things.v2, 0, 0);
         }
         all.cards.push(...m.cards);
+        all.labels.push(...m.labels);
       }
       // A card that is not there (yet) needs no room, unless it is all there is to show.
       const seen = all.cards.filter((card) => card.visible);
       if (seen.length > 0 || Number.isFinite(all.things.u1)) all.cards = seen;
       return all;
     });
+    const stackSides = chooseStackSides(measured);
     const pad = (i: number) => order[i].padding ?? 0.08;
     // A card's size in the world depends on the widest shot, and that on the cards: settle it.
     widest = 110;
     for (let round = 0; round < 6; round++) {
-      widest = Math.min(...measured.map((m, i) => frame(m, pad(i), widest).scale));
+      widest = Math.min(...measured.map((m, i) => frame(m, pad(i), widest, stackSides).scale));
     }
-    return measured.map((m, i) => {
-      const view = frame(m, pad(i), widest);
+    const views = measured.map((m, i) => {
+      const view = frame(m, pad(i), widest, stackSides);
       return { ...view, scale: Math.min(view.scale, widest * MAX_CLOSE) };
     });
+    return { views, stackSides };
   }
 
   /** Each shot pulls the view towards itself, so an interrupted move stays smooth. */
@@ -170,7 +244,8 @@ export function createShots(
 
   return {
     plan(): ShotPlan {
-      return { views: prepare(), widest };
+      const res = prepare();
+      return { views: res.views, widest, stackSides: res.stackSides };
     },
     use(plan: ShotPlan): void {
       views = plan.views;

@@ -2,8 +2,8 @@
 import * as THREE from "three";
 import { bandsFor, createPalette } from "../shared/colors.js";
 import type { ColorInput, Palette, Vec3 } from "../shared/types.js";
-import type { KitContext } from "./context.js";
-import { resolvePosition, setMaterialOpacity } from "./drawable.js";
+import type { KitContext, StackMeta } from "./context.js";
+import { GONE, resolvePosition, setMaterialOpacity } from "./drawable.js";
 import type { BoxEdge, BoxHandle, BoxOptions } from "./types.js";
 
 export interface BoxHandleImpl extends BoxHandle {
@@ -28,10 +28,20 @@ function applyBands(
   side.color.set(bands.side);
 }
 
+function isTreeVisible(object: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = object;
+  while (cur) {
+    if (!cur.visible) return false;
+    cur = cur.parent;
+  }
+  return true;
+}
+
 export function buildBox(
   ctx: KitContext,
   options: BoxOptions,
   parent?: THREE.Object3D,
+  stackMeta?: StackMeta,
 ): BoxHandleImpl {
   const size: [number, number, number] = options.size ? [...options.size] : [1, 1, 1];
   const at: Vec3 = [...options.at];
@@ -79,7 +89,12 @@ export function buildBox(
   }
   ctx.addObject(mesh, parent);
   const id = ctx.nextId("box");
-  ctx.registerGeometry(id, "box", mesh);
+  ctx.registerGeometry(id, "box", mesh, undefined, {
+    stackId: stackMeta?.stackId,
+    stackIndex: stackMeta?.stackIndex,
+    baseColor: () => `#${frontMaterial.color.getHexString()}`,
+    isVisible: () => isTreeVisible(mesh) && frontMaterial.opacity > GONE,
+  });
   if (options.opacity !== undefined && options.opacity < 1) {
     for (const m of [
       topMaterial,
