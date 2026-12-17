@@ -2,6 +2,8 @@
 
 import re
 
+import pytest
+
 from studio.voice.align import TimedWrittenWord
 from studio.voice.captions import (
     build_cues,
@@ -189,3 +191,90 @@ def test_validate_cues_detects_violations():
 
 def test_empty_words_give_no_cues():
     assert build_cues([]) == []
+
+
+# --- onset timing policy ------------------------------------------------------------
+
+from studio.voice.captions import check_onset_timing  # noqa: E402
+
+
+def _cue(start: float, end: float, index: int = 1):
+    from studio.voice.captions import Cue
+
+    return Cue(index=index, start_s=start, end_s=end, lines=("hello world",))
+
+
+def test_onset_timing_accepts_on_time_and_slightly_early():
+    cues = [_cue(1.0, 2.0), _cue(3.0, 4.0, index=2)]
+    onsets = [1.0, 3.05]  # cue 1 exactly on onset; cue 2 0.05s early
+    assert check_onset_timing(cues, onsets) == []
+
+
+def test_onset_timing_flags_late_cue():
+    cues = [_cue(1.2, 2.0)]
+    onsets = [1.0]
+    violations = check_onset_timing(cues, onsets)
+    assert len(violations) == 1
+    assert "late" in violations[0]
+
+
+def test_onset_timing_flags_too_early_cue():
+    cues = [_cue(0.7, 2.0)]
+    onsets = [1.0]  # 0.3s early > 0.15s allowed
+    violations = check_onset_timing(cues, onsets)
+    assert len(violations) == 1
+    assert "too early" in violations[0]
+
+
+def test_onset_timing_flags_missing_onset():
+    cues = [_cue(5.0, 6.0)]
+    violations = check_onset_timing(cues, [1.0])
+    assert len(violations) == 1
+    assert "no onset" in violations[0]
+
+
+# --- onset policy: pull-back and previous-cue trim ---------------------------------
+
+import numpy as np  # noqa: E402
+
+from studio.voice.captions import enforce_onset_policy  # noqa: E402
+
+_RATE = 24000
+
+
+def _burst(start_s: float, duration_s: float, total_s: float, rate: int = _RATE):
+    pcm = np.zeros(int(total_s * rate), dtype="<i2")
+    first = int(start_s * rate)
+    last = min(len(pcm), int((start_s + duration_s) * rate))
+    t = np.arange(last - first) / rate
+    pcm[first:last] = (np.sin(2 * np.pi * 220 * t) * 8000).astype("<i2")
+    return pcm
+
+
+def test_enforce_onset_policy_pulls_late_cue_back_and_trims_previous():
+    # Word 1 audible 0.5-1.5, word 2 audible 2.5-3.5. Cue 2's aligned start
+    # (2.7) is late; cue 1's end overshoots to 2.6.
+    pcm = _burst(0.5, 1.0, 4.0)
+    second = _burst(2.5, 1.0, 4.0)
+    for i in range(int(2.5 * _RATE), len(second)):
+        pcm[i] = second[i]
+    from studio.voice.captions import Cue
+
+    cues = [
+        Cue(1, 0.5, 2.6, ("hello",)),
+        Cue(2, 2.7, 3.5, ("world",)),
+    ]
+    policy = enforce_onset_policy(cues, pcm, _RATE)
+    assert policy[1].start_s == pytest.approx(2.5, abs=0.03)  # pulled back, never late
+    assert policy[0].end_s == pytest.approx(2.5, abs=0.03)  # previous trimmed
+    assert policy[0].end_s <= policy[1].start_s + 1e-9  # no overlap
+
+
+def test_enforce_onset_policy_caps_earliness():
+    # Aligned start much earlier than the audible onset: capped at 0.15 s early.
+    pcm = _burst(2.0, 1.0, 4.0)
+    from studio.voice.captions import Cue
+
+    cues = [Cue(1, 1.7, 3.0, ("hello",))]
+    policy = enforce_onset_policy(cues, pcm, _RATE)
+    assert policy[0].start_s == pytest.approx(1.85, abs=0.03)

@@ -215,6 +215,38 @@ def energy_onsets(pcm: np.ndarray, sample_rate: int, *, frame_s: float = 0.01) -
     return onsets
 
 
+def energy_start_estimate(
+    pcm: np.ndarray,
+    sample_rate: int,
+    start_s: float,
+    *,
+    window_s: float = 0.8,
+    frame_s: float = 0.02,
+    rel_threshold: float = 0.12,
+    floor_rms: float = 200.0,
+) -> float | None:
+    """First frame at/after ``start_s`` (within ``window_s``) whose RMS exceeds
+    ``max(rel_threshold * peak, floor_rms)``.
+
+    More forgiving than :func:`energy_onsets` for soft speech starts: it needs
+    any loud frame, not a rising edge across a quiet frame, so it finds the
+    beginning of a segment even when the first word starts gently. Still a
+    heuristic, not ground truth.
+    """
+    if len(pcm) == 0:
+        return None
+    rms = frame_rms(pcm, frame_s, sample_rate)
+    if len(rms) == 0:
+        return None
+    threshold = max(rel_threshold * float(rms.max()), floor_rms)
+    first_frame = int(start_s / frame_s)
+    last_frame = min(len(rms), int((start_s + window_s) / frame_s) + 1)
+    for index in range(max(0, first_frame), last_frame):
+        if rms[index] >= threshold:
+            return index * frame_s
+    return None
+
+
 def nearest_onset(onsets: list[float], target_s: float, *, window_s: float = 0.4) -> float | None:
     """Closest onset within ``window_s`` of ``target_s``, or None."""
     best: float | None = None
@@ -225,3 +257,38 @@ def nearest_onset(onsets: list[float], target_s: float, *, window_s: float = 0.4
             best_distance = distance
             best = onset
     return best
+
+
+def local_onset_estimate(
+    pcm: np.ndarray,
+    sample_rate: int,
+    target_s: float,
+    *,
+    window_s: float = 0.45,
+    frame_s: float = 0.02,
+    back_s: float = 0.25,
+) -> float | None:
+    """Audible onset of the word that starts near ``target_s``, or None.
+
+    Looks for the first rising edge (a frame reaching a LOCAL peak-relative
+    threshold after a quieter frame) in ``[target_s - back_s, target_s +
+    window_s]``. The backward tolerance covers the recogniser's per-word
+    lateness (up to ~0.25 s) without reaching into the previous word (whose
+    onset is normally further back); the threshold is local, so quiet words
+    stay detectable (unlike :func:`energy_onsets`, which uses 25% of the
+    whole-file peak). With no local edge in the range, returns None: there is
+    nothing to be late against. Heuristic, not ground truth.
+    """
+    rms = frame_rms(pcm, frame_s, sample_rate)
+    if len(rms) == 0:
+        return None
+    lo = max(1, int((target_s - back_s) / frame_s))
+    hi = min(len(rms), int((target_s + window_s) / frame_s) + 1)
+    if hi <= lo:
+        return None
+    local_peak = float(rms[lo:hi].max())
+    threshold = max(0.18 * local_peak, 150.0)
+    for index in range(lo, hi):
+        if rms[index] >= threshold and rms[index - 1] < threshold / 2:
+            return index * frame_s
+    return None

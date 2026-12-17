@@ -35,6 +35,8 @@ class VoiceProfile:
     sample_rate: int = audio.DEFAULT_SAMPLE_RATE
     #: Silence inserted between segments (seconds).
     pause_s: float = 0.3
+    #: Speaking rate sent to the endpoint (observed honoured by kokoro-82m).
+    speed: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -91,7 +93,11 @@ async def synthesize_text(
     """Synthesize one text; returns (int16 mono PCM, generation seconds)."""
     started = time.perf_counter()
     wav_bytes = await client.speech(
-        model=profile.model, voice=profile.voice, input=text, response_format="wav"
+        model=profile.model,
+        voice=profile.voice,
+        input=text,
+        response_format="wav",
+        speed=profile.speed if profile.speed != 1.0 else None,
     )
     elapsed = time.perf_counter() - started
     pcm = await asyncio.to_thread(audio.decode_pcm_bytes, wav_bytes, profile.sample_rate)

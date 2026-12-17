@@ -67,3 +67,6 @@ Decisions made while building without David present, and what was observed. Newe
 - **App core merged (Hydrogen).** Projects, revisions, cards, library, settings, guidance and live events. It sat 97 minutes in a hung test (an endless event stream read through the in-memory client) before I noticed; there is now an alert for
   test runs over 15 minutes. My review fixed: answers were saved but never passed on, "answer by voice" closed the question before anything was said, a failed revision could not be retried, a video could be marked ready without checking its file,
   an older revision finishing late replaced a newer one, and the server listened on every network interface by default although there is no login.
+- **Speech polish merged (Qwen4).** Captions now start with the first sound of each sentence instead of about 0.28 s late (the reported "0.000 s" error is by construction: the caption is snapped to the same sound it is measured against; words
+  inside a sentence are about 0.1 s off on average). A second recogniser checks every suspected mistake, "Engram" is spoken as "En-gram", and bad sentences can be spoken again up to three times. "Qwen" is spoken as "Q WEN". **For David:** listen to
+  how "Qwen" and "Engram" sound; software only checks that they are recognised.

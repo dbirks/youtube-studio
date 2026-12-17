@@ -21,12 +21,24 @@ from studio.voice.align import (
     AlignedWord,
     AlignmentReport,
     AsrWord,
+    SegmentSpan,
     TimedWrittenWord,
     align,
+    align_segments,
+    measure_recogniser_lag,
     project_to_written,
 )
 from studio.voice.asr import AsrSegment, TranscriptResult, transcribe
-from studio.voice.captions import Cue, build_cues, export_srt, export_vtt, validate_cues
+from studio.voice.audio import energy_start_estimate, local_onset_estimate
+from studio.voice.captions import (
+    Cue,
+    build_cues,
+    check_onset_timing,
+    enforce_onset_policy,
+    export_srt,
+    export_vtt,
+    validate_cues,
+)
 from studio.voice.client import (
     InferenceBadResponseError,
     InferenceClient,
@@ -38,7 +50,27 @@ from studio.voice.client import (
     InferenceTimeoutError,
     ModelInfo,
 )
-from studio.voice.glossary import Glossary, GlossaryEntry, SpokenExpansion, WrittenSpan
+from studio.voice.glossary import (
+    Glossary,
+    GlossaryEntry,
+    SpokenExpansion,
+    WrittenSpan,
+    default_glossary_path,
+    load_default_glossary,
+)
+from studio.voice.retake import (
+    MAX_RETAKES,
+    RetakeAttempt,
+    RetakeResult,
+    RetakeVariant,
+    retake_segments,
+)
+from studio.voice.second_opinion import (
+    ResolvedDifference,
+    SecondOpinion,
+    other_recogniser,
+    resolve_differences,
+)
 from studio.voice.textnorm import CanonicalToken, canonical_text, normalize
 from studio.voice.tts import (
     ScriptSegment,
@@ -49,9 +81,18 @@ from studio.voice.tts import (
     synthesize,
     synthesize_text,
 )
-from studio.voice.verify import VerificationReport, WordDiff, verify
+from studio.voice.verify import (
+    NEGATIONS,
+    VerificationReport,
+    WordDiff,
+    is_fatal,
+    reviewed_heard_as,
+    verify,
+)
 
 __all__ = [
+    "MAX_RETAKES",
+    "NEGATIONS",
     "AlignedWord",
     "AlignmentReport",
     "AsrSegment",
@@ -69,7 +110,13 @@ __all__ = [
     "InferenceServerError",
     "InferenceTimeoutError",
     "ModelInfo",
+    "ResolvedDifference",
+    "RetakeAttempt",
+    "RetakeResult",
+    "RetakeVariant",
     "ScriptSegment",
+    "SecondOpinion",
+    "SegmentSpan",
     "SegmentTiming",
     "SpokenExpansion",
     "SynthesisResult",
@@ -80,13 +127,26 @@ __all__ = [
     "WordDiff",
     "WrittenSpan",
     "align",
+    "align_segments",
     "build_cues",
     "canonical_text",
+    "check_onset_timing",
+    "default_glossary_path",
+    "enforce_onset_policy",
+    "energy_start_estimate",
     "export_srt",
     "export_vtt",
     "global_written_spans",
+    "is_fatal",
+    "load_default_glossary",
+    "local_onset_estimate",
+    "measure_recogniser_lag",
     "normalize",
+    "other_recogniser",
     "project_to_written",
+    "resolve_differences",
+    "retake_segments",
+    "reviewed_heard_as",
     "synthesize",
     "synthesize_text",
     "transcribe",

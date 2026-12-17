@@ -14,8 +14,10 @@ written phrase wins at each position.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -23,6 +25,12 @@ class GlossaryEntry:
     written: str
     spoken: str
     note: str = ""
+    #: Reviewed spellings the ASR recognisers commonly hear this term as.
+    #: A difference matching one of these is a warning (the term was said,
+    #: but the ASR prefers a different writing), never a silent pass. E.g.
+    #: "Engram" heard as "n-gram" is warn because the two terms mean
+    #: different things in our videos.
+    heard_as: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -66,6 +74,14 @@ class Glossary:
     @classmethod
     def from_pairs(cls, pairs: list[tuple[str, str]]) -> Glossary:
         return cls([GlossaryEntry(written=w, spoken=s) for w, s in pairs])
+
+    def entry_for_written(self, written: str) -> GlossaryEntry | None:
+        """Exact (case-insensitive) lookup of an entry by written form."""
+        key = written.strip().lower()
+        for entry in self._entries:
+            if entry.written.strip().lower() == key:
+                return entry
+        return None
 
     @property
     def entries(self) -> list[GlossaryEntry]:
@@ -150,3 +166,37 @@ def spoken_from_written(written_text: str, glossary: Glossary | None) -> str:
     if glossary is None:
         return written_text
     return glossary.expand(written_text).spoken_text
+
+
+#: Default glossary shipped with the module (package data).
+DEFAULT_GLOSSARY_FILENAME = "default_glossary.json"
+
+
+def default_glossary_path() -> Path:
+    return Path(__file__).resolve().parent / DEFAULT_GLOSSARY_FILENAME
+
+
+def load_default_glossary(path: str | Path | None = None) -> Glossary:
+    """Load the default glossary JSON (see ``default_glossary.json``).
+
+    Schema: ``{"version": int, "updated": str, "entries": [{"written",
+    "spoken", "note"?, "heard_as"?}, ...]}``. Unknown keys are ignored; a
+    missing ``written``/``spoken`` is an error (a silent skip would produce
+    unexpanded terms).
+    """
+    data = json.loads(Path(path or default_glossary_path()).read_text())
+    entries: list[GlossaryEntry] = []
+    for item in data.get("entries", []):
+        written = item.get("written")
+        spoken = item.get("spoken")
+        if not written or not spoken:
+            raise ValueError(f"glossary entry needs written and spoken: {item!r}")
+        entries.append(
+            GlossaryEntry(
+                written=written,
+                spoken=spoken,
+                note=item.get("note", ""),
+                heard_as=tuple(item.get("heard_as") or ()),
+            )
+        )
+    return Glossary(entries)

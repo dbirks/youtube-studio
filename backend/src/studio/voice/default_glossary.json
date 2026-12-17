@@ -1,0 +1,26 @@
+{
+ "version": 2,
+ "updated": "2026-12-16",
+ "note": "Default written -> spoken pronunciation overrides. Spellings chosen by the live glossary lab (3 sentences x 4 Kokoro voices, each candidate scored by qwen3-asr-1-7b and nemotron-3-5-asr-0-6b; full table in docs/research/2026-12-16-spike-d-voice.md, section 'Word check and caption timing'). heard_as lists reviewed spellings the recognisers write for this term: a difference matching one is a warning, never a silent pass (and never a failure unless fatal).",
+ "entries": [
+  {"written": "Engram", "spoken": "En-gram", "note": "Avoids the ASR's 'Ingram' preference. heard_as 'n-gram' is a warning because the two terms mean different things in our videos.", "heard_as": ["n-gram", "Ingram"]},
+  {"written": "PLE", "spoken": "P L E"},
+  {"written": "KV", "spoken": "K V", "note": "Spelled out; both recognisers normalise back to 'kv', so no heard_as needed."},
+  {"written": "FP8", "spoken": "F P eight", "note": "qwen3-asr perfect; nemotron-0.6b mishears ('FPH') - word check uses qwen3-asr."},
+  {"written": "INT4", "spoken": "I N T four", "note": "qwen3-asr perfect; nemotron-0.6b unreliable."},
+  {"written": "MoE", "spoken": "M O E"},
+  {"written": "GPU", "spoken": "G P U"},
+  {"written": "CPU", "spoken": "C P U"},
+  {"written": "SSD", "spoken": "S S D"},
+  {"written": "RAM", "spoken": "ram", "note": "Spoken as the word 'ram': 8/8 runs vs 7/8 for spelled-out letters."},
+  {"written": "API", "spoken": "A P I"},
+  {"written": "LLM", "spoken": "L L M"},
+  {"written": "TTS", "spoken": "T T S"},
+  {"written": "GB", "spoken": "G B", "note": "Measured 8/8 vs 4/8 for 'gigabytes' on this endpoint."},
+  {"written": "KB", "spoken": "kilobytes", "note": "Tied 8/8 with 'K B'; kept the earlier candidate (documented tie-break)."},
+  {"written": "MB", "spoken": "M B", "note": "Measured 8/8 vs 4/8 for 'megabytes' on this endpoint."},
+  {"written": "Qwen", "spoken": "Q WEN", "note": "No spelling was heard as 'qwen' by BOTH recognisers: 'Q WEN' is perfect on qwen3-asr; nemotron-0.6b writes 'QWN'. Reviewed heard_as below.", "heard_as": ["QN", "QWN", "Q Wen"]},
+  {"written": "DeepSeek", "spoken": "DeepSeek", "note": "qwen3-asr perfect; nemotron-0.6b writes 'Deep Seek' (reviewed).", "heard_as": ["Deep Seek"]},
+  {"written": "n-gram", "spoken": "n gram", "note": "Spaced form measured 8/8 vs 4/8 for hyphenated on this endpoint."}
+ ]
+}

@@ -203,14 +203,21 @@ class InferenceClient:
         voice: str,
         input: str,
         response_format: str = "wav",
+        speed: float | None = None,
     ) -> bytes:
-        """POST /audio/speech; returns the raw audio bytes."""
-        payload = {
+        """POST /audio/speech; returns the raw audio bytes.
+
+        ``speed`` (when the model honours it; observed for kokoro-82m on the
+        development endpoint) scales the speaking rate.
+        """
+        payload: dict[str, Any] = {
             "model": model,
             "voice": voice,
             "input": input,
             "response_format": response_format,
         }
+        if speed is not None:
+            payload["speed"] = speed
         response = await self._request("POST", "/audio/speech", json=payload)
         if not response.content:
             raise InferenceBadResponseError("audio/speech returned an empty body")

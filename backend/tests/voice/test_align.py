@@ -150,3 +150,119 @@ def test_project_to_written_with_merged_spoken_tokens():
     assert projected[1].start_s == projected[2].start_s == projected[3].start_s == 0.3
     assert projected[1].end_s == projected[2].end_s == projected[3].end_s == 0.8
     assert projected[4].start_s == 0.9
+
+
+# --- segment-aware alignment ---------------------------------------------------
+
+import pytest  # noqa: E402
+
+from studio.voice.align import (  # noqa: E402
+    SegmentSpan,
+    align_segments,
+    measure_recogniser_lag,
+)
+from studio.voice.asr import AsrWord  # noqa: E402
+
+# Two segments: s1 = "the cat sat" (0.0-1.7s), pause, s2 = "on the mat" (2.0-3.7s).
+# ASR word times have clear gaps and the recogniser's usual ~0.2s lateness on
+# s1; s2 words start at their true onsets.
+SEG_EXPECTED = [
+    ("the cat sat", SegmentSpan("s1", 0.0, 1.7)),
+    ("on the mat", SegmentSpan("s2", 2.0, 3.7)),
+]
+SEG_ASR = [
+    ("the", 0.20, 0.30),
+    ("cat", 0.60, 0.85),
+    ("sat", 1.00, 1.20),
+    ("on", 2.20, 2.40),
+    ("the", 2.60, 2.75),
+    ("mat", 2.90, 3.20),
+]
+SEG_ONSETS = [0.20, 0.60, 1.00, 2.20, 2.60, 2.90]
+
+
+def _seg_asr():
+    from studio.voice.align import AsrWord
+
+    return [AsrWord(text=t, start_s=s, end_s=e) for t, s, e in SEG_ASR]
+
+
+def test_align_segments_matches_within_own_range():
+    report = align_segments(SEG_EXPECTED, _seg_asr(), duration_s=4.0)
+    assert report.expected_tokens == 6
+    assert report.matched_tokens == 6
+    # Each word took the ASR time of its own segment's word.
+    assert (report.words[0].start_s, report.words[0].end_s) == (0.20, 0.30)
+    assert (report.words[3].start_s, report.words[3].end_s) == (2.20, 2.40)
+    assert report.first_word_indices == [0, 3]
+    assert report.monotonic and report.within_audio
+
+
+def test_align_segments_snaps_first_word_to_onset():
+    # Energy onsets slightly before the ASR starts: first words snap to them.
+    onsets = [0.15, 0.60, 1.00, 2.15, 2.60, 2.90]
+    report = align_segments(SEG_EXPECTED, _seg_asr(), duration_s=4.0, onsets=onsets)
+    assert report.words[0].start_s == 0.15
+    assert report.words[3].start_s == 2.15  # s2's first word snapped too
+    # The second word of s1 keeps its ASR time (no lag correction given).
+    assert report.words[1].start_s == 0.60
+
+
+def test_align_segments_lag_correction_moves_other_words_only():
+    report = align_segments(
+        SEG_EXPECTED,
+        _seg_asr(),
+        duration_s=4.0,
+        onsets=SEG_ONSETS,
+        lag_correction_s=0.15,
+    )
+    # First words: snapped to onset, not corrected.
+    assert report.words[0].start_s == 0.20
+    assert report.words[3].start_s == 2.20
+    # Other matched words: shifted earlier by the correction.
+    assert report.words[1].start_s == pytest.approx(0.60 - 0.15)
+    assert report.words[4].start_s == pytest.approx(2.60 - 0.15)
+    assert report.monotonic and not report.clamped
+
+
+def test_align_segments_interpolation_stays_inside_segment():
+    # s1's middle word is missing from ASR: it interpolates between s1's
+    # matched neighbours, never crossing into the pause or s2.
+    asr = [w for w in _seg_asr() if w.text != "cat"]
+    report = align_segments(SEG_EXPECTED, asr, duration_s=4.0)
+    cat = report.words[1]
+    assert cat.interpolated
+    assert 0.30 <= cat.start_s <= cat.end_s <= 1.00
+
+
+def test_align_segments_no_asr_words_spreads_per_segment():
+    report = align_segments(SEG_EXPECTED, [], duration_s=4.0)
+    assert report.matched_tokens == 0
+    assert len(report.words) == 6
+    # All words inside their segment's range.
+    for word in report.words[:3]:
+        assert 0.0 <= word.start_s <= word.end_s <= 1.7
+    for word in report.words[3:]:
+        assert 2.0 <= word.start_s <= word.end_s <= 3.7
+
+
+def test_measure_recogniser_lag_excludes_segment_firsts():
+    report = align_segments(SEG_EXPECTED, _seg_asr(), duration_s=4.0, onsets=SEG_ONSETS)
+    lags = measure_recogniser_lag(report, SEG_ONSETS)
+    # Only non-first matched words count: 4 words, onsets exactly on time.
+    assert len(lags) == 4
+    assert all(abs(lag) < 1e-9 for lag in lags)
+
+
+def test_two_separate_unheard_runs_each_fill_their_own_gap() -> None:
+    heard = [
+        AsrWord(word="one", start_s=0.0, end_s=1.0),
+        AsrWord(word="table", start_s=2.0, end_s=3.0),
+        AsrWord(word="row", start_s=4.0, end_s=5.0),
+    ]
+    report = align_segments(
+        [("one big table missing row", SegmentSpan("s", 0.0, 5.0))], heard, duration_s=5.0
+    )
+    times = [(w.start_s, w.end_s) for w in report.words]
+    assert times[1] == (1.0, 2.0)
+    assert times[3] == (3.0, 4.0)

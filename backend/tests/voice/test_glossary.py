@@ -63,3 +63,90 @@ def test_longest_phrase_wins():
     glossary = Glossary.from_pairs([("KV", "K V"), ("KV cache", "Kay Vee cache")])
     expansion = glossary.expand("The KV cache works.")
     assert expansion.spoken_text == "The Kay Vee cache works."
+
+
+# --- default glossary ------------------------------------------------------------
+
+from studio.voice.glossary import (  # noqa: E402
+    default_glossary_path,
+    load_default_glossary,
+)
+
+
+def test_default_glossary_loads_with_all_required_terms():
+    glossary = load_default_glossary()
+    written = {entry.written for entry in glossary.entries}
+    required = {
+        "Engram",
+        "PLE",
+        "KV",
+        "FP8",
+        "INT4",
+        "MoE",
+        "GPU",
+        "CPU",
+        "SSD",
+        "RAM",
+        "API",
+        "LLM",
+        "TTS",
+        "GB",
+        "KB",
+        "MB",
+        "Qwen",
+        "DeepSeek",
+        "n-gram",
+    }
+    assert required <= written
+
+
+def test_default_glossary_engram_heard_as_ngram_is_reviewed():
+    glossary = load_default_glossary()
+    entry = glossary.entry_for_written("Engram")
+    assert entry is not None
+    assert entry.spoken == "En-gram"
+    assert "n-gram" in entry.heard_as
+
+
+def test_default_glossary_expansion_works():
+    glossary = load_default_glossary()
+    expansion = glossary.expand("The Engram and the KV cache and the PLE.")
+    assert "En-gram" in expansion.spoken_text
+    assert "K V" in expansion.spoken_text
+    assert "P L E" in expansion.spoken_text
+
+
+def test_load_default_glossary_custom_path(tmp_path):
+    import json
+
+    path = tmp_path / "g.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "entries": [
+                    {"written": "Foo", "spoken": "F O O", "heard_as": ["fo"], "note": "test"},
+                ],
+            }
+        )
+    )
+    glossary = load_default_glossary(path)
+    entry = glossary.entry_for_written("foo")
+    assert entry.spoken == "F O O"
+    assert entry.heard_as == ("fo",)
+    assert entry.note == "test"
+
+
+def test_load_default_glossary_rejects_incomplete_entry(tmp_path):
+    import json
+
+    import pytest
+
+    path = tmp_path / "g.json"
+    path.write_text(json.dumps({"entries": [{"written": "Foo"}]}))
+    with pytest.raises(ValueError):
+        load_default_glossary(path)
+
+
+def test_default_glossary_path_is_shipped():
+    assert default_glossary_path().exists()

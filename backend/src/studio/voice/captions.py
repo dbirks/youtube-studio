@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from studio.voice import audio
 from studio.voice.align import TimedWrittenWord
 
 MAX_WORDS_PER_CUE = 7
@@ -21,6 +22,9 @@ MIN_WORDS_PER_CUE = 2
 MAX_CHARS_PER_LINE = 32
 MAX_LINES_PER_CUE = 2
 MIN_CUE_DURATION_S = 0.8
+#: A caption may appear at most this many seconds early, and never late
+#: (relative to the energy onset of its first word's segment position).
+MAX_CUE_EARLY_S = 0.15
 
 #: Words that prefer to start a new cue rather than end one.
 #: Words that prefer to start a new cue rather than end one (clause edges).
@@ -248,6 +252,86 @@ def build_cues(
             extra += (f"more than {max_words} words",)
         result.append(Cue(cue.index, cue.start_s, cue.end_s, cue.lines, extra))
     return result
+
+
+def enforce_onset_policy(
+    cues: list[Cue],
+    pcm,
+    sample_rate: int,
+    *,
+    max_early_s: float = MAX_CUE_EARLY_S,
+    window_s: float = 0.45,
+    min_previous_s: float = 0.3,
+) -> list[Cue]:
+    """Apply the caption timing policy: at most ``max_early_s`` early, never late.
+
+    For each cue, the audible local onset of its first word is estimated from
+    the audio (``audio.local_onset_estimate``). If the alignment placed the
+    cue after that onset, the cue is pulled back to it (captions never appear
+    late); earliness is capped at ``max_early_s``. ASR word-end times often
+    overshoot into the next word, so when a cue is pulled back before the
+    previous cue's end, the previous cue is trimmed to the new boundary (never
+    below ``min_previous_s`` long). Cues without a detectable local onset keep
+    their aligned start.
+    """
+    result: list[Cue] = []
+    for cue in cues:
+        start = cue.start_s
+        onset = audio.local_onset_estimate(pcm, sample_rate, start, window_s=window_s)
+        if onset is not None:
+            if start > onset:
+                start = onset  # never late
+            if onset - start > max_early_s:
+                start = onset - max_early_s  # cap earliness
+        if result and start < result[-1].end_s:
+            previous = result[-1]
+            trimmed_end = max(start, previous.start_s + min_previous_s)
+            result[-1] = Cue(
+                previous.index, previous.start_s, trimmed_end, previous.lines, previous.warnings
+            )
+            start = max(start, trimmed_end)
+        end = max(cue.end_s, start)
+        result.append(Cue(cue.index, start, end, cue.lines, cue.warnings))
+    return result
+
+
+def check_onset_timing(
+    cues: list[Cue],
+    onsets: list[float],
+    *,
+    max_early_s: float = MAX_CUE_EARLY_S,
+    window_s: float = 0.4,
+) -> list[str]:
+    """Check cues against audio energy onsets: at most ``max_early_s`` early,
+    never late. Returns a list of violations (empty means compliant).
+
+    Energy onsets are a heuristic, not ground truth; this checks the caption
+    policy (never appear after the speech starts, never more than
+    ``max_early_s`` before) against the best available estimate of it.
+    """
+    violations: list[str] = []
+    for cue in cues:
+        best: float | None = None
+        best_distance = window_s
+        for onset in onsets:
+            distance = abs(onset - cue.start_s)
+            if distance <= best_distance:
+                best_distance = distance
+                best = onset
+        if best is None:
+            violations.append(
+                f"cue {cue.index}: no onset within {window_s}s of start {cue.start_s:.3f}s"
+            )
+            continue
+        if cue.start_s > best + 1e-9:
+            violations.append(
+                f"cue {cue.index}: starts {cue.start_s - best:.3f}s after onset (late)"
+            )
+        elif best - cue.start_s > max_early_s + 1e-9:
+            violations.append(
+                f"cue {cue.index}: starts {best - cue.start_s:.3f}s before onset (too early)"
+            )
+    return violations
 
 
 def _timestamp(seconds: float, *, vtt: bool) -> str:

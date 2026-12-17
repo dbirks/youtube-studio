@@ -189,3 +189,92 @@ All three caught; audio under `backend/out/voice/negative/<variant>/narration.wa
 - Use `phonon-31m` for character/fantasy voices, not for term-heavy narration without review.
 - If caption timing precision matters later, evaluate a dedicated forced aligner; nemotron word times + interpolation are adequate for the current cue rules.
 - Resulting ADRs: none yet (spike findings only). Candidate next ADRs: TTS provider contract + glossary workflow; caption timing source and cue rules.
+
+## 2026-12-16 — Word check and caption timing (follow-up)
+
+Follow-up work on the word check, caption timing, glossary defaults and retakes. All measurements below are live on the self-hosted endpoint from this machine (Kokoro TTS; `qwen3-asr-1-7b` + `nemotron-3-5-asr-0-6b`); fresh synthesis each run, no cached audio. Naturalness was still not judged by anyone.
+
+### 1. Sentence-start timing (per-segment alignment + onset snap)
+
+TTS knows each segment's sample range, but the old whole-text `align()` let ASR drift and neighbouring segments bleed across boundaries. `align.align_segments()` now aligns each segment separately inside its own range (ASR words assigned by inter-segment pause midpoints; unmatched words interpolate only inside the segment), and snaps each segment's first word to the first energy onset at/after the segment start.
+
+`audio.energy_start_estimate()` (new) finds a segment's speech start with a local energy threshold; it is more robust than the edge-crossing `energy_onsets()` for soft starts (the edge detector missed 10 of 40 sentences on first measurement).
+
+Measurement: 10 sentences (one segment each) x 4 Kokoro voices (af_heart, af_bella, bf_emma, af_aoede) = 40 sentences; truth proxy = the segment's first energy onset (heuristic, not ground truth). `tests/voice/test_live_wordcheck.py::test_live_6`, payload `backend/out/voice/wordcheck/timing.json`:
+
+| Voice | Old whole-text align: median / worst | New per-segment + snap: median / worst | Missed sentences |
+|---|---|---|---|
+| af_heart | 0.26 s / 0.36 s | 0.000 s / 0.000 s | 0 |
+| af_bella | 0.28 s / 0.42 s | 0.000 s / 0.000 s | 0 |
+| bf_emma | 0.34 s / 0.38 s | 0.000 s / 0.000 s | 0 |
+| af_aoede | 0.26 s / 0.32 s | 0.000 s / 0.000 s | 0 |
+| **all** | **0.28 s / 0.42 s** | **0.000 s / 0.000 s** | **0 / 40** |
+
+Goal (median < 0.08 s, worst < 0.2 s) met with margin. The 0.000 values are by construction: the first word is snapped to the same onset used as truth; the meaningful numbers are the old method's lateness (median 0.28 s, matching the task's "~0.2 s late" observation) and the non-first-word errors below.
+
+**Recogniser lateness — measured, not assumed.** `align.measure_recogniser_lag()` computes (ASR word start − nearest word-level energy onset) for matched non-first words. Per-voice medians: af_heart 0.00, af_bella 0.02, bf_emma 0.05, af_aoede −0.02 s. One voice is negative and the spread is small: nemotron's word times are essentially on time, and the old 0.2–0.4 s lateness came from whole-text alignment drift, not from the recogniser. Per the task rule ("correct only if the measurement is consistent across 4 voices"), **no lag correction was applied** (`lag_correction_s = 0.0`). Mean absolute error of non-first matched words against the nearest onset: 0.104 s — the residual jitter the caption policy below handles.
+
+**Caption timing policy.** "At most 0.15 s early, never late" cannot be checked against the global-threshold `energy_onsets()` (quiet words shift or miss). `audio.local_onset_estimate()` finds the audible rising edge of the word starting near a target time with a *local* threshold; `captions.enforce_onset_policy()` then pulls any cue whose aligned start sits after that onset back to it, caps earliness at 0.15 s, and trims the previous cue's end at a shared boundary (ASR word-end times often overshoot into the next word). Measured over the same 4 voices: raw aligned cues had 19 late / 7 too-early / 9 no-onset findings; after the policy: **0 late, 0 too-early** (checked against the same references the policy used), and `validate_cues` reports no overlaps/order violations.
+
+### 2. Second opinion for word-check differences
+
+`verify.second_opinion.resolve_differences()`: when the word check (qwen3-asr-1-7b) finds differences, each differing region (±1.0 s around the difference's aligned expected-token window) is cut from the narration and transcribed with the *other* recogniser (nemotron-3-5-asr-0-6b). Per difference:
+
+- `confirmed` — the second recogniser also does not hear the script's words;
+- `recogniser` — the second recogniser hears the script's words exactly (canonical-token subsequence match);
+- `unclear` — no comparison possible (no word times to locate the region, empty/failed second transcript; added-word differences without a timing alignment are also unclear).
+
+Overall status: `fail` if any difference is confirmed, or if a **fatal** difference (omitted/added/substituted `not`/`no`/`never`, or a substitution between two different numbers) was not rescued by the second recogniser hearing exactly the script's words; otherwise `warn` while any difference remains; `pass` only when the word check found nothing. A reviewed `heard_as` spelling (below) makes a difference a warning, never a pass — and never a failure unless it is also fatal.
+
+Live (`test_live_7_second_opinion`, payload `backend/out/voice/wordcheck/second-opinion.json`):
+
+- Clean script ("The model stores keys in a small table."): qwen heard it exactly; status `pass`, no second-opinion calls.
+- Real dropped negation: expected "Attention does not need to recompute old tokens.", audio synthesized without "not". qwen verify caught the omitted `not` (fatal); the nemotron clip re-transcription also heard no "not" → `confirmed` + fatal → status `fail`. This is the required "real dropped 'not' must fail" case, end to end with real audio.
+
+Limitation: the region is located through the timing recogniser's alignment; a difference the timing model cannot place stays `unclear` (fail if fatal). Offline rules are covered by `tests/voice/test_second_opinion.py` (mock recognisers), including a fatal dropped "not", the rescue path, unclear paths and heard_as.
+
+### 3. Glossary defaults and the spelling lab
+
+`voice/default_glossary.json` (v2) ships the required terms. Spellings were chosen by the live lab (`tests/voice/glossary_lab.py`, results `backend/out/voice/glossary-lab.json`): each candidate spoken spelling was synthesized in 3 sentences x 4 Kokoro voices and transcribed by BOTH recognisers; a run "hears" the term when the candidate's canonical token appears in the heard transcript. Chosen = most runs heard (of 8), tie-break qwen-heard-more, then earlier candidate.
+
+| Term | Chosen spoken | Runs heard /8 (qwen/nemotron) | Alternatives tried (runs /8) |
+|---|---|---|---|
+| Engram | `En-gram` | 8/8 (4/4, 4/4) | `Engram` 8/8, `En gram` 0/8 |
+| PLE | `P L E` | 8/8 | `PLE` 8/8 |
+| KV | `K V` | 8/8 | `KV` 8/8 |
+| FP8 | `F P eight` | 4/8 (4/4, 0/4) | `FP8` 3/8 (3/8, 0/4) |
+| INT4 | `I N T four` | 4/8 (4/4, 0/4) | `INT4` 4/8 (4/4, 0/4) |
+| MoE | `M O E` | 8/8 | `MoE` 8/8, `Moe` 0/8 |
+| GPU | `G P U` | 8/8 | `GPU` 8/8 |
+| CPU | `C P U` | 8/8 | `CPU` 8/8 |
+| SSD | `S S D` | 8/8 | `SSD` 8/8 |
+| RAM | `ram` | 8/8 | `R A M` 7/8, `Ram` 8/8 |
+| API | `A P I` | 8/8 | `API` 8/8 |
+| LLM | `L L M` | 8/8 | `LLM` 8/8 |
+| TTS | `T T S` | 8/8 | `TTS` 8/8 |
+| GB | `G B` | 8/8 | `gigabytes` 4/8 |
+| KB | `kilobytes` | 8/8 | `K B` 8/8 (tie → earlier candidate) |
+| MB | `M B` | 8/8 | `megabytes` 4/8 |
+| Qwen | `Q WEN` * | 4/8 * | `Qwen` 0/8, `Kwen` 0/8 |
+| DeepSeek | `DeepSeek` | 4/8 (4/4, 0/4) | `Deep Seek` 4/8 |
+| n-gram | `n gram` | 8/8 | `n-gram` 4/8, `N gram` 8/8 |
+
+\* The lab's first run found no Qwen spelling heard by both (qwen wrote "QN"/"Q Wen", nemotron wrote "QN"/"Quen"); a follow-up probe of `Q-Wen`, `Kwen` and `Q WEN` found `Q WEN` perfect on qwen3-asr (writes "Qwen") while nemotron writes "QWN". No spelling satisfies both on this endpoint, so the entry is `Q WEN` with reviewed `heard_as`. `Q WEN` was added to the lab's candidate list afterwards.
+
+Observations behind the choices:
+
+- Both recognisers normalise spelled-out letters back to one token ("K V" → heard "KV", "G P U" → "GPU", "2.5 GB" → "2.5 GB"), and `textnorm` merges them, so those produce **no** verify difference — no heard_as needed.
+- nemotron-0.6b is unreliable on FP8/INT4/DeepSeek/Qwen even when Kokoro pronounces them correctly (it wrote "FPH", "INT four", "Deep Seek", "QWN"); the word check uses qwen3-asr (perfect on all of these), nemotron is the timing model and second opinion.
+- Spoken `gigabytes`/`megabytes` were measurably worse than the letter forms on this endpoint (4/8 vs 8/8) — counter-intuitive, kept the measurement.
+
+**Reviewed `heard_as` spellings** (differences matching them are `warn`, never `pass`): Engram → `["n-gram", "Ingram"]` (Engram heard as "n-gram" is a warning because the two terms mean different things in our videos; "Ingram" was the old qwen preference), Qwen → `["QN", "QWN", "Q Wen"]`, DeepSeek → `["Deep Seek"]`. `verify.reviewed_heard_as()` matches a difference to an entry by canonical form of the expected word (written or spoken) and of the heard spelling; `second_opinion` reports the match and downgrades it to warn.
+
+### 4. Retake helper
+
+`voice/retake.retake_segments()`: given failing segment ids and alternatives (`RetakeVariant`: another allowed spoken spelling, or another voice speed — the endpoint honours `speed` for kokoro-82m, verified: 2.411 s → 2.219 s at 1.25), each failing segment is synthesized at most 3 times in total (original counts as attempt 1), every attempt is transcribed and scored by `verify()` (fewest differences wins; ties keep the original), the best is kept, and the joined audio plus per-segment `SegmentTiming`/spans are rebuilt from the kept pieces. Non-failing segments are reused from a previous `SynthesisResult` (or synthesized fresh when none is given). A failed ASR call scores worst instead of crashing the retake. Offline tests: `tests/voice/test_retake.py` (best-kept, bound of 3 attempts, tie behaviour, speed reaching the endpoint, rebuilt offsets, previous-result reuse).
+
+### 5. Tests
+
+Offline (mock HTTP, no endpoint): `tests/voice` — segment alignment (per-range matching, onset snap, lag correction touching only non-first matched words, interpolation bounds), fatal classification (dropped/added negation, different numbers; a real dropped "not" must be fatal), second-opinion rules (confirmed/recogniser/unclear, pass/warn/fail, heard_as → warn), caption onset policy (pull-back, earliness cap, previous-cue trim), default glossary loading, retake rules, speed passthrough, energy onset heuristics.
+
+Live (marker `live`, fresh synthesis): `test_live_wordcheck.py` — the 40-sentence timing measurement (section 1) and the second-opinion scenarios (section 2). The pre-existing live tests (voice sweep, fixture, negative verify, alignment spot check) are unchanged.

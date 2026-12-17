@@ -130,3 +130,30 @@ async def test_empty_segments_rejected(tmp_path):
     profile = VoiceProfile(model="m", voice="v")
     with pytest.raises(ValueError):
         await synthesize(_fake_client(), [], profile, out_dir=tmp_path)
+
+
+# --- speed passthrough -------------------------------------------------------------
+
+
+async def test_speed_is_sent_only_when_not_default(tmp_path):
+    payloads: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.content))
+        return httpx.Response(
+            200, content=_tone_wav(_duration_for(json.loads(request.content)["input"]))
+        )
+
+    client = InferenceClient(
+        "https://example.test/v1", api_key="***", transport=httpx.MockTransport(handler)
+    )
+    segments = [ScriptSegment(id="s", written="Hello there.")]
+    await synthesize(client, segments, VoiceProfile(model="m", voice="v"), out_dir=tmp_path / "a")
+    await synthesize(
+        client,
+        segments,
+        VoiceProfile(model="m", voice="v", speed=1.25),
+        out_dir=tmp_path / "b",
+    )
+    assert "speed" not in payloads[0]
+    assert payloads[1]["speed"] == 1.25

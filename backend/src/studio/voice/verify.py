@@ -18,11 +18,65 @@ substitution cannot be hidden by it (tests assert the near-miss cases).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
 from studio.voice.glossary import Glossary
 from studio.voice.textnorm import CanonicalToken, normalize
+
+#: Words whose missing/added presence changes meaning and must never slip
+#: through: a dropped or added negation (or a different number) is a failure
+#: unless the second-opinion recogniser hears exactly the script's words.
+NEGATIONS = frozenset({"not", "no", "never"})
+_NUMBER_CANONICAL_RE = re.compile(r"\d+(?:\.\d+)?")
+
+
+def _is_number(canonical: str | None) -> bool:
+    return bool(canonical) and bool(_NUMBER_CANONICAL_RE.fullmatch(canonical))
+
+
+def is_fatal(diff: WordDiff) -> bool:
+    """True for the differences that are failures by rule, not by review.
+
+    - an omitted or added negation (``not``/``no``/``never``);
+    - a substituted negation (the meaning flipped);
+    - a substitution between two different numbers.
+    """
+    if diff.kind in ("omitted", "added"):
+        return (diff.expected_canonical or diff.asr_canonical) in NEGATIONS
+    expected = diff.expected_canonical
+    heard = diff.asr_canonical
+    if expected in NEGATIONS or heard in NEGATIONS:
+        return True
+    return _is_number(expected) and _is_number(heard) and expected != heard
+
+
+def reviewed_heard_as(diff: WordDiff, glossary: Glossary | None) -> str | None:
+    """Return the reviewed ``heard_as`` spelling matching this difference.
+
+    Matches when the difference's expected word canonicalises to a glossary
+    entry's written or spoken form, and what the ASR heard is one of that
+    entry's ``heard_as`` spellings (compared canonically). Such differences
+    are warnings, never silent passes.
+    """
+    if glossary is None or diff.expected_canonical is None or diff.asr_canonical is None:
+        return None
+    expected_canonical = diff.expected_canonical
+    heard_key = " ".join(token.canonical for token in normalize(diff.asr_canonical))
+    for entry in glossary.entries:
+        if not entry.heard_as:
+            continue
+        forms = {
+            " ".join(token.canonical for token in normalize(entry.written)),
+            " ".join(token.canonical for token in normalize(entry.spoken)),
+        }
+        if expected_canonical not in forms:
+            continue
+        for reviewed in entry.heard_as:
+            if " ".join(token.canonical for token in normalize(reviewed)) == heard_key:
+                return reviewed
+    return None
 
 
 @dataclass(frozen=True)
