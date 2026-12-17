@@ -50,7 +50,7 @@ test.describe('home: first run (empty)', () => {
     await openHome(page, 'empty', { width: 1440, height: 900 });
     await expect(page.getByTestId('home-empty')).toBeVisible();
     await expect(page.getByText('Tell the director what you want to understand')).toBeVisible();
-    // Owner observation 4: on an empty Home the middle mic stays alone — the
+    // Usage review 4: on an empty Home the middle mic stays alone — the
     // aside used to stand a second, identical microphone beside it.
     await expect(page.getByLabel('New voice note')).toHaveCount(1);
     await expect(page.getByText('READY FOR YOU')).toHaveCount(0);
@@ -204,6 +204,33 @@ test.describe('home: ready', () => {
     await page.waitForURL('**/capture');
     await expect(page.getByTestId('capture-screen')).toBeVisible();
   });
+
+  test('the phone question summary shows the whole question on two lines', async ({ page }) => {
+    await openHome(page, 'ready', { width: 390, height: 844 });
+    const line = page.locator('[data-testid="phone-questions"] .phone-card__line');
+    /* Usage review 2026-12: the question was cut to one line with an
+     * ellipsis. The design lets the 14px/1.45 question wrap; the line keeps
+     * at most two lines so the hub still fits 844 px. One line at 14px ×
+     * 1.45 is ≈ 20 px, two lines ≈ 41 px. */
+    await expect(line).toContainText(
+      'Quantization: For the example, INT4 weight-only or W8A8? They teach different things.',
+    );
+    const rect = await line.boundingBox();
+    expect(rect?.height ?? 0).toBeGreaterThan(30);
+    expect(rect?.height ?? 0).toBeLessThanOrEqual(2 * 14 * 1.45 + 2);
+  });
+
+  test('the conversation question reference shows the full question', async ({ page }) => {
+    await openHome(page, 'ready', { width: 1440, height: 900 });
+    const reference = page.getByTestId('conv-card-ref');
+    await expect(reference).toContainText(
+      'Question · For the example, INT4 weight-only or W8A8? They teach different things.',
+    );
+    /* The reference wraps instead of cutting the prompt with an ellipsis
+     * (usage review 2026-12). */
+    const whiteSpace = await reference.evaluate((el) => getComputedStyle(el).whiteSpace);
+    expect(whiteSpace).not.toBe('nowrap');
+  });
 });
 
 test.describe('home: partial', () => {
@@ -213,7 +240,7 @@ test.describe('home: partial', () => {
     const dashed = page.locator('.chip--dashed', { hasText: 'Where memory goes' });
     await expect(dashed).toBeVisible();
     await expect(page.getByText('The model endpoint timed out twice.')).toBeVisible();
-    // Owner observation 2: the count is the activity list — three pieces are
+    // Usage review 2: the count is the activity list — three pieces are
     // running or queued; the failed task shows below with its reason, uncounted.
     await expect(page.getByText(/WORKING NOW · 3/)).toBeVisible();
     await expect(page.getByText('GPU busy')).toBeVisible();
@@ -246,7 +273,7 @@ test.describe('home: endpoint down', () => {
   });
 });
 
-/* ---------- Owner observations 2–4: one activity source, honest waits,
+/* ---------- Usage reviews 2–4: one activity source, honest waits,
    one mic on an empty Home. These failed before services/shell.py and the
    rebuilt home screens: the pill, the panel and the sidebar counted three
    different things, the middle sentence claimed work that was not running,

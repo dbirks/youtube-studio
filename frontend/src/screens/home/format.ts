@@ -42,7 +42,7 @@ export function formatAgo(iso: string | null): string | null {
 
 /**
  * "45 s", "7 min", "1 h 5 min" — time since a piece of work began, for the
- * Working-now rows (owner observation 2: say how long it has been going).
+ * Working-now rows (usage review 2: say how long it has been going).
  */
 export function formatElapsed(iso: string | null, nowMs: number = Date.now()): string | null {
   if (iso === null) return null;

@@ -1,5 +1,5 @@
 /**
- * The sent view, rebuilt around what really happens (owner observation 1).
+ * The sent view, rebuilt around what really happens (usage review 1).
  *
  * The old view froze on "the transcript appears when the server finishes
  * it" while the pipeline moved on in seconds. This one shows each step as
@@ -25,7 +25,7 @@ type ServerStatus = {
   transcription: 'pending' | null;
 };
 
-/** Amber-worthy problems only (owner observation 1: amber is for problems). */
+/** Amber-worthy problems only (usage review 1: amber is for problems). */
 function describeProblem(status: ServerStatus | null): { title: string; body: string } | null {
   if (status === null) return null;
   if (status.audioProblem !== null) {

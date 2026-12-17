@@ -84,6 +84,25 @@ def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
+async def _playlist_names(session: AsyncSession) -> list[str]:
+    """Distinct playlist names across the live library, for the filter chips.
+
+    The Library chips are named per playlist ("Playlist: LLM inference",
+    handoff 07); a studio without playlists shows no playlist chip at all
+    (usage review 2026-12). The list is independent of the current
+    search filter so the chips do not jump around while typing.
+    """
+    rows = (
+        await session.execute(
+            select(Project.playlist)
+            .where(Project.state != "archived", Project.playlist.is_not(None))
+            .distinct()
+            .order_by(Project.playlist)
+        )
+    ).all()
+    return [row[0] for row in rows if row[0]]
+
+
 async def _project_cards(session: AsyncSession, projects: list[Project]) -> list[dict]:
     """One card per project: picture, one summary line and the one thing to do with it."""
     ids = [p.id for p in projects]
@@ -176,10 +195,12 @@ async def search_library(
     allowed_ids = list(projects_by_id.keys())
 
     query_text = (q or "").strip()
+    playlists = await _playlist_names(session)
     if not query_text or not allowed_ids:
         return {
             "projects": await _project_cards(session, list(filtered_projects)),
             "hits": [],
+            "playlists": playlists,
         }
 
     tsq = func.websearch_to_tsquery("english", query_text)
@@ -334,4 +355,4 @@ async def search_library(
     matched_projects = await _project_cards(
         session, [p for p in filtered_projects if p.id in matched_project_ids]
     )
-    return {"projects": matched_projects, "hits": hits}
+    return {"projects": matched_projects, "hits": hits, "playlists": playlists}

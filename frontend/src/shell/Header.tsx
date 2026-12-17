@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
+import { SETTINGS_MENU } from '../screens/settings/types';
 import { Icon } from '../ui';
 import type { ShellData } from './useShellData';
 
@@ -17,12 +18,28 @@ const SEGMENT_LABELS: Record<string, string> = {
   versions: 'Versions',
   narrate: 'Narrate',
   publish: 'Publish',
+  research: 'Research',
   library: 'Library',
   publishing: 'Publishing',
   settings: 'Settings',
   conversation: 'Conversation',
   capture: 'Capture',
 };
+
+/* Settings sections are named by their menu entry, not the slug: the
+ * breadcrumb (and the phone title) reads "Settings › Guidance", never
+ * "Settings › guidance" (usage review 2026-12). */
+const SETTINGS_SECTION_LABELS: Record<string, string> = Object.fromEntries(
+  SETTINGS_MENU.map((item) => [item.slug, item.label]),
+);
+
+/** The label of one path segment, given the segment before it. */
+function segmentLabel(segment: string, previous: string | undefined): string {
+  if (previous === 'settings') {
+    return SETTINGS_SECTION_LABELS[segment] ?? segment;
+  }
+  return SEGMENT_LABELS[segment] ?? segment;
+}
 
 /** True below the 700px phone breakpoint; safe without matchMedia (jsdom). */
 export function useIsPhone(): boolean {
@@ -51,7 +68,7 @@ export function breadcrumbsFor(pathname: string): Crumb[] {
     to += `/${segment}`;
     const isProjectId = segments[index - 1] === 'projects' && index > 0;
     const crumb: Crumb = {
-      label: isProjectId ? `Project ${segment}` : (SEGMENT_LABELS[segment] ?? segment),
+      label: isProjectId ? `Project ${segment}` : segmentLabel(segment, segments[index - 1]),
       to: index === segments.length - 1 ? undefined : to,
     };
     if (isProjectId) crumb.projectId = segment;

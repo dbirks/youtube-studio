@@ -157,10 +157,12 @@ export interface RevisionCheck {
 export interface Revision extends RevisionSummary {
   title: string;
   mental_object: MentalObject;
-  video_url: string;
-  poster_url: string;
-  srt_url: string;
-  vtt_url: string;
+  /** Null until the video file exists (or when it went missing); the UI
+   * must then say so instead of rendering an empty black player. */
+  video_url: string | null;
+  poster_url: string | null;
+  srt_url: string | null;
+  vtt_url: string | null;
   script: ScriptLine[];
   scenes: Scene[];
   cues: Cue[];
@@ -214,6 +216,9 @@ export interface LibraryHit {
 export interface LibraryResponse {
   projects: LibraryProject[];
   hits: LibraryHit[];
+  /** Distinct playlist names across the live library; one filter chip per
+   * name ("Playlist: LLM inference"), none when there are no playlists. */
+  playlists: string[];
 }
 
 /* ---------- Messages and director cards ---------- */

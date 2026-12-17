@@ -3,10 +3,11 @@
 import uuid
 
 import pytest
+from sqlalchemy import select
 from tests.core.seed import seed_all
 
 from studio.core.media import resolve_artifact_path, store_bytes
-from studio.core.models import Artifact
+from studio.core.models import Artifact, GuidanceProposal, Project
 from studio.errors import ApiError
 
 
@@ -149,8 +150,23 @@ async def test_library_fts_and_filters(core_client, db_session):
     pl = (await core_client.get("/api/library?filter=playlist:LLM inference")).json()
     assert len(pl["projects"]) == 2
 
+    # The filter chips are named per playlist (handoff 07): the response
+    # carries the distinct playlist names, with or without a query (usage
+    # review 2026-12).
+    assert (await core_client.get("/api/library")).json()["playlists"] == ["LLM inference"]
+    assert (await core_client.get("/api/library?q=allocators")).json()["playlists"] == [
+        "LLM inference",
+    ]
+
     bad_filter = await core_client.get("/api/library?filter=bogus")
     assert bad_filter.status_code == 422
+
+    # A studio without playlists gets no playlist chip at all.
+    projects = (await db_session.execute(select(Project))).scalars().all()
+    for project in projects:
+        project.playlist = None
+    await db_session.commit()
+    assert (await core_client.get("/api/library")).json()["playlists"] == []
 
 
 async def test_settings_secret_masking(core_client, core_app):
@@ -231,3 +247,56 @@ async def test_guidance_lifecycle(core_client, db_session):
     assert (
         await core_client.post(f"/api/guidance/proposals/{uuid.uuid4()}/reject")
     ).status_code == 404
+
+
+async def test_guidance_evidence_labels_and_quotes(core_client, db_session):
+    """Evidence chips carry a label and a quote (usage review 2026-12).
+
+    Stored evidence rows only have {revision_id, at_ms}; the server fills
+    the label from the revision and the quote from the nearest remark, for
+    old rows too. A revision that no longer exists reads as "a version that
+    no longer exists" — the page must never print undefined/null/NaN.
+    """
+    await seed_all(db_session)
+    await db_session.commit()
+
+    g = (await core_client.get("/api/guidance")).json()
+    assert len(g["proposals"]) == 2
+    for prop in g["proposals"]:
+        assert len(prop["evidence"]) >= 1
+        for item in prop["evidence"]:
+            assert isinstance(item["label"], str) and item["label"] != ""
+            assert isinstance(item["quote"], str)
+            assert isinstance(item["at_ms"], int)
+            assert "rev" in item["label"]
+
+    # The seeded teaching evidence points at rev 4 at 8300 ms, where the
+    # owner said "Too fast when the rows stack.".
+    teach = [p for p in g["proposals"] if p["kind"] == "teaching_guide"][0]
+    item = teach["evidence"][0]
+    assert item["at_ms"] == 8300
+    assert item["quote"] == "Too fast when the rows stack."
+    assert "rev 4" in item["label"]
+    # The glossary evidence sits at 31000 ms; the nearest remark (32700) is
+    # about something else, so no quote is shown rather than a wrong one.
+    gloss = [p for p in g["proposals"] if p["kind"] == "pronunciation_glossary"][0]
+    assert gloss["evidence"][0]["at_ms"] == 31000
+    assert gloss["evidence"][0]["quote"] == ""
+
+    # A deleted (never-existing) revision: the label reads as the sentence.
+    db_session.add(
+        GuidanceProposal(
+            kind="teaching_guide",
+            title="orphan evidence",
+            reason="test",
+            diff_text="+ x",
+            proposed_content={"text": "x"},
+            evidence=[{"revision_id": str(uuid.uuid4()), "at_ms": 1000}],
+            state="pending",
+        )
+    )
+    await db_session.commit()
+    g2 = (await core_client.get("/api/guidance")).json()
+    orphan = [p for p in g2["proposals"] if p["title"] == "orphan evidence"][0]
+    assert orphan["evidence"][0]["label"] == "a version that no longer exists"
+    assert orphan["evidence"][0]["quote"] == ""

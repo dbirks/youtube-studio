@@ -27,6 +27,7 @@ import type { Candidate, Revision, RevisionSummary } from '../../api/types';
 import { CaptureStateBanners, isLiveState } from '../../capture/states';
 import { Button, Card, ProgressBar, SectionLabel } from '../../ui';
 import { formatClock, useCaptureController } from '../capture/useCaptureController';
+import { MissingVideo } from '../review/MissingVideo';
 import { useCombine } from './queries';
 import { useCompareSync } from './useCompareSync';
 import './compare.css';
@@ -180,6 +181,21 @@ export default function CompareScreen() {
   const revisionB = useRevision(bId);
   const loadedA = revisionA.data ?? null;
   const loadedB = revisionB.data ?? null;
+  /* A ready revision can have no video file, and a file can fail to load:
+     each side then shows the "video file is missing" notice instead of an
+     empty black player (usage review 2026-12). */
+  const [erroredA, setErroredA] = useState(false);
+  const [erroredB, setErroredB] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: aId/bId reset the load errors when a side switches revisions
+  useEffect(() => {
+    setErroredA(false);
+    setErroredB(false);
+  }, [aId, bId]);
+  const sideErrored = (side: 'a' | 'b'): boolean => (side === 'a' ? erroredA : erroredB);
+  const markErrored = (side: 'a' | 'b'): void => {
+    if (side === 'a') setErroredA(true);
+    else setErroredB(true);
+  };
   const bothReady = loadedA !== null && loadedB !== null;
   const durationMs = loadedA?.duration_ms ?? 0;
   const sync = useCompareSync(
@@ -373,21 +389,22 @@ export default function CompareScreen() {
       <div className="compare__video-frame">
         {loaded === null ? (
           <span className="muted compare__video-loading">Loading…</span>
+        ) : loaded.video_url === null || loaded.video_url === '' || sideErrored(side) ? (
+          <MissingVideo revision={loaded} />
         ) : (
           <>
             <video
               ref={videoRef}
               data-testid={side === 'a' ? 'compare-video-a' : 'compare-video-b'}
               src={loaded.video_url}
-              poster={loaded.poster_url === '' ? undefined : loaded.poster_url}
+              poster={loaded.poster_url || undefined}
               muted={sync.sound !== side}
               playsInline
               preload="metadata"
               onClick={sync.toggle}
+              onError={() => markErrored(side)}
             />
-            {loaded.poster_url === '' ? (
-              <FirstFrame videoRef={videoRef} playing={sync.playing} />
-            ) : null}
+            {loaded.poster_url ? null : <FirstFrame videoRef={videoRef} playing={sync.playing} />}
           </>
         )}
       </div>

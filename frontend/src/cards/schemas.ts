@@ -250,9 +250,18 @@ function validateIdea(input: unknown): IdeaPayload | null {
 }
 
 function validateFallback(input: unknown): FallbackPayload | null {
-  const text = str(input);
-  if (text === null) return null;
-  return { text };
+  /* The server writes { text: string } for a fallback card (contract:
+   * "fallback | plain text | none"; the degraded form from
+   * services/cards.py uses the same shape). A bare string is accepted too.
+   * Empty text is not a card: it renders as nothing. */
+  if (typeof input === 'string') {
+    return input === '' ? null : { text: input };
+  }
+  if (isObject(input)) {
+    const text = str(input.text);
+    if (text !== null && text !== '') return { text };
+  }
+  return null;
 }
 
 type Validator = (payload: unknown) => CardPayload | null;

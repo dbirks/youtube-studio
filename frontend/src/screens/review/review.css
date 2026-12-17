@@ -579,7 +579,11 @@ body[data-screen="review"] .shell-panel {
 .phone-review {
   display: flex;
   flex-direction: column;
-  min-height: calc(100dvh - var(--header-height));
+  /* The phone review has no shell header (the back button sits on the
+     stage), so the screen fills the whole viewport: the sheet used to end
+     ~56 px above the bottom edge, leaving a strip (usage review
+     2026-12). */
+  min-height: 100dvh;
   position: relative;
   min-width: 0;
 }
@@ -602,7 +606,10 @@ body[data-screen="review"] .shell-panel {
   position: relative;
   display: flex;
   justify-content: center;
-  padding: 8px 16px 0;
+  /* The design puts the video at the very top (R2-phone-panel: top 0);
+     an 8 px top padding sat the video 8 px lower than the design (usage
+     review 2026-12). */
+  padding: 0 16px;
 }
 .phone-review__back {
   position: absolute;
@@ -696,13 +703,23 @@ body[data-screen="review"] .shell-panel {
   background: var(--panel);
   border-top: 1px solid var(--line);
   border-radius: 16px 16px 0 0;
-  padding: 10px 16px 24px;
+  /* The safe-area inset lives INSIDE the sheet: the panel reaches the
+     bottom edge of the screen and the content stays above the home
+     indicator (usage review 2026-12). */
+  padding: 10px 16px calc(24px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
+/* Expanded, the sheet fills from the controls to the bottom edge (the
+   design pins it at top 486 / bottom 0); collapsed it stays a small bar
+   at the bottom. */
+.phone-sheet:not(.phone-sheet--collapsed) {
+  flex: 1;
+  margin-top: 0;
+}
 .phone-sheet--collapsed {
-  padding-bottom: 12px;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
 }
 .phone-sheet__handle {
   align-self: center;
@@ -730,6 +747,7 @@ body[data-screen="review"] .shell-panel {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex: 1;
 }
 .phone-sheet__saying {
   font-size: 16px;
@@ -742,7 +760,8 @@ body[data-screen="review"] .shell-panel {
   margin: 0;
 }
 .phone-sheet__mic-row {
-  margin-top: 8px;
+  /* Bottom of the expanded sheet, as in the design (R2-phone-panel). */
+  margin-top: auto;
   display: flex;
   align-items: center;
   gap: 12px;

@@ -3,10 +3,10 @@
  * first run shows a mic and one line; a project with work in progress shows
  * the work rows and an estimate instead of pretending to be finished.
  *
- * Owner observation 2: while nothing runs, the middle sentence must not
+ * Usage review 2: while nothing runs, the middle sentence must not
  * claim that something does. The rows and the count come from the backend's
- * single activity list (or, for old fixtures, the task rows). Owner
- * observation 3: the expectation is only ever the stored-run sentence, or
+ * single activity list (or, for old fixtures, the task rows). Usage
+ * review 3: the expectation is only ever the stored-run sentence, or
  * nothing at all.
  */
 

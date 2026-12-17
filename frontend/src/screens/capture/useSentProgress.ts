@@ -1,5 +1,5 @@
 /**
- * Live follow-up of one sent recording (owner observation 1).
+ * Live follow-up of one sent recording (usage review 1).
  *
  * After "Stop and send" the page used to freeze on one sentence forever
  * while the real pipeline moved on in seconds. This hook reads the same

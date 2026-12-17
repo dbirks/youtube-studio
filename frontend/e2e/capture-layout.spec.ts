@@ -307,7 +307,7 @@ test('after Sent, processing and an audio problem are shown in plain words (390x
 });
 
 /**
- * Owner observation 1: after "Stop and send" the page must show the steps as
+ * Usage review 1: after "Stop and send" the page must show the steps as
  * they really happen — Saved, Transcribed (with the text), The director
  * answered (with its text and "Open the project") — driven by the rows the
  * director writes, not a frozen sentence. This failed before SentFollowUp:

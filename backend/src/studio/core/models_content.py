@@ -119,7 +119,7 @@ class Claim(Base):
     __tablename__ = "claim"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('sourced', 'assumed', 'disputed', 'measured')",
+            "status IN ('sourced', 'assumed', 'disputed', 'measured', 'derived')",
             name="ck_claim_status",
         ),
         Index("ix_claim_project", "project_id"),

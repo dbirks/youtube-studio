@@ -15,6 +15,7 @@ import { ApiError } from '../../api/client';
 import { useProject, useRevision } from '../../api/queries';
 import type { Candidate, RevisionSummary } from '../../api/types';
 import { Button, Poster, SectionLabel } from '../../ui';
+import { MissingVideo } from '../review/MissingVideo';
 import { formatRevisionDate, isRevisionRunning, revisionStatus } from './format';
 import { useRestoreRevision } from './queries';
 import './versions.css';
@@ -88,6 +89,14 @@ export default function VersionsScreen() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [actionNote, setActionNote] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  /* A ready revision can have no video file, and a file can fail to load:
+     the preview then says so instead of showing black (usage review
+     2026-12). */
+  const [previewErrored, setPreviewErrored] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new selection resets the load error
+  useEffect(() => {
+    setPreviewErrored(false);
+  }, [selectedId]);
 
   const candidates = projectQuery.data?.candidates ?? [];
   const candidateParam = searchParams.get('candidate');
@@ -307,14 +316,15 @@ export default function VersionsScreen() {
               </div>
             ) : selectedRevision.isPending || selectedRevision.data === undefined ? (
               <span className="muted versions__preview-loading">Loading preview…</span>
-            ) : (selectedRevision.data.video_url ?? '') === '' ? (
-              /* Ready but no video file yet: the quiet striped placeholder,
-                 never an empty <video src="">. */
+            ) : (selectedRevision.data.video_url ?? '') === '' || previewErrored ? (
+              /* Ready but the video file is missing, or it failed to load:
+                 say so and offer the remediation — never an empty black
+                 player (usage review 2026-12). */
               <div
                 className="versions__preview-video versions__preview-no-video"
                 data-testid="versions-preview-no-video"
               >
-                <Poster src={selectedRevision.data.poster_url} alt="" />
+                <MissingVideo revision={selectedRevision.data} />
               </div>
             ) : (
               /* biome-ignore lint/a11y/useMediaCaption: captions are drawn into the MP4 (contract rule); no second caption layer on the player. */
@@ -324,8 +334,9 @@ export default function VersionsScreen() {
                 controls
                 playsInline
                 preload="metadata"
-                src={selectedRevision.data.video_url}
+                src={selectedRevision.data.video_url ?? undefined}
                 poster={selectedRevision.data.poster_url || undefined}
+                onError={() => setPreviewErrored(true)}
               />
             )}
             {selectedReady ? (

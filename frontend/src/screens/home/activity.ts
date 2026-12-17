@@ -1,5 +1,5 @@
 /**
- * The single "what is running" list on Home (owner observation 2).
+ * The single "what is running" list on Home (usage review 2).
  *
  * The real backend sends it as `activity` on GET /api/home and /api/shell
  * (one computation in studio.core.services.shell), and the header pill, the

@@ -10,16 +10,29 @@ import type { LibraryHit, LibraryHitKind } from '../../api/types';
 
 export type { LibraryHit, LibraryHitKind, LibraryProject, LibraryResponse } from '../../api/types';
 
-/** Filter chips on the Library screen (handoff 07). */
-export type LibraryFilter = 'all' | 'published' | 'drafts' | 'research' | 'playlist';
+/** Filter chips on the Library screen (handoff 07). The playlist chip is
+ * named per playlist ("Playlist: LLM inference"), one per playlist, and
+ * there is no playlist chip at all when the studio has no playlists (usage
+ * review 2026-12). */
+export type LibraryFilter = 'all' | 'published' | 'drafts' | 'research' | `playlist:${string}`;
 
-export const LIBRARY_FILTERS: { id: LibraryFilter; label: string }[] = [
+export const LIBRARY_BASE_FILTERS: { id: LibraryFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'published', label: 'Published' },
   { id: 'drafts', label: 'Drafts' },
   { id: 'research', label: 'Research only' },
-  { id: 'playlist', label: 'Playlist' },
 ];
+
+/** The full chip list: the base filters plus one named chip per playlist. */
+export function libraryFilterChips(playlists: string[]): { id: LibraryFilter; label: string }[] {
+  return [
+    ...LIBRARY_BASE_FILTERS,
+    ...playlists.map((name) => ({
+      id: `playlist:${name}` as LibraryFilter,
+      label: `Playlist: ${name}`,
+    })),
+  ];
+}
 
 /** The small kind label on a hit row (handoff 07 copy). */
 export function libraryHitKindLabel(kind: LibraryHitKind): string {

@@ -11,7 +11,7 @@ interface NavItem {
  * Side menu, 240px (handoff "Navigation", canvas ANav.dc.html).
  * Home badge counts items that need David; Active lists projects with a
  * one-line state taken from the same activity list the header pill and the
- * Home "Working now" panel count (owner observation 2 — the three places
+ * Home "Working now" panel count (usage review 2 — the three places
  * used to disagree). The running-task count lives in the header pill only —
  * showing it twice said the same thing in two places (visual review).
  *

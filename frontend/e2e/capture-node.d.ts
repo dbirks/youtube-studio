@@ -55,6 +55,7 @@ declare module 'node:fs' {
   export function mkdtempSync(prefix: string): string;
   export function rmSync(target: string, options?: { recursive?: boolean; force?: boolean }): void;
   export function writeFileSync(path: string, data: string | Uint8Array): void;
+  export function readFileSync(path: string, encoding: 'utf8'): string;
   export function mkdirSync(path: string, options?: { recursive?: boolean }): void;
   export function existsSync(path: string): boolean;
   export function renameSync(from: string, to: string): void;

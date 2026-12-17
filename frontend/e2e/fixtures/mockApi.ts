@@ -365,6 +365,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
     }
     if (path === '/api/library') {
       // GET /api/library?q=&filter= (contract): one project card, no hits.
+      // playlists: one chip per playlist, named after it (handoff 07).
       await json(route, {
         projects: [
           {
@@ -374,9 +375,12 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
             poster_url: '/api/media/poster-1.png',
             action_label: 'Review',
             action_href: `/projects/${data.PROJECT_ID}/review`,
+            category: 'draft',
+            action_external: false,
           },
         ],
         hits: [],
+        playlists: ['LLM inference'],
       });
       return;
     }

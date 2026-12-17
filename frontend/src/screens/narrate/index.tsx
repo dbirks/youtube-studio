@@ -321,8 +321,8 @@ export default function NarrateScreen() {
             {revision.state === 'ready' ? (
               <video
                 ref={videoRef}
-                src={revision.video_url}
-                poster={revision.poster_url === '' ? undefined : revision.poster_url}
+                src={revision.video_url ?? undefined}
+                poster={revision.poster_url || undefined}
                 muted
                 playsInline
                 preload="metadata"
@@ -484,7 +484,7 @@ export default function NarrateScreen() {
             }
             voice={revision.voice}
             revisionNumber={revision.number}
-            syntheticSrc={revision.video_url}
+            syntheticSrc={revision.video_url ?? ''}
             syntheticEnabled={revision.state === 'ready'}
             onChoose={chooseForTarget}
             choosing={chooseTake.isPending}

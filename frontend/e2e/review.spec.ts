@@ -344,6 +344,29 @@ test.describe('review: phone', () => {
     await page.screenshot({ path: `${SCREENSHOTS}/review-phone-390x844.png` });
     await context.close();
   });
+
+  test('the sheet reaches the bottom edge and the video starts at the top', async ({ page }) => {
+    await openReview(page, { width: 390, height: 844 });
+    const sheetBox = await page.locator('.phone-sheet').boundingBox();
+    const videoBox = await page.locator('.phone-review__video-box').boundingBox();
+    expect(sheetBox).not.toBeNull();
+    expect(videoBox).not.toBeNull();
+    /* Usage review 2026-12 (design R2-phone-panel: sheet top 486 /
+     * bottom 0, video top 0). The sheet used to end at ~788, leaving a
+     * 56 px strip below — the container subtracted the header height that
+     * phone review does not have — and started at 560 instead of ~486.
+     * The safe-area inset lives inside the sheet's padding. */
+    expect((sheetBox?.y ?? 0) + (sheetBox?.height ?? 0)).toBeGreaterThanOrEqual(843);
+    expect(videoBox?.y ?? 99).toBeLessThanOrEqual(1);
+    expect(sheetBox?.y ?? 999).toBeGreaterThan(400);
+    expect(sheetBox?.y ?? 999).toBeLessThan(560);
+    const paddingBottom = await page
+      .locator('.phone-sheet')
+      .evaluate((el) => getComputedStyle(el).paddingBottom);
+    // 24px content padding plus the safe-area inset (0 in this viewport).
+    expect(paddingBottom.startsWith('24px')).toBe(true);
+    await page.screenshot({ path: `${SCREENSHOTS}/review-phone-sheet-geometry-390x844.png` });
+  });
 });
 
 test.describe('review: the feedback dock', () => {

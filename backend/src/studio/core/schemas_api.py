@@ -136,6 +136,7 @@ class LibraryHitOut(BaseModel):
 class LibraryResponse(BaseModel):
     projects: list[LibraryProjectOut]
     hits: list[LibraryHitOut]
+    playlists: list[str]
 
 
 class SecretStatusOut(BaseModel):

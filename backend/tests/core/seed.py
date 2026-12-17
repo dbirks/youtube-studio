@@ -781,8 +781,14 @@ async def _seed_remaining(session: AsyncSession, ctx: dict) -> dict:
         Card(
             message_id=msg_dir.id,
             project_id=p_kv.id,
+            # A plain-text announcement is a valid fallback card (contract:
+            # "fallback | plain text | none"). It must NOT be marked invalid:
+            # state "invalid" is what the server writes for a card that failed
+            # validation, and the UI then shows "this card couldn't be
+            # displayed" for a perfectly good message (usage review
+            # 2026-12). The real director only writes question cards.
             kind="fallback",
-            state="invalid",
+            state="open",
             payload={"text": "Director: Comparison of the two scene orders is ready."},
         ),
     ]

@@ -16,7 +16,7 @@ import { ApiError } from '../../api/client';
 import { Chip, Poster, SectionLabel } from '../../ui';
 import { Highlight } from './Highlight';
 import { useLibrary } from './queries';
-import { LIBRARY_FILTERS, type LibraryFilter, libraryHitHref, libraryHitMeta } from './types';
+import { type LibraryFilter, libraryFilterChips, libraryHitHref, libraryHitMeta } from './types';
 import './library.css';
 
 const SEARCH_DEBOUNCE_MS = 250;
@@ -91,7 +91,7 @@ export default function LibraryScreen() {
     );
   }
 
-  const { projects, hits } = library.data;
+  const { projects, hits, playlists } = library.data;
   const searched = debounced !== '' || filter !== 'all';
   const nothing = projects.length === 0 && hits.length === 0;
 
@@ -110,7 +110,7 @@ export default function LibraryScreen() {
         </label>
       </div>
       <fieldset className="library__filters" aria-label="Filter">
-        {LIBRARY_FILTERS.map((item) => (
+        {libraryFilterChips(playlists).map((item) => (
           <Chip
             key={item.id}
             className={filter === item.id ? 'chip--selected' : undefined}

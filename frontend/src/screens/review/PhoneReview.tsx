@@ -7,12 +7,13 @@
  * same chips and the Now content plus the mic.
  */
 
-import { type RefObject, type TouchEvent, useEffect, useMemo, useRef } from 'react';
+import { type RefObject, type TouchEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import type { CaptureController, CaptureSnapshot } from '../../capture/controller';
 import { CaptureStateBanners } from '../../capture/states';
 import { formatClock } from '../capture/useCaptureController';
 import { formatTimecode, formatTimecodeRange, stripRenderFailedPrefix } from '../home/format';
+import { MissingVideo } from './MissingVideo';
 import { Scrubber } from './Scrubber';
 import { usePlayheadClock } from './usePlayheadClock';
 import { PANEL_SECTIONS, type ReviewModel } from './useReview';
@@ -57,6 +58,15 @@ export function PhoneReview({
   }, [recording, videoRef, revision?.state]);
 
   const startTouchX = useRef<number | null>(null);
+  /* A ready revision can still have no video file: the notice replaces the
+     black player, and a file that fails to load gets the same notice
+     (usage review 2026-12). The hooks sit above the no-video early
+     return so the hook order stays stable. */
+  const [videoErrored, setVideoErrored] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision.id resets the load error when another revision is shown
+  useEffect(() => {
+    setVideoErrored(false);
+  }, [revision?.id]);
   const lastTouchX = useRef<number | null>(null);
   const clockHandlers = useMemo(
     () => ({ onTimeChange, onPlayStateChange }),
@@ -121,6 +131,8 @@ export function PhoneReview({
   }
 
   const playable = revision.state === 'ready';
+  const hasVideo = revision.video_url !== null && revision.video_url !== '';
+  const showPlayer = playable && hasVideo && !videoErrored;
 
   return (
     <div
@@ -138,18 +150,23 @@ export function PhoneReview({
         <Link to="/" className="phone-review__back" aria-label="Back">
           ←
         </Link>
-        {playable ? (
+        {showPlayer ? (
           <div className="phone-review__video-box">
             {/* biome-ignore lint/a11y/useMediaCaption: captions are drawn into the MP4 (contract rule); no second caption layer on the player. */}
             <video
               ref={videoRef}
-              src={revision.video_url}
-              poster={revision.poster_url === '' ? undefined : revision.poster_url}
+              src={revision.video_url ?? undefined}
+              poster={revision.poster_url || undefined}
               playsInline
               preload="metadata"
               data-testid="video"
               onClick={onTogglePlay}
+              onError={() => setVideoErrored(true)}
             />
+          </div>
+        ) : playable ? (
+          <div className="phone-review__video-box phone-review__video-box--missing">
+            <MissingVideo revision={revision} phone />
           </div>
         ) : (
           <div className="phone-review__video-box phone-review__video-box--static">
@@ -175,7 +192,7 @@ export function PhoneReview({
 
       {/* Only the parts that exist: no scrubber, ticks or scene times for a
           video that does not exist (visual review 7). */}
-      {playable ? (
+      {showPlayer ? (
         <div className="phone-review__controls">
           <Scrubber
             timeMs={timeMs}
@@ -187,9 +204,12 @@ export function PhoneReview({
           />
           <div className="phone-review__scene-row">
             <span className="phone-review__scene" data-testid="phone-scene-label">
+              {/* Before the first scene there is nothing to say (usage
+                  review 2026-12): the row stays empty instead of
+                  claiming "No scene yet" while scenes exist later. */}
               {sceneIndex >= 0
                 ? `Scene ${sceneIndex + 1} of ${revision.scenes.length} · ${activeScene?.title ?? ''}`
-                : 'No scene yet'}
+                : null}
             </span>
             <span className="phone-review__time mono" data-testid="phone-timecode">
               {formatTimecodeRange(timeMs, durationMs)}

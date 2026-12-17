@@ -3,10 +3,10 @@
  * mic, the director conversation, and Working now. Rendered through a portal
  * into the shell's panel slot.
  *
- * Owner observation 2: "Working now" lists the backend's single activity
+ * Usage review 2: "Working now" lists the backend's single activity
  * list (tasks, transcription, and the project phase between tasks) in plain
  * words with the time since each piece began; the count in this header, the
- * top bar and the sidebar are that same list's length. Owner observation 4:
+ * top bar and the sidebar are that same list's length. Usage review 4:
  * on an empty Home the middle mic stays alone — the aside mic hides there.
  */
 

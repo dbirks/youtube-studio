@@ -219,7 +219,7 @@ export async function mockApiB(page: Page, options: MockOptionsB = {}): Promise<
       // the delay ran; fulfilling a dead route is a no-op we must not throw.
       try {
         if (state === 'library-empty') {
-          await json(route, { projects: [], hits: [] });
+          await json(route, { projects: [], hits: [], playlists: [] });
           return;
         }
         await json(route, data.libraryFor(q, filter));

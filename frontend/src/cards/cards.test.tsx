@@ -87,6 +87,26 @@ describe('validateCard', () => {
     expect(validateCard(broken)).toBeNull();
     expect(fallbackText(broken)).toContain('compare the orders');
   });
+
+  it('accepts the server fallback shape { text } for a plain-text card', () => {
+    /* The server writes { text: string } (services/cards.py degrades to the
+     * same shape); a bare string is accepted too. Before the fix the
+     * validator only accepted a bare string, so every real fallback card
+     * failed validation and rendered "couldn't be displayed". */
+    const result = validateCard(
+      card({
+        kind: 'fallback',
+        payload: { text: 'Director: Comparison of the two scene orders is ready.' },
+      }),
+    );
+    expect(result?.kind).toBe('fallback');
+    if (result?.kind === 'fallback') {
+      expect(result.payload.text).toContain('Comparison of the two scene orders');
+    }
+    const bareString = 'Plain string.' as unknown as Record<string, unknown>;
+    expect(validateCard(card({ kind: 'fallback', payload: bareString }))).not.toBeNull();
+    expect(validateCard(card({ kind: 'fallback', payload: { text: '' } }))).toBeNull();
+  });
 });
 
 describe('CardView', () => {
@@ -106,6 +126,26 @@ describe('CardView', () => {
     renderCard(card({ kind: 'question', payload: { choices: [] } }));
     expect(screen.getByText("Shown as text: this card couldn't be displayed")).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('renders a valid fallback card as plain text, without the warning', () => {
+    /* A plain-text announcement is a valid card (contract: fallback = plain
+     * text, no actions). Only a card that failed validation gets the
+     * "couldn't be displayed" note (usage review 2026-12). */
+    renderCard(
+      card({
+        kind: 'fallback',
+        payload: { text: 'Director: Comparison of the two scene orders is ready.' },
+      }),
+    );
+    expect(screen.getByText('Director: Comparison of the two scene orders is ready.')).toBeTruthy();
+    expect(screen.queryByText("Shown as text: this card couldn't be displayed")).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('keeps the warning for a card the server marked invalid', () => {
+    renderCard(card({ kind: 'fallback', state: 'invalid', payload: { text: 'Broken.' } }));
+    expect(screen.getByText("Shown as text: this card couldn't be displayed")).toBeTruthy();
   });
 
   it('renders choices for a valid question card', () => {

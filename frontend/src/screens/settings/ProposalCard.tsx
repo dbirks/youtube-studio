@@ -14,7 +14,23 @@ import { type GuidanceProposal, guidanceKindLabel } from './types';
 
 function evidenceHref(proposal: GuidanceProposal, revisionId: string, atMs: number): string | null {
   if (proposal.project_id === null) return null;
+  if (revisionId === '' || !Number.isFinite(atMs)) return null;
   return `/projects/${proposal.project_id}/review?revision=${revisionId}&t=${String(atMs)}`;
+}
+
+/**
+ * The chip text: "<label> · <timecode>". Neither part may ever print
+ * undefined/null/NaN (usage review 2026-12): a missing label or a
+ * non-finite time drops that part, and a chip with nothing left is not
+ * rendered at all.
+ */
+function evidenceChipText(item: { label?: unknown; at_ms?: unknown }): string {
+  const parts: string[] = [];
+  if (typeof item.label === 'string' && item.label !== '') parts.push(item.label);
+  if (typeof item.at_ms === 'number' && Number.isFinite(item.at_ms)) {
+    parts.push(formatTimecode(item.at_ms));
+  }
+  return parts.join(' · ');
 }
 
 interface ProposalCardProps {
@@ -96,19 +112,20 @@ function ProposalCard({
       {proposal.evidence.length > 0 ? (
         <div className="settings__evidence">
           {proposal.evidence.map((item) => {
-            const href = evidenceHref(proposal, item.revision_id, item.at_ms);
-            const label = `${item.label} · ${formatTimecode(item.at_ms)}`;
+            const text = evidenceChipText(item);
+            if (text === '') return null;
+            const revisionId = typeof item.revision_id === 'string' ? item.revision_id : '';
+            const atMs =
+              typeof item.at_ms === 'number' && Number.isFinite(item.at_ms) ? item.at_ms : 0;
+            const href = evidenceHref(proposal, revisionId, atMs);
+            const key = `${revisionId}-${String(atMs)}-${text}`;
             return href !== null ? (
-              <a
-                className="settings__evidence-chip"
-                href={href}
-                key={`${item.revision_id}-${item.at_ms}`}
-              >
-                {label}
+              <a className="settings__evidence-chip" href={href} key={key}>
+                {text}
               </a>
             ) : (
-              <span className="settings__evidence-chip" key={`${item.revision_id}-${item.at_ms}`}>
-                {label}
+              <span className="settings__evidence-chip" key={key}>
+                {text}
               </span>
             );
           })}

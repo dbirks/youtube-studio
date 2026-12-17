@@ -145,6 +145,26 @@ test.describe('library: filters and hit destinations', () => {
     await expect(page.getByTestId('library-card')).toHaveCount(4);
   });
 
+  test('the playlist chip is named per playlist and filters by it', async ({ page }) => {
+    const requests = await openLibrary(page, DESKTOP);
+    /* Handoff 07: one chip per playlist, named after the playlist — never a
+     * generic "Playlist" chip (usage review 2026-12). */
+    const chip = page.getByRole('button', { name: 'Playlist: LLM inference' });
+    await expect(chip).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Playlist', exact: true })).toHaveCount(0);
+    await chip.click();
+    await expect(page.getByTestId('library-card')).toHaveCount(2);
+    expect(new URL(requests.library.at(-1) ?? '').searchParams.get('filter')).toBe(
+      'playlist:LLM inference',
+    );
+  });
+
+  test('no playlist chip when the studio has no playlists', async ({ page }) => {
+    await openLibrary(page, DESKTOP, { state: 'library-empty' });
+    await expect(page.getByTestId('library-empty')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Playlist/ })).toHaveCount(0);
+  });
+
   test('a script hit opens Review at the match time with ?t=ms', async ({ page }) => {
     await openLibrary(page, DESKTOP);
     await page.getByTestId('library-search').fill('paged');

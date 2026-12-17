@@ -50,7 +50,7 @@ export function useShellPanelSlot(): HTMLElement | null {
 
 /**
  * A `Date.now()` that re-renders every `intervalMs`, so "time since it
- * began" labels tick without a server round trip (owner observation 2).
+ * began" labels tick without a server round trip (usage review 2).
  */
 export function useNowTick(intervalMs = 30_000): number {
   const [now, setNow] = useState(() => Date.now());

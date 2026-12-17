@@ -333,6 +333,9 @@ export const libraryResponse: LibraryResponse = {
       where: '',
     },
   ],
+  /* One chip per playlist, named after it (handoff 07); p2/p3 carry the
+   * "LLM inference" playlist in their meta line. */
+  playlists: ['LLM inference'],
 };
 
 /** Only queries containing "page" return hits (fixtures keep it simple). */
@@ -346,12 +349,17 @@ export function libraryFor(q: string, filter: string): LibraryResponse {
         : filter === 'research'
           ? 'research'
           : null;
-  const projects = libraryResponse.projects.filter(
+  let projects = libraryResponse.projects.filter(
     (item) => categoryFilter === null || item.category === categoryFilter,
   );
+  if (filter.startsWith('playlist:')) {
+    const name = filter.slice('playlist:'.length);
+    projects = projects.filter((item) => item.meta.includes(name));
+  }
   return {
     projects: hasPage || q === '' ? projects : [],
     hits: hasPage ? libraryResponse.hits : [],
+    playlists: libraryResponse.playlists,
   };
 }
 

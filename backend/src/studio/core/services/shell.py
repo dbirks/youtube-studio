@@ -1,7 +1,7 @@
 """One place that says what is running right now.
 
 The header pill, the Home "Working now" panel and the sidebar all read the
-same ``get_activity`` list (owner observation 2026-12: the three disagreed —
+same ``get_activity`` list (usage review 2026-12: the three disagreed —
 the pill counted tasks, the panel counted other tasks, the sidebar showed a
 project status line). Everything here is derived from stored rows; nothing
 is invented. ``research_expectation`` answers "how long does this usually
@@ -188,8 +188,8 @@ async def research_expectation(session: AsyncSession) -> str | None:
     """ "Research usually takes about N minutes", from finished explore runs.
 
     ``None`` when this studio has no finished research runs yet: an honest
-    expectation comes from stored runs only, never invented (owner
-    observation 3).
+    expectation comes from stored runs only, never invented (usage
+    review 3).
     """
     rows = (
         await session.execute(

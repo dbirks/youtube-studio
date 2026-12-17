@@ -10,10 +10,11 @@
  * playhead or scene times. Failed revisions show the reason and Retry.
  */
 
-import { type JSX, type RefObject, useEffect, useMemo, useRef } from 'react';
+import { type JSX, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { useRevisionRetry } from '../../api/queries';
 import type { Revision } from '../../api/types';
 import { formatTimecodeRange, stripRenderFailedPrefix } from '../home/format';
+import { MissingVideo } from './MissingVideo';
 import { Scrubber } from './Scrubber';
 import { usePlayheadClock } from './usePlayheadClock';
 
@@ -66,6 +67,18 @@ export function VideoStage({
   const state = revision.state;
   const failed = state === 'failed';
   const playable = state === 'ready';
+  /* A ready revision can still have no video file (the file went missing,
+     or the seed wrote the state directly): never an empty black player —
+     the notice names the problem and offers "Make it again" (usage
+     review 2026-12). The same notice covers a file that fails to
+     load. */
+  const hasVideo = revision.video_url !== null && revision.video_url !== '';
+  const [videoErrored, setVideoErrored] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision.id resets the load error when another revision is shown
+  useEffect(() => {
+    setVideoErrored(false);
+  }, [revision.id]);
+  const showPlayer = playable && hasVideo && !videoErrored;
 
   /* Duck while a review session records: the picture and sound play on,
      quieter, so remarks land over what David is watching. playable
@@ -130,18 +143,21 @@ export function VideoStage({
   const stageClasses = ['video-stage', phone ? 'video-stage--phone' : ''].filter(Boolean).join(' ');
 
   let stage: JSX.Element;
-  if (playable) {
+  if (playable && !showPlayer) {
+    stage = <MissingVideo revision={revision} />;
+  } else if (showPlayer) {
     stage = (
       <div className="video-stage__frame">
         {/* biome-ignore lint/a11y/useMediaCaption: captions are drawn into the MP4 (contract rule); a <track> here would add the second caption layer the contract forbids. SRT/VTT serve YouTube and export. */}
         <video
           ref={videoRef}
-          src={revision.video_url}
-          poster={revision.poster_url === '' ? undefined : revision.poster_url}
+          src={revision.video_url ?? undefined}
+          poster={revision.poster_url || undefined}
           playsInline
           preload="metadata"
           data-testid="video"
           onClick={togglePlay}
+          onError={() => setVideoErrored(true)}
         />
       </div>
     );
@@ -186,7 +202,7 @@ export function VideoStage({
   return (
     <div className={stageClasses} data-testid="video-stage">
       {stage}
-      {playable ? (
+      {showPlayer ? (
         <div className="video-stage__controls">
           <button
             type="button"

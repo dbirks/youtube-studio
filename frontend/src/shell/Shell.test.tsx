@@ -41,6 +41,33 @@ describe('Shell', () => {
     expect(nav.textContent).toContain('Review');
   });
 
+  it('names settings sections by their menu label, not the slug', () => {
+    /* "Settings › Guidance", never "Settings › guidance" (usage review
+     * 2026-12); every section is named, and the phone title uses the same
+     * crumb label. */
+    renderShell('/settings/guidance');
+    const nav = screen.getByLabelText('Breadcrumb');
+    expect(nav.textContent).toContain('Settings');
+    expect(nav.textContent).toContain('Guidance');
+    expect(nav.textContent).not.toContain('guidance');
+  });
+
+  it('names every settings section in the breadcrumb', () => {
+    for (const section of [
+      ['voices', 'Voices'],
+      ['models', 'Models and endpoints'],
+      ['guidance', 'Guidance'],
+      ['proactive', 'Proactive work'],
+      ['limits', 'Limits and queues'],
+      ['channel', 'YouTube channel'],
+    ] as const) {
+      const { unmount } = renderShell(`/settings/${section[0]}`);
+      const nav = screen.getByLabelText('Breadcrumb');
+      expect(nav.textContent).toContain(section[1]);
+      unmount();
+    }
+  });
+
   it('opens the shortcuts overlay with the ? button', async () => {
     renderShell();
     const user = await import('@testing-library/user-event');

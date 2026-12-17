@@ -88,7 +88,7 @@ type Guidance = { current: GuidanceVersion|null; versions: GuidanceVersion[]; pr
 | `POST /api/projects/{id}/more` `{ note }` | 202 `{ run_id }` |
 | `POST /api/cards/{id}/actions` `{ intent, args }` | Card; the server checks the intent against the card's kind and state, else 409 `stale_card` |
 | `POST /api/tasks/{id}/stop`, `/retry` | Task |
-| `GET /api/library?q=&filter=` | `{ projects: LibraryProject[], hits: LibraryHit[] }`; filter: all, published, drafts, research, playlist, `playlist:<name>` |
+| `GET /api/library?q=&filter=` | `{ projects: LibraryProject[], hits: LibraryHit[], playlists: string[] }`; filter: all, published, drafts, research, playlist, `playlist:<name>` |
 | `GET /api/media/{artifact_id}` | file with Range support; path always resolved from the database |
 | `GET/PUT /api/settings/{section}` | voices, models, proactive, limits, channel; secrets appear only as `{ configured: boolean }` |
 | `GET /api/guidance`, `POST /api/guidance/proposals/{id}/accept\|reject\|edit\|project_only` | versioned guidance |

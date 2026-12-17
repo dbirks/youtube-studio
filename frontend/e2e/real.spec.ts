@@ -23,6 +23,7 @@ import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
+import { runContractCheck } from './contractCheck';
 
 /* No @types/node in this tsconfig: the ambient declarations in
  * e2e/capture-node.d.ts and e2e/fixtures/node-globals.d.ts describe the
@@ -284,6 +285,50 @@ test('real server: the finished screens on real server data', async ({ page }, t
   await walk(page, `${viteUrl}/library`, DESKTOP, 'library', '[data-testid="library"]');
   await expectClean(state, 'after the desktop walk');
 
+  /* ---- A ready version whose video file is missing (usage review
+     2026-12): Review, Compare and Versions say so and offer the
+     remediation — never a black player. The seed gives the older ready
+     revisions no video file; only the newest ready revision has one. ---- */
+  const kvDetail = (await (await fetch(`${backendUrl}/api/projects/${kvId}`)).json()) as {
+    candidates: { revisions: { id: string; state: string; ready_at: string | null }[] }[];
+  };
+  const readyRevisions = kvDetail.candidates
+    .flatMap((candidate) => candidate.revisions)
+    .filter((revision) => revision.state === 'ready');
+  const oldestReady = [...readyRevisions].sort((a, b) =>
+    (a.ready_at ?? '').localeCompare(b.ready_at ?? ''),
+  )[0];
+  expect(oldestReady, 'seeded ready revisions').toBeDefined();
+  const oldestFull = (await (
+    await fetch(`${backendUrl}/api/revisions/${oldestReady?.id ?? ''}`)
+  ).json()) as { video_url: string | null };
+  expect(oldestFull.video_url, 'the oldest ready revision has no video file').toBeNull();
+
+  // Review: the notice replaces the black stage and offers "Make it again".
+  await page.goto(`${viteUrl}/projects/${kvId}/review?revision=${oldestReady?.id ?? ''}`);
+  const missingVideo = page.getByTestId('missing-video');
+  await expect(missingVideo).toBeVisible({ timeout: 15_000 });
+  await expect(missingVideo).toContainText('The video file of this version is missing.');
+  await page.screenshot({ path: resolve(SCREENSHOT_DIR, 'review-missing-video-1440x900.png') });
+  await page.getByTestId('missing-video-make-again').click();
+  await expect(page.getByTestId('missing-video-asked')).toBeVisible({ timeout: 15_000 });
+
+  // Compare: the other candidate's newest ready revision has no file either.
+  await page.goto(`${viteUrl}/projects/${kvId}/compare`);
+  await page.locator('[data-testid="compare-video-a"]').waitFor({ timeout: 30_000 });
+  await expect(page.getByTestId('missing-video').first()).toBeVisible({ timeout: 15_000 });
+  await page.screenshot({ path: resolve(SCREENSHOT_DIR, 'compare-missing-video-1440x900.png') });
+
+  // Versions: selecting the file-less revision says so in the preview.
+  await page.goto(`${viteUrl}/projects/${kvId}/versions`);
+  await page.locator('[data-testid="versions"]').waitFor();
+  await page.locator(`[data-revision-id="${oldestReady?.id ?? ''}"]`).click();
+  await expect(page.getByTestId('versions-preview-no-video')).toContainText(
+    'The video file of this version is missing.',
+    { timeout: 15_000 },
+  );
+  await page.screenshot({ path: resolve(SCREENSHOT_DIR, 'versions-missing-video-1440x900.png') });
+
   /* ---- The video plays. ---- */
   await page.goto(`${viteUrl}/projects/${kvId}/review`);
   await page.getByTestId('video-stage').waitFor();
@@ -340,7 +385,11 @@ test('real server: the finished screens on real server data', async ({ page }, t
 
   /* ---- Ask for a combined revision (two different candidates). ---- */
   await page.goto(`${viteUrl}/projects/${kvId}/compare`);
-  await page.getByTestId('compare-video-a').waitFor({ timeout: 30_000 });
+  /* Side A is the revision restored above. The seed's older revisions have
+     no video file, so that column shows the missing-video notice instead of
+     a player (usage review 2026-12); the candidate picker is the
+     readiness signal for this section, not the player. */
+  await page.getByTestId('compare-picker-a').waitFor({ timeout: 30_000 });
   const selectedCandidate = async (testId: string): Promise<string> =>
     page.locator(`[data-testid="${testId}"]`).evaluate((select) => {
       const option = (select as HTMLSelectElement).selectedOptions[0];
@@ -388,12 +437,31 @@ test('real server: the finished screens on real server data', async ({ page }, t
     'review-phone',
     '[data-testid="phone-review"]',
   );
+  /* ---- Phone review geometry (usage review 2026-12): the sheet
+     reaches the bottom edge (the safe-area inset lives inside it), the
+     video starts at the very top, and the sheet starts near the design's
+     y≈486 — it used to start at 560 and end at 788, leaving a strip.
+     The caption row says nothing before the first scene: the seeded scene
+     starts at 12 s, so at t=0 there is no active scene. ---- */
+  const sheetBox = await page.locator('.phone-sheet').boundingBox();
+  const videoBox = await page.locator('.phone-review__video-box').boundingBox();
+  expect(sheetBox, 'phone sheet').not.toBeNull();
+  expect(videoBox, 'phone video box').not.toBeNull();
+  expect((sheetBox?.y ?? 0) + (sheetBox?.height ?? 0)).toBeGreaterThanOrEqual(843);
+  expect(videoBox?.y ?? 99).toBeLessThanOrEqual(1);
+  expect(sheetBox?.y ?? 999).toBeGreaterThan(400);
+  expect(sheetBox?.y ?? 999).toBeLessThan(560);
+  await expect(page.getByTestId('phone-scene-label')).toHaveText('');
+  await page.screenshot({ path: resolve(SCREENSHOT_DIR, 'review-phone-sheet-390x844.png') });
   await walk(
     page,
     `${viteUrl}/projects/${kvId}/compare`,
     PHONE,
     'compare-phone',
-    '[data-testid="compare-video-a"]',
+    /* Side A is the restored revision, which has no video file, so the
+       column shows the missing-video notice; the picker is the readiness
+       signal here (same reason as the desktop compare section above). */
+    '[data-testid="compare-picker-a"]',
   );
   await walk(
     page,
@@ -404,4 +472,20 @@ test('real server: the finished screens on real server data', async ({ page }, t
   );
   await walk(page, `${viteUrl}/library`, PHONE, 'library-phone', '[data-testid="library"]');
   await expectClean(state, 'after the phone walk');
+});
+
+// biome-ignore lint/correctness/noEmptyPattern: playwright requires the first argument to destructure the fixtures object
+test('real server: every typed GET endpoint matches frontend/src/api/types.ts', async ({}, testInfo) => {
+  /* Task point 8: the real JSON of every typed GET endpoint, checked at
+   * runtime against the client types (parsed from src/api/types.ts and the
+   * guidance types in src/screens/settings/types.ts). Catches fields the
+   * server omits or names differently, and nulls where the type demands a
+   * value — the bugs behind "undefined · 0:31" and the black players. */
+  testInfo.skip(
+    testInfo.project.name !== 'desktop',
+    'the real backend starts once, in the desktop project',
+  );
+  const { backendUrl } = await ensureRealServers();
+  const problems = await runContractCheck(backendUrl);
+  expect(problems, 'the real JSON must match the client types').toEqual([]);
 });

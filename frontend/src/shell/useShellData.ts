@@ -48,7 +48,7 @@ export interface ShellData {
   /**
    * The single "what is running" list (GET /api/shell `activity`). The
    * header pill, the Home panel and the sidebar all read this, so the three
-   * counts cannot disagree (owner observation 2).
+   * counts cannot disagree (usage review 2).
    */
   activity: ActivityItem[];
 }

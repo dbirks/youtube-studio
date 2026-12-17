@@ -80,8 +80,15 @@ function pickDefaultCandidateId(
 function pickRevisionId(
   candidate: Candidate | null,
   suggestedRevisionId: string | null,
+  revisionParam?: string | null,
 ): string | null {
   if (candidate === null) return null;
+  if (
+    revisionParam != null &&
+    candidate.revisions.some((revision) => revision.id === revisionParam)
+  ) {
+    return revisionParam;
+  }
   if (
     suggestedRevisionId !== null &&
     candidate.revisions.some((revision) => revision.id === suggestedRevisionId)
@@ -152,10 +159,20 @@ export function useReviewModel(projectId: string): ReviewModel {
   );
 
   const candidateParam = searchParams.get('candidate');
+  /* ?revision=<id> opens a specific revision (the guidance evidence chips
+     link with it, and a revision whose video file went missing can then be
+     opened directly); it wins over the candidate param and the defaults. */
+  const revisionParam = searchParams.get('revision');
+  const revisionOwner =
+    revisionParam !== null
+      ? (candidates.find((candidate) =>
+          candidate.revisions.some((revision) => revision.id === revisionParam),
+        ) ?? null)
+      : null;
   const candidateId =
     candidateParam !== null && candidates.some((candidate) => candidate.id === candidateParam)
       ? candidateParam
-      : defaultCandidateId;
+      : (revisionOwner?.id ?? defaultCandidateId);
 
   /* Deep link from a Library script hit: ?t=ms opens Review at the match
      time (contract: library hits navigate with ?t=ms). */
@@ -182,8 +199,8 @@ export function useReviewModel(projectId: string): ReviewModel {
   const candidate = candidates.find((item) => item.id === candidateId) ?? null;
 
   const revisionId = useMemo(
-    () => pickRevisionId(candidate, project?.suggested_revision_id ?? null),
-    [candidate, project],
+    () => pickRevisionId(candidate, project?.suggested_revision_id ?? null, revisionParam),
+    [candidate, project, revisionParam],
   );
   const revisionQuery = useRevision(revisionId);
   const revision = revisionQuery.data ?? null;

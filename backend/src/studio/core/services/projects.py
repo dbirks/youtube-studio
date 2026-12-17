@@ -92,7 +92,7 @@ async def get_shell(session: AsyncSession) -> dict:
         )
     ).scalar_one()
     # One activity list feeds the header pill, the Home panel and the sidebar
-    # (owner observation 2); running_tasks stays as the task-row count.
+    # (usage review 2); running_tasks stays as the task-row count.
     activity = await shell_service.get_activity(session)
     return {
         "badge": int(badge),

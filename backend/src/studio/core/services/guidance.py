@@ -7,9 +7,85 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from studio.core.models import GuidanceProposal, GuidanceVersion
+from studio.core.models import GuidanceProposal, GuidanceVersion, Remark, Revision
 from studio.core.services.serializers import guidance_proposal_dict, guidance_version_dict
 from studio.errors import ApiError
+
+#: Usage review 2026-12: evidence for a revision that was deleted reads
+#: as this sentence instead of an id or an empty chip.
+MISSING_REVISION_LABEL = "a version that no longer exists"
+#: A remark further away than this from the evidence time is about something
+#: else: the quote stays empty rather than showing words that do not belong.
+QUOTE_WINDOW_MS = 1000
+
+
+async def _evidence_out(session: AsyncSession, prop: GuidanceProposal) -> list[dict]:
+    """Evidence items enriched with their revision label and remark quote.
+
+    Stored rows only carry ``{revision_id, at_ms}`` (older rows too — the
+    enrichment happens at read time, so existing proposals are filled as
+    well). The label names the revision ("… rev 4"). A stored quote wins;
+    without one it is the remark at that time on the same revision. A revision that no
+    longer exists reads as :data:`MISSING_REVISION_LABEL`.
+    """
+    items = [item for item in (prop.evidence or []) if isinstance(item, dict)]
+    rev_ids: set[uuid.UUID] = set()
+    for item in items:
+        raw = item.get("revision_id")
+        if isinstance(raw, str):
+            try:
+                rev_ids.add(uuid.UUID(raw))
+            except ValueError:
+                pass
+    revisions: dict[uuid.UUID, Revision] = {}
+    remarks: dict[uuid.UUID, list[Remark]] = {}
+    if rev_ids:
+        rows = (
+            (await session.execute(select(Revision).where(Revision.id.in_(rev_ids))))
+            .scalars()
+            .all()
+        )
+        revisions = {row.id: row for row in rows}
+        remark_rows = (
+            (await session.execute(select(Remark).where(Remark.revision_id.in_(rev_ids))))
+            .scalars()
+            .all()
+        )
+        for remark in remark_rows:
+            remarks.setdefault(remark.revision_id, []).append(remark)
+    out: list[dict] = []
+    for item in items:
+        raw_id = item.get("revision_id")
+        revision_id = raw_id if isinstance(raw_id, str) else ""
+        raw_at = item.get("at_ms")
+        at_ms = int(raw_at) if isinstance(raw_at, (int, float)) else 0
+        label = MISSING_REVISION_LABEL
+        stored_quote = item.get("quote")
+        quote = stored_quote if isinstance(stored_quote, str) else ""
+        revision: Revision | None = None
+        if revision_id != "":
+            try:
+                revision = revisions.get(uuid.UUID(revision_id))
+            except ValueError:
+                revision = None
+        if revision is not None:
+            label = f"{revision.title} rev {str(revision.number)}"
+            near = [
+                rem
+                for rem in remarks.get(revision.id, [])
+                if abs(rem.at_ms - at_ms) <= QUOTE_WINDOW_MS
+            ]
+            if quote == "" and near:
+                quote = min(near, key=lambda rem: abs(rem.at_ms - at_ms)).text
+        out.append({"revision_id": revision_id, "at_ms": at_ms, "label": label, "quote": quote})
+    return out
+
+
+async def _proposal_out(session: AsyncSession, prop: GuidanceProposal) -> dict:
+    """The proposal dict with its evidence enriched (see :func:`_evidence_out`)."""
+    out = guidance_proposal_dict(prop)
+    out["evidence"] = await _evidence_out(session, prop)
+    return out
 
 
 def _apply_proposal_to_version(
@@ -69,7 +145,7 @@ async def get_guidance(session: AsyncSession) -> dict:
     return {
         "current": guidance_version_dict(current) if current else None,
         "versions": [guidance_version_dict(v) for v in versions],
-        "proposals": [guidance_proposal_dict(p) for p in proposals],
+        "proposals": [await _proposal_out(session, p) for p in proposals],
     }
 
 
@@ -121,7 +197,7 @@ async def accept_proposal(session: AsyncSession, proposal_id: uuid.UUID) -> dict
     prop.resolved_at = now
     await session.flush()
     return {
-        "proposal": guidance_proposal_dict(prop),
+        "proposal": await _proposal_out(session, prop),
         "version": guidance_version_dict(new_ver),
     }
 
@@ -152,7 +228,7 @@ async def edit_proposal(
         prop.resolved_at = now
     await session.flush()
     return {
-        "proposal": guidance_proposal_dict(prop),
+        "proposal": await _proposal_out(session, prop),
         "version": guidance_version_dict(new_ver) if new_ver else None,
     }
 
@@ -162,7 +238,7 @@ async def reject_proposal(session: AsyncSession, proposal_id: uuid.UUID) -> dict
     prop.state = "rejected"
     prop.resolved_at = datetime.now(UTC)
     await session.flush()
-    return {"proposal": guidance_proposal_dict(prop), "version": None}
+    return {"proposal": await _proposal_out(session, prop), "version": None}
 
 
 async def project_only_proposal(
@@ -182,4 +258,4 @@ async def project_only_proposal(
     prop.state = "project_only"
     prop.resolved_at = datetime.now(UTC)
     await session.flush()
-    return {"proposal": guidance_proposal_dict(prop), "version": None}
+    return {"proposal": await _proposal_out(session, prop), "version": None}
