@@ -1,20 +1,15 @@
 """State logic for durable voice capture.
 
-Routes stay thin: every decision (idempotency, gaps, finalize races, the
-no-speech rule) lives here. Transactions are owned by these functions; the
-routes only hand over a session.
+Routes stay thin: every decision (idempotency, gaps, two-step finalize,
+purging, the no-speech rule) lives here.
 
 Locking choices:
-- Chunk writes and finalize lock the capture row with SELECT ... FOR UPDATE,
-  so concurrent PUTs of the same seq serialize: one stores, the other sees the
-  committed row and reports a duplicate (or a hash conflict).
-- ffmpeg assembly runs with NO row lock held. It can take seconds; holding the
-  lock would stall every other upload of the capture. The state checks commit
-  first, and the decision transaction re-verifies after assembly, so a chunk
-  that lands mid-assembly is still accounted for.
+- Chunk writes, step-one finalize, discard, and purge lock the capture row with
+  SELECT ... FOR UPDATE, serializing conflicting state transitions.
+- Step two (join_capture in runner.py) runs out of band under a capture-scoped
+  Postgres advisory lock over the frozen chunk set.
 """
 
-import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -26,14 +21,14 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from studio.capture import speech
-from studio.capture.storage import AssembledAudio, ChunkStorage, StorageError
+from studio.capture.runner import FinalizeRunner
+from studio.capture.storage import ChunkStorage
 from studio.config import Settings
 from studio.errors import ApiError
 from studio.models import Capture, CaptureChunk, CaptureEvent, TranscriptionJob
 
-#: How many times finalize re-assembles when a chunk lands mid-assembly.
-MAX_ASSEMBLY_ATTEMPTS = 5
+#: How long POST /finalize waits for step two before returning processing.
+FINALIZE_WAIT_S = 25.0
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +106,7 @@ def _capture_payload(
         "missing_seqs": progress["missing_seqs"],
         "interrupted": _is_interrupted(cap, settings, now),
         "transcription": "pending" if has_job else None,
+        "audio_problem": cap.audio_problem,
     }
 
 
@@ -186,10 +182,7 @@ async def list_captures(
 async def create_capture(
     session: AsyncSession, settings: Settings, payload: dict[str, Any]
 ) -> tuple[dict[str, Any], bool]:
-    """Create a capture, or return the existing one when ``client_id`` repeats.
-
-    Returns ``(capture, created)``: ``created`` is True only for a fresh 201.
-    """
+    """Create a capture, or return the existing one when ``client_id`` repeats."""
     started_at: datetime = payload["started_at"]
     if started_at.tzinfo is None:
         started_at = started_at.replace(tzinfo=UTC)
@@ -214,7 +207,6 @@ async def create_capture(
             else:
                 session.add(cap)
     except IntegrityError:
-        # Lost a race with a concurrent POST of the same client_id: that one wins.
         existing = (
             await session.execute(select(Capture).where(Capture.client_id == cap.client_id))
         ).scalar_one_or_none()
@@ -236,11 +228,9 @@ async def put_chunk(
     segment: int,
     start_ms: int,
     duration_ms: int,
-    speech_ms: int,
+    speech_ms: int | None,
 ) -> dict[str, Any]:
     """Store one chunk durably, then acknowledge. Idempotent by (capture_id, seq)."""
-    # Write and fsync the temp file before taking the row lock so the lock is
-    # held only for the checks, the atomic rename and the row commit.
     tmp = await storage.write_chunk_temp(capture_id, body)
     try:
         async with session.begin():
@@ -262,7 +252,13 @@ async def put_chunk(
                         stored_sha256=existing.sha256,
                         provided_sha256=sha256,
                     )
-                # Identical duplicate: 200 even if the capture is no longer recording.
+                if cap.purged_at is not None:
+                    raise ApiError(
+                        410,
+                        "audio_purged",
+                        "capture audio has been purged",
+                        seq=seq,
+                    )
                 progress = await capture_progress(session, capture_id)
                 response = {
                     "seq": seq,
@@ -276,9 +272,6 @@ async def put_chunk(
                     raise ApiError(
                         409, "not_recording", "capture is not recording", state=cap.state
                     )
-                # Durable write before the row commits (contract rule 1). The rename
-                # and dir fsync are quick syscalls; unlike ffmpeg they do not justify
-                # holding the row lock any longer.
                 await storage.commit_chunk_file(tmp, capture_id, seq)
                 session.add(
                     CaptureChunk(
@@ -306,11 +299,9 @@ async def put_chunk(
                     "saved_through_ms": progress["saved_through_ms"],
                     "missing_seqs": progress["missing_seqs"],
                 }
-        # After a successful commit: no-op when the file was renamed into place;
-        # removes the unused temp on the duplicate path.
         storage.remove_file(tmp)
         return response
-    except Exception:
+    except BaseException:
         storage.remove_file(tmp)
         raise
 
@@ -327,8 +318,6 @@ async def add_events(
             )
         accepted = 0
         if events:
-            # RETURNING counts only rows actually inserted (conflicts are skipped),
-            # which rowcount does not reliably report for multi-row ON CONFLICT.
             stmt = (
                 pg_insert(CaptureEvent)
                 .values(
@@ -352,165 +341,66 @@ async def add_events(
     return {"accepted": accepted, "duplicates": len(events) - accepted}
 
 
-async def _finish_capture(
-    session: AsyncSession, cap: Capture, *, state: str, queue_job: bool
-) -> None:
-    cap.state = state
-    cap.finalized_at = _now()
-    cap.last_activity_at = _now()
-    if queue_job:
-        existing = (
-            await session.execute(
-                select(TranscriptionJob.id).where(TranscriptionJob.capture_id == cap.id)
-            )
-        ).first()
-        if existing is None:
-            session.add(TranscriptionJob(capture_id=cap.id, state="pending"))
-            # autoflush is off; make the new job visible to the serialize read below.
-            await session.flush()
-
-
 async def finalize(
     session: AsyncSession,
     settings: Settings,
-    storage: ChunkStorage,
+    runner: FinalizeRunner,
     capture_id: uuid.UUID,
     last_seq: int,
     accept_gaps: bool = False,
+    wait_timeout_s: float = FINALIZE_WAIT_S,
 ) -> dict[str, Any]:
-    """Finalize a capture: verify completeness, join audio, decide speech vs no_speech.
-
-    Idempotent: an already-finalized capture returns as-is and never gets a
-    second transcription job. With ``accept_gaps`` missing chunks are assembled
-    as they exist and remain visible in ``missing_seqs``.
-    """
-    # Phase 1: validate under the row lock. This also serializes against a late
-    # chunk PUT: whichever grabs the lock first wins, and a chunk that lands
-    # after finalize is rejected as not_recording (or counted as a duplicate).
+    """Step one: validate completeness, freeze chunks as ``processing``, and wait for step two."""
+    should_wait = False
     async with session.begin():
         cap = await lock_capture(session, capture_id)
-        if cap.state != "recording":
+        if cap.state in ("finalized", "no_speech"):
             return await serialize_capture(session, settings, cap)
-        rows = (
-            await session.execute(
-                select(CaptureChunk.seq, CaptureChunk.segment).where(
-                    CaptureChunk.capture_id == capture_id
+        if cap.state == "discarded":
+            raise ApiError(409, "not_recording", "capture was discarded", state=cap.state)
+        if cap.state == "processing":
+            should_wait = True
+        else:
+            rows = (
+                await session.execute(
+                    select(CaptureChunk.seq).where(CaptureChunk.capture_id == capture_id)
                 )
-            )
-        ).all()
-        seqs = {row.seq for row in rows}
-        highest = max(seqs) if seqs else -1
-        missing = [s for s in range(highest + 1) if s not in seqs]
-        # Reject when the highest stored seq is below last_seq, not only for gaps.
-        if not accept_gaps and (highest < last_seq or missing):
-            gaps = [s for s in range(max(highest, last_seq) + 1) if s not in seqs]
-            raise ApiError(
-                409,
-                "incomplete",
-                "capture is not complete",
-                missing_seqs=gaps,
-                highest_seq=highest,
-                last_seq=last_seq,
-            )
-    # NOTE: no fast path here. Every finalized capture needs the joined audio
-    # artifact for GET /audio, so assembly always runs; the client-speech shortcut
-    # only affects the no_speech decision, which phase 3 makes.
-
-    assembled: AssembledAudio | None = None
-    try:
-        for attempt in range(1, MAX_ASSEMBLY_ATTEMPTS + 1):
-            if attempt > 1:
-                async with session.begin():
-                    rows = (
-                        await session.execute(
-                            select(CaptureChunk.seq, CaptureChunk.segment).where(
-                                CaptureChunk.capture_id == capture_id
-                            )
-                        )
-                    ).all()
-            assembled_set = {(row.segment, row.seq) for row in rows}
-
-            # Phase 2: assemble and analyse with no row lock held. Any failure is
-            # treated as "speech present" in phase 3: filing a quiet note beats
-            # losing audio.
-            analysis: speech.SpeechAnalysis | None = None
-            analysis_ok = False
-            try:
-                assembled = await storage.assemble(
-                    capture_id, [(row.segment, row.seq) for row in rows]
+            ).all()
+            seqs = {row.seq for row in rows}
+            highest = max(seqs) if seqs else -1
+            missing = [s for s in range(highest + 1) if s not in seqs]
+            if highest > last_seq:
+                raise ApiError(
+                    409,
+                    "more_audio_exists",
+                    "capture has chunks beyond last_seq",
+                    highest_seq=highest,
+                    last_seq=last_seq,
                 )
-            except (StorageError, OSError, ValueError):
-                assembled = None
-            else:
-                try:
-                    analysis = await asyncio.to_thread(speech.analyze_pcm_file, assembled.pcm_path)
-                    analysis_ok = True
-                except (StorageError, OSError, ValueError):
-                    analysis_ok = False
+            if not accept_gaps and (highest < last_seq or missing):
+                gaps = [s for s in range(max(highest, last_seq) + 1) if s not in seqs]
+                raise ApiError(
+                    409,
+                    "incomplete",
+                    "capture is not complete",
+                    missing_seqs=gaps,
+                    highest_seq=highest,
+                    last_seq=last_seq,
+                )
+            cap.state = "processing"
+            cap.accept_gaps = accept_gaps
+            cap.finalize_last_seq = last_seq
+            cap.last_activity_at = _now()
+            should_wait = True
 
-            # Phase 3: under the lock, confirm the assembled set still matches.
-            # Do not publish the ogg until the set is confirmed.
-            requeue = False
-            async with session.begin():
-                cap = await lock_capture(session, capture_id)
-                if cap.state != "recording":
-                    return await serialize_capture(session, settings, cap)
-                current_rows = (
-                    await session.execute(
-                        select(
-                            CaptureChunk.seq,
-                            CaptureChunk.segment,
-                            CaptureChunk.speech_ms,
-                        ).where(CaptureChunk.capture_id == capture_id)
-                    )
-                ).all()
-                current_set = {(row.segment, row.seq) for row in current_rows}
-                if current_set != assembled_set:
-                    if attempt >= MAX_ASSEMBLY_ATTEMPTS:
-                        logger.error(
-                            "capture %s changed chunks during %d assembly attempts;"
-                            " finalizing as speech with the last assembly",
-                            capture_id,
-                            MAX_ASSEMBLY_ATTEMPTS,
-                        )
-                        if assembled is not None:
-                            try:
-                                await storage.publish_assembled(capture_id, assembled)
-                            except (StorageError, OSError) as exc:
-                                logger.error(
-                                    "publishing last assembly failed for %s: %s",
-                                    capture_id,
-                                    exc,
-                                )
-                        await _finish_capture(session, cap, state="finalized", queue_job=True)
-                    else:
-                        requeue = True
-                else:
-                    if assembled is not None:
-                        try:
-                            await storage.publish_assembled(capture_id, assembled)
-                        except (StorageError, OSError) as exc:
-                            logger.error("publishing assembly failed for %s: %s", capture_id, exc)
-                            analysis = None
-                            analysis_ok = False
-                    client_speech_now = sum(row.speech_ms for row in current_rows)
-                    server_speech = analysis_ok and analysis is not None and analysis.speech
-                    if not current_rows:
-                        state = "no_speech"
-                    elif client_speech_now > 0 or not analysis_ok or server_speech:
-                        state = "finalized"
-                    else:
-                        state = "no_speech"
-                    await _finish_capture(session, cap, state=state, queue_job=state == "finalized")
-            if requeue:
-                if assembled is not None:
-                    await storage.remove_work_dir(assembled.work_dir)
-                    assembled = None
-                continue
-            return await serialize_capture(session, settings, cap)
-    finally:
-        if assembled is not None:
-            await storage.remove_work_dir(assembled.work_dir)
+    if should_wait:
+        entry, start_gen = runner.enqueue(capture_id, wake=True)
+        await runner.wait_for(entry, start_gen, wait_s=wait_timeout_s)
+
+    session.expire_all()
+    async with session.begin():
+        cap = (await session.execute(select(Capture).where(Capture.id == capture_id))).scalar_one()
+        return await serialize_capture(session, settings, cap)
 
 
 async def discard_capture(
@@ -529,7 +419,7 @@ async def discard_capture(
 
 
 async def purge_audio(session: AsyncSession, storage: ChunkStorage, capture_id: uuid.UUID) -> None:
-    """Delete stored audio, but only for no_speech or discarded captures."""
+    """Delete stored audio under capture lock, tolerating missing files, and set purged_at."""
     async with session.begin():
         cap = await lock_capture(session, capture_id)
         if cap.state not in ("no_speech", "discarded"):
@@ -539,8 +429,9 @@ async def purge_audio(session: AsyncSession, storage: ChunkStorage, capture_id: 
                 "audio can only be purged for no_speech or discarded captures",
                 state=cap.state,
             )
-    # Files go after the state check commits; purge is an explicit, owner-driven act.
-    await storage.purge_capture(capture_id)
+        await storage.purge_capture(capture_id)
+        if cap.purged_at is None:
+            cap.purged_at = _now()
 
 
 async def resolve_audio_path(
@@ -551,8 +442,10 @@ async def resolve_audio_path(
     ).scalar_one_or_none()
     if cap is None:
         raise ApiError(404, "not_found", "capture not found", capture_id=str(capture_id))
-    if cap.state == "recording":
+    if cap.state in ("recording", "processing"):
         raise ApiError(404, "not_finalized", "joined audio is available only after finalize")
+    if cap.state not in ("finalized", "no_speech"):
+        raise ApiError(404, "audio_unavailable", "joined audio is not available")
     path = storage.joined_audio_path(capture_id)
     if not path.is_file():
         raise ApiError(404, "audio_unavailable", "joined audio is not available")

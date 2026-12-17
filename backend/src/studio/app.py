@@ -11,6 +11,7 @@ from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from studio.capture.routes import router as capture_router
+from studio.capture.runner import FinalizeRunner
 from studio.capture.storage import ChunkStorage
 from studio.config import Settings
 from studio.db import make_engine, make_session_factory
@@ -37,9 +38,11 @@ def _error_envelope(code: str, message: str, **details: Any) -> dict[str, Any]:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await app.state.storage.cleanup_stale()
+    await app.state.finalize_runner.start()
     try:
         yield
     finally:
+        await app.state.finalize_runner.stop()
         await app.state.engine.dispose()
 
 
@@ -50,6 +53,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = make_engine(settings.database_url)
     app.state.session_factory = make_session_factory(app.state.engine)
     app.state.storage = ChunkStorage(settings.media_dir)
+    app.state.finalize_runner = FinalizeRunner(
+        app.state.engine,
+        app.state.session_factory,
+        settings,
+        app.state.storage,
+    )
 
     @app.middleware("http")
     async def origin_check(request: Request, call_next):

@@ -75,6 +75,41 @@ def probe_duration(path: Path) -> float:
     return float(result.stdout.strip())
 
 
+def probe_window_freqs(path: Path, window_s: float = 0.5) -> list[float]:
+    """Return the dominant frequency (Hz) in each consecutive ``window_s`` window."""
+    import numpy as np
+
+    pcm_proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(path),
+            "-ac",
+            "1",
+            "-ar",
+            "48000",
+            "-f",
+            "s16le",
+            "pipe:1",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    samples = np.frombuffer(pcm_proc.stdout, dtype="<i2").astype(np.float64)
+    win = int(48000 * window_s)
+    freqs = np.fft.rfftfreq(win, d=1.0 / 48000.0)
+    out: list[float] = []
+    for start in range(0, len(samples) - win + 1, win):
+        chunk = samples[start : start + win]
+        spectrum = np.abs(np.fft.rfft(chunk))
+        spectrum[0] = 0.0
+        out.append(float(freqs[int(np.argmax(spectrum))]))
+    return out
+
+
 async def create_capture(
     client: httpx.AsyncClient, client_id: str | None = None, kind: str = "note"
 ) -> dict:

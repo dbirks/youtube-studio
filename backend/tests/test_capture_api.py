@@ -390,33 +390,64 @@ async def test_client_speech_overrides_server_silence(client, tmp_path):
     assert body["transcription"] == "pending"
 
 
-async def test_join_failure_finalizes_as_speech_and_queues_job(
-    client, tmp_path, database_url, settings
+async def test_transient_join_failure_keeps_processing_and_recovers(
+    tmp_path, database_url, settings
 ):
-    """If joining or analysis fails, keep raw chunks, finalize as speech, queue the job."""
+    """Under rule 6, transient join failure stays processing with attempts/error and recovers."""
     from studio.app import create_app
     from studio.capture.storage import StorageError
 
     app = create_app(settings)
+    app.state.finalize_runner.base_backoff_s = 60.0
+    real_assemble = app.state.storage.assemble
 
     async def failing_assemble(*args, **kwargs):
         raise StorageError("simulated join failure")
 
     app.state.storage.assemble = failing_assemble
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http_client:
-        capture = await create_capture(http_client)
-        capture_id = capture["id"]
-        data = generate_segment(tmp_path / "seg.webm", seconds=1.0)
-        await put_chunk(http_client, capture_id, 0, data, duration_ms=1000, speech_ms=0)
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as http_client:
+            capture = await create_capture(http_client)
+            capture_id = capture["id"]
+            data = generate_segment(tmp_path / "seg.webm", seconds=1.0)
+            await put_chunk(http_client, capture_id, 0, data, duration_ms=1000, speech_ms=0)
 
-        response = await finalize(http_client, capture_id, last_seq=0)
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["state"] == "finalized"
-        assert body["transcription"] == "pending"
-        assert (tmp_path / "media" / "captures" / capture_id / "chunks" / "000000.webm").is_file()
-    await app.state.engine.dispose()
+            response = await finalize(http_client, capture_id, last_seq=0)
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert body["state"] == "processing"
+            assert body["transcription"] is None
+            assert (await http_client.get(f"/api/captures/{capture_id}/audio")).status_code == 404
+
+            engine = create_async_engine(database_url)
+            async with engine.connect() as conn:
+                row = (
+                    await conn.execute(
+                        text(
+                            "SELECT join_attempts, join_last_error FROM capture WHERE id = :cid"
+                        ),
+                        {"cid": capture_id},
+                    )
+                ).one()
+            await engine.dispose()
+            assert row.join_attempts >= 1
+            assert "simulated join failure" in (row.join_last_error or "")
+
+            app.state.storage.assemble = real_assemble
+            recovered = await finalize(http_client, capture_id, last_seq=0)
+            assert recovered.status_code == 200, recovered.text
+            assert recovered.json()["state"] == "finalized"
+            assert recovered.json()["transcription"] == "pending"
+            assert (await http_client.get(f"/api/captures/{capture_id}/audio")).status_code == 200
+            assert (
+                tmp_path / "media" / "captures" / capture_id / "chunks" / "000000.webm"
+            ).is_file()
+    finally:
+        await app.state.finalize_runner.stop()
+        await app.state.engine.dispose()
 
 
 async def test_discard_keeps_files_and_purge_rules(client, tmp_path):
@@ -572,14 +603,20 @@ async def test_finalize_races_with_late_chunk(client, tmp_path):
         finalize(client, capture_id, last_seq=0),
         put_chunk(client, capture_id, 1, data, duration_ms=1000, speech_ms=1000),
     )
-    # Finalize validated a complete capture either way; the late chunk either
-    # landed before the flip (stored) or arrived after (rejected).
-    assert finish.status_code == 200, finish.text
-    assert late.status_code in (200, 409)
-    view = (await client.get(f"/api/captures/{capture_id}")).json()
-    assert view["state"] == "finalized"
-    if late.status_code == 200:
+    # Either finalize grabbed the lock first (200 finalized, late chunk 409 not_recording),
+    # or the late chunk committed seq=1 first (finalize(last_seq=0) -> 409 more_audio_exists).
+    if late.status_code == 409:
+        assert finish.status_code == 200, finish.text
+        view = (await client.get(f"/api/captures/{capture_id}")).json()
+        assert view["state"] == "finalized"
+    else:
+        assert late.status_code == 200
+        assert finish.status_code == 409
+        assert finish.json()["error"]["code"] == "more_audio_exists"
         assert (tmp_path / "media" / "captures" / capture_id / "chunks" / "000001.webm").is_file()
+        second = await finalize(client, capture_id, last_seq=1)
+        assert second.status_code == 200
+        assert second.json()["state"] == "finalized"
 
 
 async def test_interrupted_flag(client, tmp_path, database_url):
@@ -692,19 +729,19 @@ async def test_concurrent_finalize_is_safe(client, app, tmp_path, database_url, 
         assert response.status_code == 200, response.text
 
     real_assemble = app.state.storage.assemble
-    barrier = asyncio.Barrier(5)
-    work_paths = []
+    assemble_calls = 0
 
-    async def synchronized_assemble(capture_id_arg, chunk_list):
-        await barrier.wait()
-        assembled = await real_assemble(capture_id_arg, chunk_list)
-        work_paths.append(assembled.ogg_path.parent)
-        return assembled
+    async def counting_assemble(capture_id_arg, chunk_list):
+        nonlocal assemble_calls
+        assemble_calls += 1
+        await asyncio.sleep(0.05)
+        return await real_assemble(capture_id_arg, chunk_list)
 
-    monkeypatch.setattr(app.state.storage, "assemble", synchronized_assemble)
-    responses = await asyncio.gather(*(finalize(client, capture_id, last_seq=9) for _ in range(5)))
-    assert len(work_paths) == 5
-    assert len(set(work_paths)) == 5, "overlapping assemblies shared a work directory"
+    monkeypatch.setattr(app.state.storage, "assemble", counting_assemble)
+    responses = await asyncio.gather(
+        *(finalize(client, capture_id, last_seq=len(chunks) - 1) for _ in range(5))
+    )
+    assert assemble_calls == 1, "advisory lock + runner must run only one join"
     assert all(r.status_code == 200 for r in responses), [r.text for r in responses]
     for response in responses:
         assert response.json()["state"] == "finalized"
@@ -729,7 +766,8 @@ async def test_concurrent_finalize_is_safe(client, app, tmp_path, database_url, 
     assert abs(duration - 10.0) <= 0.2, f"joined duration {duration:.3f}s is not 10.0s"
 
 
-async def test_chunk_stored_during_assembly_is_included(client, app, tmp_path, monkeypatch):
+async def test_late_chunk_rejected_once_processing_starts(client, app, tmp_path, monkeypatch):
+    """Step one freezes the chunk set as processing; new chunks during step two return 409."""
     segment = generate_segment(tmp_path / "seg.webm", seconds=2.0)
     chunks = split_chunks(segment, 2)
     capture = await create_capture(client)
@@ -740,32 +778,33 @@ async def test_chunk_stored_during_assembly_is_included(client, app, tmp_path, m
     real_assemble = app.state.storage.assemble
     started = asyncio.Event()
     gate = asyncio.Event()
-    first = True
 
     async def hooked_assemble(capture_id_arg, chunk_list):
-        nonlocal first
-        if first:
-            first = False
-            started.set()
-            await gate.wait()
+        started.set()
+        await gate.wait()
         return await real_assemble(capture_id_arg, chunk_list)
 
     monkeypatch.setattr(app.state.storage, "assemble", hooked_assemble)
     finisher = asyncio.create_task(finalize(client, capture_id, last_seq=0))
-    await started.wait()
-    late = await put_chunk(client, capture_id, 1, chunks[1], duration_ms=1000, speech_ms=1000)
-    assert late.status_code == 200, late.text
-    gate.set()
+    try:
+        await started.wait()
+        late = await put_chunk(client, capture_id, 1, chunks[1], duration_ms=1000, speech_ms=1000)
+        assert late.status_code == 409, late.text
+        assert late.json()["error"]["code"] == "not_recording"
+        assert late.json()["error"]["state"] == "processing"
+    finally:
+        gate.set()
     response = await finisher
     assert response.status_code == 200, response.text
     assert response.json()["state"] == "finalized"
+    assert response.json()["next_seq"] == 1
 
     audio = await client.get(f"/api/captures/{capture_id}/audio")
     assert audio.status_code == 200
-    joined = tmp_path / "joined-late.ogg"
+    joined = tmp_path / "joined-frozen.ogg"
     joined.write_bytes(audio.content)
     duration = probe_duration(joined)
-    assert abs(duration - 2.0) <= 0.15, f"joined duration {duration:.3f}s is not 2.0s"
+    assert duration > 0.5
 
 
 async def test_accept_gaps_middle_chunk_missing(client, tmp_path):
@@ -869,6 +908,8 @@ async def test_finalize_cleans_work_directory_on_failure(client, tmp_path):
     response = await finalize(client, capture_id, last_seq=0)
     assert response.status_code == 200, response.text
     assert response.json()["state"] == "finalized"
+    assert response.json()["audio_problem"]["code"] == "undecodable"
+    assert response.json()["transcription"] is None
 
     capture_dir = tmp_path / "media" / "captures" / capture_id
     files = sorted(

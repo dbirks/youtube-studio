@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from studio.capture import service
+from studio.capture.runner import FinalizeRunner
 from studio.capture.storage import ChunkStorage
 from studio.config import Settings
 from studio.errors import ApiError
@@ -25,6 +26,10 @@ def get_settings(request: Request) -> Settings:
 
 def get_storage(request: Request) -> ChunkStorage:
     return request.app.state.storage
+
+
+def get_runner(request: Request) -> FinalizeRunner:
+    return request.app.state.finalize_runner
 
 
 async def get_session(request: Request):
@@ -160,6 +165,19 @@ def _int_header(request: Request, name: str, default: int) -> int:
     return value
 
 
+def _optional_int_header(request: Request, name: str) -> int | None:
+    raw = request.headers.get(name)
+    if raw is None or raw == "":
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ApiError(422, "validation_error", f"{name} must be an integer") from None
+    if value < 0:
+        raise ApiError(422, "validation_error", f"{name} must not be negative")
+    return value
+
+
 @router.put("/{capture_id}/chunks/{seq}")
 async def put_chunk(
     request: Request,
@@ -192,7 +210,7 @@ async def put_chunk(
         segment=_int_header(request, "X-Chunk-Segment", 0),
         start_ms=_int_header(request, "X-Chunk-Start-Ms", 0),
         duration_ms=_int_header(request, "X-Chunk-Duration-Ms", 0),
-        speech_ms=_int_header(request, "X-Chunk-Speech-Ms", 0),
+        speech_ms=_optional_int_header(request, "X-Chunk-Speech-Ms"),
     )
     return result
 
@@ -226,10 +244,10 @@ async def finalize(
     body: FinalizeRequest,
     session: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
-    storage: ChunkStorage = Depends(get_storage),
+    runner: FinalizeRunner = Depends(get_runner),
 ):
     return await service.finalize(
-        session, settings, storage, capture_id, body.last_seq, accept_gaps=body.accept_gaps
+        session, settings, runner, capture_id, body.last_seq, accept_gaps=body.accept_gaps
     )
 
 

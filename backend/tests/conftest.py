@@ -64,6 +64,7 @@ async def app(settings: Settings):
     try:
         yield application
     finally:
+        await application.state.finalize_runner.stop()
         await application.state.engine.dispose()
 
 

@@ -4,6 +4,7 @@ Every chunk the server acknowledged before the kill must still be on disk,
 byte for byte, and the capture must continue and finalize afterwards.
 """
 
+import asyncio
 import os
 import signal
 import socket
@@ -16,7 +17,9 @@ from pathlib import Path
 
 import httpx
 import pytest
-from tests.helpers import generate_segment, put_chunk
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from tests.helpers import generate_segment, probe_duration, put_chunk, sha256_hex
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
@@ -162,3 +165,153 @@ async def test_acknowledged_chunks_survive_sigkill(uvicorn_process: UvicornProce
         # Pre-kill files are untouched.
         for seq, data in enumerate(chunk_bytes[:2]):
             assert (chunks_dir / f"{seq:06d}.webm").read_bytes() == data
+
+
+async def test_sigkill_during_step_two_recovers_on_restart(
+    uvicorn_process: UvicornProcess, database_url: str, tmp_path: Path
+):
+    """SIGKILL while state='processing' recovers automatically on startup without re-POSTing."""
+    seg = generate_segment(tmp_path / "seg.webm", seconds=0.5, frequency=440)
+    num_segments = 25
+
+    async with httpx.AsyncClient(base_url=uvicorn_process.base_url, timeout=30) as client:
+        created = await client.post(
+            "/api/captures",
+            json={
+                "client_id": str(uuid.uuid4()),
+                "kind": "note",
+                "mime_type": "audio/webm;codecs=opus",
+                "started_at": datetime.now(UTC).isoformat(),
+            },
+        )
+        assert created.status_code == 201, created.text
+        capture_id = created.json()["id"]
+
+        for seq in range(num_segments):
+            resp = await put_chunk(
+                client,
+                capture_id,
+                seq,
+                seg,
+                segment=seq,
+                start_ms=seq * 500,
+                duration_ms=500,
+                speech_ms=500,
+            )
+            assert resp.status_code == 200, resp.text
+
+        fin_task = asyncio.create_task(
+            client.post(f"/api/captures/{capture_id}/finalize", json={"last_seq": num_segments - 1})
+        )
+        engine = create_async_engine(database_url)
+        saw_processing = False
+        try:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                async with engine.connect() as conn:
+                    state = (
+                        await conn.execute(
+                            text("SELECT state FROM capture WHERE id = :cid"),
+                            {"cid": capture_id},
+                        )
+                    ).scalar_one()
+                if state == "processing":
+                    saw_processing = True
+                    break
+                await asyncio.sleep(0.01)
+        finally:
+            await engine.dispose()
+
+        assert saw_processing, "capture never entered processing before step two finished"
+        # Hard-kill uvicorn right in the middle of step two.
+        uvicorn_process.kill()
+        fin_task.cancel()
+        await asyncio.gather(fin_task, return_exceptions=True)
+
+    # Confirm DB is still processing before restart.
+    engine = create_async_engine(database_url)
+    async with engine.connect() as conn:
+        state_after_kill = (
+            await conn.execute(
+                text("SELECT state FROM capture WHERE id = :cid"),
+                {"cid": capture_id},
+            )
+        ).scalar_one()
+    await engine.dispose()
+    assert state_after_kill == "processing"
+
+    # Restart uvicorn: startup must pick up the processing capture and finish by itself.
+    uvicorn_process.start()
+    async with httpx.AsyncClient(base_url=uvicorn_process.base_url, timeout=30) as client:
+        deadline = time.monotonic() + 30
+        view = {}
+        while time.monotonic() < deadline:
+            resp = await client.get(f"/api/captures/{capture_id}")
+            assert resp.status_code == 200
+            view = resp.json()
+            if view["state"] != "processing":
+                break
+            await asyncio.sleep(0.1)
+        assert view["state"] == "finalized"
+        assert view["transcription"] == "pending"
+
+        aud = await client.get(f"/api/captures/{capture_id}/audio")
+        assert aud.status_code == 200
+        out_path = tmp_path / "recovered.ogg"
+        out_path.write_bytes(aud.content)
+        duration = probe_duration(out_path)
+        expected_s = num_segments * 0.5
+        assert abs(duration - expected_s) <= 0.5, f"duration {duration:.2f}s != {expected_s:.2f}s"
+
+
+async def test_uvicorn_tcp_disconnect_does_not_cancel_join(
+    uvicorn_process: UvicornProcess, tmp_path: Path
+):
+    """Closing the client TCP socket mid-finalize must not cancel the background join."""
+    seg = generate_segment(tmp_path / "seg10.webm", seconds=5.0, frequency=440)
+    async with httpx.AsyncClient(base_url=uvicorn_process.base_url, timeout=15) as client:
+        created = await client.post(
+            "/api/captures",
+            json={
+                "client_id": str(uuid.uuid4()),
+                "kind": "note",
+                "mime_type": "audio/webm;codecs=opus",
+                "started_at": datetime.now(UTC).isoformat(),
+            },
+        )
+        assert created.status_code == 201
+        capture_id = created.json()["id"]
+        put_resp = await client.put(
+            f"/api/captures/{capture_id}/chunks/0",
+            content=seg,
+            headers={
+                "X-Chunk-Sha256": sha256_hex(seg),
+                "X-Chunk-Duration-Ms": "5000",
+                "X-Chunk-Speech-Ms": "5000",
+            },
+        )
+        assert put_resp.status_code == 200
+
+    sock = socket.create_connection(("127.0.0.1", uvicorn_process.port), timeout=5)
+    body = b'{"last_seq": 0}'
+    req = (
+        f"POST /api/captures/{capture_id}/finalize HTTP/1.1\r\n"
+        f"Host: 127.0.0.1:{uvicorn_process.port}\r\n"
+        f"Content-Type: application/json\r\n"
+        f"Content-Length: {len(body)}\r\n"
+        f"Connection: close\r\n\r\n"
+    ).encode() + body
+    sock.sendall(req)
+    await asyncio.sleep(0.03)
+    sock.close()
+
+    async with httpx.AsyncClient(base_url=uvicorn_process.base_url, timeout=15) as client:
+        deadline = time.monotonic() + 15
+        view = {}
+        while time.monotonic() < deadline:
+            view = (await client.get(f"/api/captures/{capture_id}")).json()
+            if view["state"] != "processing":
+                break
+            await asyncio.sleep(0.05)
+        assert view["state"] == "finalized"
+        assert (await client.get(f"/api/captures/{capture_id}/audio")).status_code == 200

@@ -42,3 +42,6 @@ Decisions made while building without David present, and what was observed. Newe
 - **Durable spike merged, 24 of 24 tests pass on my rerun.** Decision in ADR 0012: agent tasks are plain DBOS child workflows. Hazard found: changing workflow
   code under a running job makes that job fail, so old jobs must finish on old code or restart from saved work.
 - **App contract written** (`docs/contracts/app.md`): flow from voice note to published video, data types, endpoints, events and rules.
+- **Capture storage rebuilt and merged (Hydrogen).** 62 tests pass twice on my rerun, including a test per reproduced review finding. My own check: real Kokoro speech
+  in 6 chunks with a reload in the middle, SIGKILL during joining, restart. It finished by itself in 0.2 s, the length matched, and Qwen ASR
+  returned every sentence. Still untested: a real phone, iOS audio.

@@ -8,17 +8,19 @@ import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     ForeignKey,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     Uuid,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-CAPTURE_STATES = ("recording", "finalized", "no_speech", "discarded")
+CAPTURE_STATES = ("recording", "processing", "finalized", "no_speech", "discarded")
 CAPTURE_KINDS = ("note", "review")
 EVENT_TYPES = (
     "candidate",
@@ -66,6 +68,13 @@ class Capture(Base):
     saved_through_ms: Mapped[int] = mapped_column(Integer, default=0)
     highest_seq: Mapped[int] = mapped_column(Integer, default=-1)
 
+    audio_problem: Mapped[dict | None] = mapped_column(JSONB, default=None)
+    purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    join_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    join_last_error: Mapped[str | None] = mapped_column(Text, default=None)
+    accept_gaps: Mapped[bool] = mapped_column(Boolean, default=False)
+    finalize_last_seq: Mapped[int | None] = mapped_column(Integer, default=None)
+
 
 class CaptureChunk(Base):
     __tablename__ = "capture_chunk"
@@ -79,7 +88,7 @@ class CaptureChunk(Base):
     segment: Mapped[int] = mapped_column(Integer, default=0)
     start_ms: Mapped[int] = mapped_column(Integer, default=0)
     duration_ms: Mapped[int] = mapped_column(Integer, default=0)
-    speech_ms: Mapped[int] = mapped_column(Integer, default=0)
+    speech_ms: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     sha256: Mapped[str] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(Integer)
     #: Storage path relative to the media dir; always derived from server ids, never client strings.
