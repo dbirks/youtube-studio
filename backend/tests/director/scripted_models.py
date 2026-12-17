@@ -750,6 +750,11 @@ def make_scripted_model_factory(scenario: str = "happy"):
                     ]
                 )
 
+            if role_hint == "claim_support":
+                return ModelResponse(
+                    parts=[ToolCallPart(tool_name, {"missing": [], "proven": "all of it"})]
+                )
+
             if role_hint == "explain_draft":
                 return ModelResponse(
                     parts=[

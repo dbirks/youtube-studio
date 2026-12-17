@@ -89,12 +89,30 @@ class DisputedSource(BaseModel):
     quote: str = Field(min_length=1)
 
 
+class ClaimEvidence(BaseModel):
+    """One verbatim quote that shows (a part of) a claim, with its source.
+
+    A claim may carry several: a comparison needs one quote for each side.
+    The first entry is the claim's own quote, so stored fields and pages
+    keep working with a single quote.
+    """
+
+    source_url: str = Field(min_length=1)
+    quote: str = Field(min_length=1)
+    locator: str = ""
+    source_id: str | None = None
+
+
 class ClaimProposal(BaseModel):
     text: str = Field(min_length=1)
     source_url: str | None = None
     quote: str | None = None
     calculation: CalculationSpec | None = None
     disputed_by: DisputedSource | None = None
+    #: Quotes found by the claim support check, first entry = own quote.
+    evidence: list[ClaimEvidence] = Field(default_factory=list)
+    #: Reason recorded when the support check demotes the claim to assumed.
+    support_note: str = ""
 
 
 class MentalObjectSpec(BaseModel):

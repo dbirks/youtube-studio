@@ -573,6 +573,27 @@ async def test_repo_file_list_mechanism_resolution_statement_removal_and_paralle
                     ]
                 )
 
+            if role_hint == "claim_support":
+                # The repair below adds a sentence that its quote does not show.
+                said_more = "Every other model copied it" in str(messages)
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            tname,
+                            {
+                                "missing": ["that others copied it"] if said_more else [],
+                                "proven": (
+                                    "ModelX hashes bigram and trigram keys across 16 heads, "
+                                    "sigmoid gate."
+                                ),
+                            },
+                        )
+                    ]
+                )
+
+            if role_hint == "claim_evidence":
+                return ModelResponse(parts=[ToolCallPart(tname, {"found": False})])
+
             if role_hint == "repair_grounding":
                 # Simulate repair leaving false sentence -> code removal must strip it!
                 return ModelResponse(
@@ -584,7 +605,7 @@ async def test_repo_file_list_mechanism_resolution_statement_removal_and_paralle
                                     {
                                         "text": (
                                             "ModelX hashes bigram and trigram keys across 16 "
-                                            "heads, sigmoid gate."
+                                            "heads, sigmoid gate. Every other model copied it."
                                         ),
                                         "source_url": mod_url,
                                         "quote": (
@@ -673,6 +694,11 @@ async def test_repo_file_list_mechanism_resolution_statement_removal_and_paralle
     assert "prediction block" not in payload["brief"]["summary_reply"]
     assert "16 heads" in payload["brief"]["summary_reply"]
     assert payload["statement_claim_map"]["removed_statements"]
+    # A claim rewritten by the repair is checked again: what its quote does not show is gone.
+    assert [c["text"] for c in payload["brief"]["claims"]] == [
+        "ModelX hashes bigram and trigram keys across 16 heads, sigmoid gate."
+    ]
+    assert payload["claim_support"]["log"][-1]["outcome"] == "reduced"
 
     await step_persist_explore_outputs(str(pid), str(rid), None, synth_json, "[]")
     report = build_project_report(director_settings.database_url, project_id=pid)

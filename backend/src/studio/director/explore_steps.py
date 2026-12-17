@@ -29,6 +29,7 @@ from studio.director.agents_explore import (
     run_rewrite_mental_object,
     run_statement_claim_check,
 )
+from studio.director.claim_support import apply_support_corrections, step_claim_support
 from studio.director.claims import (
     _format_locator,
     check_claim_source_model_match,
@@ -739,6 +740,45 @@ def _synthesis_texts(synth: SynthesisClaims) -> list[str]:
             ]
         )
     return texts
+
+
+async def _support_checked(
+    claims: list[ClaimProposal],
+    ledger: list[dict[str, Any]],
+    sources: list[Any],
+    run_id_str: str,
+    project_id_str: str,
+) -> tuple[list[dict[str, Any]], list[Any], float, list[dict[str, Any]]]:
+    """Run the support check over *ledger* and correct *claims* in place.
+
+    Returns (ledger, log, seconds, usages). One claim that cannot be checked becomes assumed; only
+    a failure of the whole step leaves the claims as they are, and that is logged.
+    """
+    try:
+        raw = json.loads(
+            await step_claim_support(
+                json.dumps(
+                    {
+                        "ledger": ledger,
+                        "run_id": run_id_str,
+                        "project_id": project_id_str,
+                        "sources": [
+                            {
+                                "url": str(s.get("url") or ""),
+                                "title": str(s.get("title") or ""),
+                                "content_text": str(s.get("content_text") or ""),
+                            }
+                            for s in sources
+                        ],
+                    }
+                )
+            )
+        )
+    except Exception as exc:
+        logger.warning("claim support check failed (%s); claims kept as they are", str(exc)[:160])
+        return ledger, [], 0.0, []
+    apply_support_corrections(raw["ledger"], claims)
+    return raw["ledger"], raw["log"], raw["seconds"], raw["usages"]
 
 
 def _precheck_claims_in_memory(
@@ -1524,6 +1564,14 @@ async def step_synthesize_and_judge(
             _log_usage(synth_raw2["usage"])
             ledger = _precheck_claims_in_memory(synth.claims, sources)
 
+    # 2b. Support check: the cited quote must SHOW each claim, part by part.
+    # This runs BEFORE the explanation and the treatments are written, so they
+    # see only the corrected claims.
+    ledger, support_log, support_seconds, support_usages = await _support_checked(
+        synth.claims, ledger, sources, run_id_str, project_id_str
+    )
+    usages.extend(support_usages)
+
     # 3. The explain-first pipeline: free drafts, pick with real faults, one
     # rewrite, the typed stored fields, the divide, and the four treatments.
     # Legacy synthesis fields are the fallback when an explain call fails.
@@ -1826,6 +1874,18 @@ async def step_synthesize_and_judge(
             repaired = GroundingRepairOut.model_validate(rep_raw["output"])
             usages.append(rep_raw["usage"])
             _log_usage(rep_raw["usage"])
+            # The repair may have rewritten claims or their quotes: check those again, or an
+            # unsupported claim comes back as sourced.
+            _, again_log, again_seconds, again_usages = await _support_checked(
+                repaired.claims,
+                _precheck_claims_in_memory(repaired.claims, sources),
+                sources,
+                run_id_str,
+                project_id_str,
+            )
+            support_log.extend(again_log)
+            support_seconds += again_seconds
+            usages.extend(again_usages)
             brief.claims = repaired.claims
             brief.mental_object = repaired.mental_object
             treatments = list(repaired.treatments)
@@ -1919,6 +1979,7 @@ async def step_synthesize_and_judge(
                 "ranking_stats": ranking_stats,
             },
             "grounding_warnings": grounding_warnings,
+            "claim_support": {"log": support_log, "seconds": support_seconds},
             "explain": {
                 "explanation": explain.explanation,
                 "warnings": explain.warnings,
@@ -2017,6 +2078,20 @@ async def step_persist_explore_outputs(
                 title="Statement-to-claim mapping",
                 content=scm,
                 search_text=json.dumps(scm),
+            )
+        if payload.get("claim_support"):
+            cs = payload["claim_support"]
+            save_artifact(
+                cfg.database_url,
+                effect_key=f"claim_support:{run_id_str}",
+                artifact_id=det_uuid(f"claim_support:{run_id_str}"),
+                project_id=pid,
+                run_id=rid,
+                task_id=None,
+                kind="claim_support",
+                title="Claim support check",
+                content=cs,
+                search_text=json.dumps(cs)[:4000],
             )
 
         def _upsert_candidates(conn: Connection) -> dict[str, Any]:

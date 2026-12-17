@@ -539,6 +539,8 @@ def verify_and_store_claims(
             "cqv": quote_verified,
             "cloc": locator,
             "calc": None,
+            "evidence": [e.model_dump() for e in prop.evidence],
+            "support_note": prop.support_note,
         }
 
     # Pass 2: verify calculation claims against arithmetic and named sourced claims.
@@ -588,6 +590,8 @@ def verify_and_store_claims(
             "cqv": False,
             "cloc": locator,
             "calc": calc_payload,
+            "evidence": [e.model_dump() for e in prop.evidence],
+            "support_note": prop.support_note,
         }
 
     base_now = utcnow()
@@ -608,6 +612,8 @@ def verify_and_store_claims(
             cqv: bool = item["cqv"],
             cloc: str | None = item["cloc"],
             ccalc: dict[str, Any] | None = item["calc"],
+            cev: list[dict[str, Any]] = item["evidence"] or [],
+            cnote: str = item["support_note"] or "",
             cts: Any = claim_ts,
         ) -> dict[str, Any]:
             conn.execute(
@@ -647,6 +653,10 @@ def verify_and_store_claims(
             }
             if ccalc is not None:
                 out_row["calculation"] = ccalc
+            if cev:
+                out_row["evidence"] = cev
+            if cnote:
+                out_row["support_note"] = cnote
             return out_row
 
         stored = run_idempotent_effect(database_url, f"claim:{run_id}:{idx}", _insert_claim)

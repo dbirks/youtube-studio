@@ -54,10 +54,11 @@ class ModelRepairFailed(RuntimeError):
 
 
 _OWNER_NAME_RETRY = (
-    "Every text the owner reads addresses them as 'you' or 'your'. "
-    "Remove the owner's name from the reply and from every title, goal, "
-    "assumption, and question field, and rewrite those sentences with "
-    "'you'/'your'."
+    "The owner's name appears in text the owner reads. "
+    "Remove it from the reply and from every title, goal, "
+    "assumption, and question field, and rewrite those sentences: speak to "
+    "the owner as 'you' only about what they asked or should decide, and "
+    "describe the subject itself plainly, never as the owner's."
 )
 
 
