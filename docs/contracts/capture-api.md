@@ -8,13 +8,17 @@ Not yet verified on a real phone or with a live ASR endpoint.
 
 1. An acknowledgement means durable: chunk file written, fsynced, atomically renamed, directory fsynced, and the
    row committed, in that order, before the response is sent.
-2. Chunks are idempotent by `(capture_id, seq)`. Same hash again: 200. Different hash: 409, stored chunk untouched.
+2. Chunks are idempotent by `(capture_id, seq)`. Same hash again: 200. Different hash: 409 `chunk_conflict`, stored chunk untouched.
 3. Chunks may arrive out of order. `saved_through_ms` covers only the contiguous run from seq 0.
 4. `seq` is global to the capture, from 0. `segment` counts MediaRecorder instances, from 0. Every page reload or
    recorder restart starts a new segment, because it starts a new container header. Bytes are concatenated only
    within a segment; segments are decoded separately and then joined.
 5. Audio is never silently dropped. No-speech and discarded captures keep their raw files until an explicit purge.
-6. Finalizing is idempotent and queues at most one transcription job.
+6. Finalizing is idempotent and queues at most one transcription job. Overlapping finalize calls are safe, and the joined
+   audio always contains every chunk acknowledged before the state changed.
+7. If chunks are permanently lost (for example the browser's storage was cleared), the owner can still send what exists:
+   `accept_gaps: true` finalizes with the stored chunks. The client sends it only after telling the owner what is missing.
+   The capture then reports `missing_seqs`, so the gap stays visible.
 
 ## Capture object
 
@@ -37,7 +41,7 @@ Not yet verified on a real phone or with a live ASR endpoint.
 | `GET /api/captures/{id}` | | capture |
 | `PUT /api/captures/{id}/chunks/{seq}` | raw bytes + headers below | 200 `{seq, duplicate, next_seq, saved_through_ms, missing_seqs}` |
 | `POST /api/captures/{id}/events` | `{events: [{client_seq, at_ms, type, payload}]}` | 200 `{accepted, duplicates}` |
-| `POST /api/captures/{id}/finalize` | `{last_seq}` | 200 capture; 409 `incomplete` with `missing_seqs` |
+| `POST /api/captures/{id}/finalize` | `{last_seq, accept_gaps?: false}` | 200 capture; 409 `incomplete` with `missing_seqs` |
 | `POST /api/captures/{id}/discard` | | 200 capture (raw files kept) |
 | `DELETE /api/captures/{id}/audio` | | 204; only for `no_speech` or `discarded`, otherwise 409 |
 | `GET /api/captures/{id}/audio` | | joined audio as `audio/ogg` (Opus); 404 before finalize |
