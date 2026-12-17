@@ -25,11 +25,11 @@ from studio.director.db import (
     utcnow,
 )
 from studio.director.explore_steps import RUN_QUEUE_NAME, set_runtime_settings
+from studio.director.review.workflow import capture_workflow
 from studio.director.workflows import (
     card_answered_workflow,
     register_director_queues,
     register_director_queues_async,
-    transcribe_and_triage_workflow,
     triage_message_workflow,
 )
 from studio.director.workflows_explore import (
@@ -225,9 +225,13 @@ class DirectorWorker:
                 return False
             cid = uuid.UUID(str(job["capture_id"]))
             msg_id = _ensure_owner_message_for_capture(conn, capture_id=cid)
-            with SetWorkflowID(f"transcribe-{cid}"):
+            kind = conn.execute(
+                text("SELECT kind FROM capture WHERE id = :cid"), {"cid": cid}
+            ).scalar_one_or_none()
+            wfid = f"review-{cid}" if kind == "review" else f"transcribe-{cid}"
+            with SetWorkflowID(wfid):
                 run_q.enqueue(
-                    transcribe_and_triage_workflow,
+                    capture_workflow,
                     str(cid),
                     str(msg_id),
                     None,
@@ -286,8 +290,12 @@ class DirectorWorker:
                     if payload.get("message_id")
                     else _ensure_owner_message_for_capture(conn, capture_id=cid)
                 )
-                with SetWorkflowID(f"transcribe-{cid}"):
-                    run_q.enqueue(transcribe_and_triage_workflow, str(cid), str(mid), outbox_id)
+                kind = conn.execute(
+                    text("SELECT kind FROM capture WHERE id = :cid"), {"cid": cid}
+                ).scalar_one_or_none()
+                wfid = f"review-{cid}" if kind == "review" else f"transcribe-{cid}"
+                with SetWorkflowID(wfid):
+                    run_q.enqueue(capture_workflow, str(cid), str(mid), outbox_id)
             elif jtype == "start_explore":
                 run_row = (
                     conn.execute(

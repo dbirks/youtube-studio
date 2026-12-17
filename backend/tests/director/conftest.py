@@ -31,8 +31,30 @@ ALL_TABLES = (
 
 
 @pytest.fixture(scope="session")
-def database_url() -> str:
-    return DIRECTOR_DB_URL
+def database_url(request) -> str:
+    """One database per session, created and dropped so parallel runs never collide."""
+    import uuid
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.engine import make_url
+
+    base = make_url(DIRECTOR_DB_URL)
+    live = any(item.get_closest_marker("live") for item in request.session.items)
+    suffix = f"live_{uuid.uuid4().hex[:6]}" if live else f"t{uuid.uuid4().hex[:8]}"
+    name = f"{base.database}_{suffix}"
+    admin = create_engine(base.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            exists = conn.execute(
+                text("SELECT 1 FROM pg_database WHERE datname = :name"), {"name": name}
+            ).scalar()
+            if not exists:
+                conn.execute(text(f'CREATE DATABASE "{name}"'))
+        yield base.set(database=name).render_as_string(hide_password=False)
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+    finally:
+        admin.dispose()
 
 
 @pytest.fixture(scope="session", autouse=True)
