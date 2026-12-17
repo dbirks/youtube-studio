@@ -157,6 +157,7 @@ async def triage_message_workflow(
             "[]",
             "[]",
             0,
+            run_id_str,
         )
         apply_json = await step_apply_triage(message_id_str, None, triage_json, run_id_str)
         await _enqueue_followups(apply_json)

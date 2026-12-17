@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -15,7 +17,12 @@ from sqlalchemy.engine import Connection
 
 from studio.capture.storage import ChunkStorage
 from studio.director import hooks
-from studio.director.agents import run_card_answer_agent, run_clean_transcript, run_triage
+from studio.director.agents import (
+    log_and_record_model_failure,
+    run_card_answer_agent,
+    run_clean_transcript,
+    run_triage,
+)
 from studio.director.config import load_runtime_config
 from studio.director.context import (
     estimate_quote_recording_ms,
@@ -124,21 +131,38 @@ async def step_transcribe_audio(capture_id_str: str, message_id_str: str) -> str
         await asyncio.to_thread(_record_audio_problem)
         return json.dumps({"ok": False, "audio_problem": audio_problem})
 
-    if _ASR_OVERRIDE is not None:
-        result = await _ASR_OVERRIDE(audio_path, models_cfg.asr_model)
-    else:
-        if not models_cfg.base_url:
-            raise RuntimeError("Inference base URL is not configured for ASR")
-        async with InferenceClient(
-            models_cfg.base_url,
-            api_key=models_cfg.api_key,
-            timeout_s=cfg.inference_timeout_s,
-            connect_timeout_s=cfg.inference_connect_timeout_s,
-            max_retries=cfg.inference_max_retries,
-        ) as client:
-            result = await transcribe(
-                client, audio_path, model=models_cfg.asr_model, word_times=False
-            )
+    t0 = time.monotonic()
+    try:
+        if _ASR_OVERRIDE is not None:
+            result = await _ASR_OVERRIDE(audio_path, models_cfg.asr_model)
+        else:
+            if not models_cfg.base_url:
+                raise RuntimeError("Inference base URL is not configured for ASR")
+            async with InferenceClient(
+                models_cfg.base_url,
+                api_key=models_cfg.api_key,
+                timeout_s=cfg.inference_timeout_s,
+                connect_timeout_s=cfg.inference_connect_timeout_s,
+                max_retries=cfg.inference_max_retries,
+            ) as client:
+                result = await transcribe(
+                    client, audio_path, model=models_cfg.asr_model, word_times=False
+                )
+    except asyncio.CancelledError:
+        logging.getLogger("studio.director.triage").info(
+            "Model call cancelled: step=asr_transcribe model=%s elapsed=%.2fs",
+            models_cfg.asr_model,
+            time.monotonic() - t0,
+        )
+        raise
+    except Exception as exc:
+        await log_and_record_model_failure(
+            step_name="asr_transcribe",
+            model_name=models_cfg.asr_model,
+            elapsed_s=time.monotonic() - t0,
+            exc=exc,
+        )
+        raise
 
     segments_json = [{"text": s.text, "start": s.start_s, "end": s.end_s} for s in result.segments]
     words_json = [{"word": w.text, "start": w.start_s, "end": w.end_s} for w in result.words]
@@ -253,6 +277,7 @@ async def step_run_triage(
     segments_json: str,
     words_json: str,
     duration_ms: int,
+    run_id_str: str | None = None,
 ) -> str:
     cfg = get_runtime_settings()
     models_cfg, _ = await asyncio.to_thread(load_runtime_config, cfg)
@@ -331,7 +356,10 @@ async def step_run_triage(
         "Open cards:\n" + ("\n".join(card_lines) or "(none)") + "\n\n"
         "Capture context:\n" + ("\n".join(ctx_notes) or "(none)")
     )
-    plan, usage = await run_triage(transcripts, prompt, models_cfg)
+    failure_ctx = (
+        {"database_url": cfg.database_url, "run_id": uuid.UUID(run_id_str)} if run_id_str else None
+    )
+    plan, usage = await run_triage(transcripts, prompt, models_cfg, failure_ctx=failure_ctx)
 
     # Enforce card capture context binding even if the model missed card_id.
     if cap_ctx and cap_ctx.card_id is not None:

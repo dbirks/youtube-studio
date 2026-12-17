@@ -75,6 +75,17 @@ def build_project_report(
             .mappings()
             .all()
         )
+        runs = (
+            conn.execute(
+                text(
+                    "SELECT id, kind, state, error FROM run "
+                    "WHERE project_id = :pid ORDER BY created_at ASC"
+                ),
+                {"pid": project_id},
+            )
+            .mappings()
+            .all()
+        )
         claims = (
             conn.execute(
                 text(
@@ -194,13 +205,31 @@ def build_project_report(
                 f"in={c.get('total_input_tokens', 0)} out={c.get('total_output_tokens', 0)}"
             )
             for step in c.get("steps", []):
+                elapsed = (
+                    f" ({step.get('elapsed_s'):.1f}s)" if step.get("elapsed_s") is not None else ""
+                )
                 lines.append(
                     f"  - `{step.get('step')}` ({step.get('model')}): "
-                    f"in={step.get('input_tokens')} out={step.get('output_tokens')}"
+                    f"in={step.get('input_tokens')} out={step.get('output_tokens')}{elapsed}"
                 )
         lines.append(
             f"- **Total tokens**: input={total_in}, output={total_out}, sum={total_in + total_out}"
         )
+
+    failure_arts = [a for a in artifacts if a["kind"] == "model_failure"]
+    run_errors = [r for r in runs if r["error"]]
+    if failure_arts or run_errors:
+        lines.append("")
+        lines.append("## Model Failures & Timeouts")
+        for fa in failure_arts:
+            fc = dict(fa["content"] or {})
+            lines.append(
+                f"- `{fc.get('step')}` ({fc.get('model')}) "
+                f"{'timed out' if fc.get('timed_out') else 'failed'} "
+                f"in {fc.get('elapsed_s', 0):.2f}s — {fc.get('error_type')}: {fc.get('error')}"
+            )
+        for re_row in run_errors:
+            lines.append(f"- Run `{str(re_row['id'])[:8]}` [{re_row['state']}]: {re_row['error']}")
 
     return "\n".join(lines) + "\n"
 

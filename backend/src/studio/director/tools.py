@@ -12,10 +12,12 @@ from urllib.parse import urlsplit
 from pydantic_ai import Agent, RunContext
 from sqlalchemy import text
 
+from studio.director.claims import _format_locator, verify_quote_in_sources
 from studio.director.db import det_uuid, get_sync_engine
 from studio.director.db_ops import save_artifact
 from studio.director.db_work import save_source, update_task_progress
-from studio.director.policy import plain_style
+from studio.director.policy import plain_style, verify_calculation
+from studio.director.schemas import CalculationSpec
 from studio.research import (
     ResearchError,
     Resolver,
@@ -360,8 +362,9 @@ def register_granted_tools(agent: Agent[ChildToolDeps, str], capabilities: froze
             calculation_inputs: dict[str, float] | None = None,
             calculation_result: float | None = None,
             calculation_unit: str = "",
+            derived_from: list[str] | None = None,
         ) -> str:
-            """Record a candidate claim with its verbatim quote or calculation for verification."""
+            """Record a candidate claim and immediately verify its verbatim quote or calculation."""
             if "claim.write" not in ctx.deps.capabilities:
                 raise PermissionError("claim.write capability not granted")
             await _ensure_not_cancelled_async(ctx.deps)
@@ -369,13 +372,52 @@ def register_granted_tools(agent: Agent[ChildToolDeps, str], capabilities: froze
                 "text": text,
                 "source_url": source_url,
                 "quote": quote,
+                "quote_verified": False,
             }
+            feedback_parts: list[str] = []
             if calculation_expression is not None and calculation_result is not None:
-                entry["calculation"] = {
-                    "expression": calculation_expression,
-                    "inputs": calculation_inputs or {},
-                    "result": calculation_result,
-                    "unit": calculation_unit,
-                }
+                calc_spec = CalculationSpec(
+                    expression=calculation_expression,
+                    inputs=calculation_inputs or {},
+                    result=calculation_result,
+                    unit=calculation_unit,
+                    derived_from=derived_from or [],
+                )
+                ok, actual = verify_calculation(calc_spec)
+                entry["calculation"] = calc_spec.model_dump()
+                entry["calc_verified"] = ok
+                if ok:
+                    feedback_parts.append(
+                        f"calculation verified ({calculation_expression} = {actual})"
+                    )
+                else:
+                    feedback_parts.append(
+                        f"calculation FAILED check (computed {actual} != {calculation_result}); "
+                        "fix numbers"
+                    )
+            if quote and ctx.deps.project_id is not None:
+                matched_src, loc = await asyncio.to_thread(
+                    verify_quote_in_sources,
+                    ctx.deps.database_url,
+                    ctx.deps.project_id,
+                    source_url,
+                    quote,
+                )
+                if matched_src is not None and loc is not None:
+                    entry["quote_verified"] = True
+                    entry["quote"] = loc.quote
+                    entry["source_url"] = str(matched_src["url"])
+                    entry["locator"] = _format_locator(loc)
+                    feedback_parts.append(f"quote verified (sourced at {entry['locator']})")
+                else:
+                    feedback_parts.append(
+                        "quote NOT found verbatim in stored sources (would become assumed); "
+                        "copy an exact contiguous line/cell from fetch_url or read_source_lines "
+                        "(including JSON keys or table '|' separators, no '...', "
+                        "no line-number prefixes) and re-propose"
+                    )
+            elif not quote and "calculation" not in entry:
+                feedback_parts.append("no verbatim quote supplied (will be marked assumed)")
+
             ctx.deps.proposed_claims.append(entry)
-            return "Claim recorded for verification."
+            return "Claim recorded: " + ("; ".join(feedback_parts) or "ok") + "."

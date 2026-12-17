@@ -298,6 +298,8 @@ async def test_outbox_pending_and_stop_retry_and_card_and_review(
                 lambda: _has_artifact(eng, "card_correction") and _all_explore_done(eng),
                 timeout_s=20.0,
             )
+            # The correction is stored first; the flag follows in the next step.
+            await _wait_until(lambda: not _needs_you(eng, proj_id), timeout_s=20.0)
             with eng.connect() as conn:
                 corr = conn.execute(
                     text("SELECT content FROM artifact WHERE kind = 'card_correction' LIMIT 1")
@@ -530,6 +532,15 @@ def _has_artifact(eng, kind: str) -> bool:
             text("SELECT count(*) FROM artifact WHERE kind = :k"), {"k": kind}
         ).scalar_one()
         return cnt > 0
+
+
+def _needs_you(eng, project_id) -> bool:
+    with eng.connect() as conn:
+        return bool(
+            conn.execute(
+                text("SELECT needs_you FROM project WHERE id = :pid"), {"pid": project_id}
+            ).scalar_one()
+        )
 
 
 def _card_state(eng, card_id: uuid.UUID) -> str | None:

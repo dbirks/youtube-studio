@@ -219,8 +219,12 @@ async def explore_project_workflow(
             await asyncio.to_thread(mark_outbox_state, cfg.database_url, outbox_id_str, "failed")
             return json.dumps({"status": "refused", "error": plan1["refused"]})
 
-        outcomes = await _run_task_round(
-            run_id_str, project_id_str, plan1["tasks"], caps, limits.max_depth
+        outcomes = (
+            await _run_task_round(
+                run_id_str, project_id_str, plan1["tasks"], caps, limits.max_depth
+            )
+            if plan1.get("tasks")
+            else []
         )
 
         # Round 2 (optional, at most 2 rounds total).

@@ -18,6 +18,7 @@ from studio.director.agents_explore import (
     run_child_task_agent,
     run_distinctness_judge,
     run_explore_synthesis,
+    run_repair_grounding,
     run_replace_treatment,
 )
 from studio.director.claims import verify_and_store_claims
@@ -39,6 +40,9 @@ from studio.director.policy import (
     GrantRefused,
     authorize_depth,
     authorize_grants,
+    find_duplicate_plan_tasks,
+    find_ungrounded_claim_names,
+    find_ungrounded_details,
     plain_style,
     resolve_task_model,
     validate_plan_tasks,
@@ -107,10 +111,22 @@ def _load_project_summary(database_url: str, project_id: uuid.UUID) -> dict[str,
             .mappings()
             .all()
         )
+        finished_tasks = (
+            conn.execute(
+                text(
+                    "SELECT id, run_id, title, goal, detail FROM task "
+                    "WHERE project_id = :pid AND state = 'done' ORDER BY created_at ASC"
+                ),
+                {"pid": project_id},
+            )
+            .mappings()
+            .all()
+        )
     return {
         "project": dict(proj) if proj else {"id": str(project_id), "title": "Project", "goal": ""},
         "artifacts": [dict(a) for a in artifacts],
         "claims": [dict(c) for c in claims],
+        "finished_tasks": [dict(t) for t in finished_tasks],
     }
 
 
@@ -155,7 +171,9 @@ async def step_plan_round(
 
     summary = await asyncio.to_thread(_load_project_summary, cfg.database_url, pid)
     proj = summary["project"]
-    existing_claims = "\n".join(f"- [{c['status']}] {c['text']}" for c in summary["claims"][:10])
+    finished_tasks: list[dict[str, Any]] = summary["finished_tasks"]
+    existing_claims = "\n".join(f"- [{c['status']}] {c['text']}" for c in summary["claims"][:12])
+    finished_lines = "\n".join(f"- {ft['title']}: {ft['goal']}" for ft in finished_tasks[-20:])
     prompt_parts = [
         f"Project title: {proj['title']}",
         f"Project goal: {proj['goal']}",
@@ -167,29 +185,121 @@ async def step_plan_round(
             f"other tasks -> {models_cfg.task_model}."
         ),
     ]
+    if finished_lines:
+        prompt_parts.append(
+            "Finished tasks already completed in this project (DO NOT repeat or duplicate):\n"
+            f"{finished_lines}"
+        )
     if existing_claims:
         prompt_parts.append(f"Existing claims:\n{existing_claims}")
 
+    failure_ctx = {"database_url": cfg.database_url, "run_id": rid, "project_id": pid}
     usage: dict[str, Any] = {}
+    skipped_dups: list[dict[str, str]] = []
     try:
         if round_num == 1:
             plan, usage = await run_director_plan(
-                "\n\n".join(prompt_parts), parent_caps, limits.max_depth, models_cfg
+                "\n\n".join(prompt_parts),
+                parent_caps,
+                limits.max_depth,
+                models_cfg,
+                failure_ctx=failure_ctx,
             )
-            tasks = plan.tasks
+            tasks = list(plan.tasks)
             rationale = plan.rationale
             needs_more = True
         else:
+            prompt_parts.append(
+                "Audit Round 1 against the Owner note: which question of the owner is not "
+                "answered yet, and which technical term or acronym may have a second meaning "
+                "not yet checked?"
+            )
             prompt_parts.append(f"Round 1 outcomes and findings:\n{round1_summary_json}")
             review, usage = await run_round_review(
-                "\n\n".join(prompt_parts), parent_caps, limits.max_depth, models_cfg
+                "\n\n".join(prompt_parts),
+                parent_caps,
+                limits.max_depth,
+                models_cfg,
+                failure_ctx=failure_ctx,
             )
-            tasks = review.tasks if review.needs_more_research else []
+            tasks = list(review.tasks) if review.needs_more_research else []
             rationale = review.summary
             needs_more = bool(review.needs_more_research and tasks)
 
+        if needs_more and tasks and finished_tasks:
+            dup_matches = find_duplicate_plan_tasks(tasks, finished_tasks)
+            if dup_matches:
+                dup_idx = {i for i, _, _ in dup_matches}
+                skipped_dups = [
+                    {
+                        "planned": pt.title,
+                        "matched_finished": str(ft.get("title") or ""),
+                    }
+                    for _, pt, ft in dup_matches
+                ]
+                filtered = [t for i, t in enumerate(tasks) if i not in dup_idx]
+                if not filtered and round_num == 1:
+                    dup_msg = (
+                        "All proposed tasks duplicated already-finished tasks in this project:\n"
+                        + "\n".join(
+                            f"- '{d['planned']}' duplicates finished '{d['matched_finished']}'"
+                            for d in skipped_dups
+                        )
+                        + "\nPropose ONLY genuinely new tasks for unanswered questions or new "
+                        "sources not covered by those finished tasks."
+                    )
+                    replan, replan_usage = await run_director_plan(
+                        "\n\n".join([*prompt_parts, dup_msg]),
+                        parent_caps,
+                        limits.max_depth,
+                        models_cfg,
+                        failure_ctx=failure_ctx,
+                    )
+                    usage = {
+                        "step": usage.get("step", "plan"),
+                        "model": usage.get("model", models_cfg.director_model),
+                        "requests": int(usage.get("requests", 0))
+                        + int(replan_usage.get("requests", 0)),
+                        "input_tokens": int(usage.get("input_tokens", 0))
+                        + int(replan_usage.get("input_tokens", 0)),
+                        "output_tokens": int(usage.get("output_tokens", 0))
+                        + int(replan_usage.get("output_tokens", 0)),
+                    }
+                    dup_matches2 = find_duplicate_plan_tasks(replan.tasks, finished_tasks)
+                    dup_idx2 = {i for i, _, _ in dup_matches2}
+                    filtered = [t for i, t in enumerate(replan.tasks) if i not in dup_idx2]
+                    rationale = replan.rationale
+                tasks = filtered
+                needs_more = bool(tasks)
+
         if not needs_more or not tasks:
-            return json.dumps({"needs_more": False, "tasks": [], "usage": usage})
+            if skipped_dups:
+                await asyncio.to_thread(
+                    save_artifact,
+                    cfg.database_url,
+                    effect_key=f"plan-dedup:{run_id_str}:r{round_num}",
+                    artifact_id=det_uuid(f"plan-dedup:{run_id_str}:r{round_num}"),
+                    project_id=pid,
+                    run_id=rid,
+                    task_id=None,
+                    kind="research_plan",
+                    title=f"Research plan round {round_num} (deduplicated)",
+                    content={
+                        "round": round_num,
+                        "rationale": rationale,
+                        "tasks": [],
+                        "skipped_duplicates": skipped_dups,
+                    },
+                    search_text=f"{rationale} skipped duplicates",
+                )
+            return json.dumps(
+                {
+                    "needs_more": False,
+                    "tasks": [],
+                    "skipped_duplicates": skipped_dups,
+                    "usage": usage,
+                }
+            )
 
         validate_plan_tasks(tasks, parent_caps, depth=1, max_depth=limits.max_depth)
     except GrantRefused as exc:
@@ -247,6 +357,7 @@ async def step_plan_round(
             content={
                 "round": round_num,
                 "rationale": rationale,
+                "skipped_duplicates": skipped_dups,
                 "tasks": [
                     {
                         "task_id": r["task_id"],
@@ -324,7 +435,18 @@ async def step_run_child_task(
         fetch_transport=_TEST_FETCH_TRANSPORT,
         fetch_resolver=_TEST_FETCH_RESOLVER,
     )
-    summary, usage = await run_child_task_agent(spec, deps, model_name, models_cfg)
+    summary, usage = await run_child_task_agent(
+        spec,
+        deps,
+        model_name,
+        models_cfg,
+        failure_ctx={
+            "database_url": cfg.database_url,
+            "run_id": rid,
+            "project_id": pid,
+            "task_id": tid,
+        },
+    )
 
     hooks.record_marker(f"child.after_model:{tid.hex[:8]}", {"task_id": task_id_str})
     hooks.maybe_pause("child.after_model")
@@ -383,6 +505,8 @@ async def step_synthesize_and_judge(
     cfg = get_runtime_settings()
     models_cfg, _limits = await asyncio.to_thread(load_runtime_config, cfg)
     pid = uuid.UUID(project_id_str)
+    rid = uuid.UUID(run_id_str)
+    failure_ctx = {"database_url": cfg.database_url, "run_id": rid, "project_id": pid}
     hooks.record_marker("explore.before_brief", {"run_id": run_id_str})
     hooks.maybe_pause("explore.before_brief")
 
@@ -412,7 +536,21 @@ async def step_synthesize_and_judge(
     outcomes = json.loads(outcomes_json)
     summary_data, sources = await asyncio.to_thread(_load_synth_inputs)
 
-    candidate_claims = [c for o in outcomes for c in (o.get("proposed_claims") or [])]
+    raw_candidates = [c for o in outcomes for c in (o.get("proposed_claims") or [])]
+    # Keep verified-quote and verified-calc claims first; deduplicate and cap at 24.
+    seen_c_keys: set[str] = set()
+    sorted_candidates = sorted(
+        raw_candidates,
+        key=lambda c: 0 if c.get("quote_verified") else (1 if c.get("calc_verified") else 2),
+    )
+    candidate_claims: list[dict[str, Any]] = []
+    for c in sorted_candidates:
+        ckey = " ".join(str(c.get("text") or "").lower().split())[:120]
+        if ckey and ckey not in seen_c_keys:
+            seen_c_keys.add(ckey)
+            candidate_claims.append(c)
+        if len(candidate_claims) >= 24:
+            break
     claim_kw = " ".join(f"{c.get('text', '')} {c.get('quote', '')}" for c in candidate_claims)
     match_query = f"{note} {claim_kw}"
     from studio.director.tools import _excerpt_matching_lines
@@ -420,13 +558,21 @@ async def step_synthesize_and_judge(
     claim_urls = {
         str(c.get("source_url") or "").strip() for c in candidate_claims if c.get("source_url")
     }
+    task_note_urls: set[str] = set()
+    for art in summary_data.get("artifacts", []):
+        if art.get("kind") == "task_note" and isinstance(art.get("content"), dict):
+            for s_ref in art["content"].get("sources") or []:
+                if isinstance(s_ref, dict) and s_ref.get("url"):
+                    task_note_urls.add(str(s_ref["url"]).strip())
 
-    def _source_rank(src: Any) -> tuple[int, int]:
+    def _source_rank(src: Any) -> tuple[int, int, int]:
         url = str(src["url"] or "")
         low = url.lower()
         score = 0
         if url in claim_urls:
             score += 100
+        if url in task_note_urls:
+            score += 40
         if any(
             k in low
             for k in (
@@ -447,7 +593,7 @@ async def step_synthesize_and_judge(
                 "lmsys.org",
             )
         ):
-            score += 20
+            score += 30
         if any(
             k in low
             for k in (
@@ -459,22 +605,26 @@ async def step_synthesize_and_judge(
             )
         ):
             score -= 25
-        return (-score, -len(str(src["content_text"] or "")))
+        text_len = len(str(src["content_text"] or ""))
+        # Prefer compact configs/cards (<= 8 KB) over massive HTML dumps of equal score.
+        size_tier = 0 if text_len <= 8000 else 1
+        return (-score, size_tier, -text_len)
 
     ranked_sources = sorted(sources, key=_source_rank)
     wrapped_sources: list[str] = []
-    for s in ranked_sources[:12]:
+    for s in ranked_sources[:14]:
         full = str(s["content_text"] or "")
-        head = full[:1000]
-        if len(full) > 1000:
+        if len(full) <= 3500:
+            excerpt = full
+        else:
+            head = full[:1000]
             matched = _excerpt_matching_lines(
-                full, match_query, max_chars=2000, include_line_numbers=False
+                full, match_query, max_chars=2200, include_line_numbers=False
             )
             excerpt = f"{head}\n...\n{matched}"
-        else:
-            excerpt = head
         wrapped, _ = wrap_untrusted(excerpt, source=str(s["url"]))
         wrapped_sources.append(f"Source: {s['title']} ({s['url']})\n{wrapped}")
+
     task_blocks = []
     for o in outcomes:
         status = o.get("status", "unknown")
@@ -489,29 +639,40 @@ async def step_synthesize_and_judge(
                 f"- Task '{o.get('title')}' failed "
                 f"({o.get('error', 'error')}); plan around this gap."
             )
+    if not task_blocks:
+        for art in summary_data.get("artifacts", []):
+            if art.get("kind") == "task_note" and isinstance(art.get("content"), dict):
+                c = art["content"]
+                if c.get("summary"):
+                    task_blocks.append(
+                        f"- Prior task '{art.get('title')}' (done): {c.get('summary')}"
+                    )
 
-    synth_prompt = (
-        f"Project: {summary_data['project']['title']}\n"
-        f"Goal: {summary_data['project']['goal']}\n"
-        f"Owner note: {note}\n\n"
+    evidence_block = (
         "Task outcomes:\n" + ("\n".join(task_blocks) or "(none)") + "\n\n"
         "Candidate claims from tasks:\n" + json.dumps(candidate_claims, indent=1) + "\n\n"
         "Fetched source texts (untrusted evidence; copy quotes verbatim for sourced claims):\n"
         + ("\n\n".join(wrapped_sources) or "(no web pages fetched)")
     )
-    brief, synth_usage = await run_explore_synthesis(synth_prompt, models_cfg)
+    synth_prompt = (
+        f"Project: {summary_data['project']['title']}\n"
+        f"Goal: {summary_data['project']['goal']}\n"
+        f"Owner note: {note}\n\n"
+        f"{evidence_block}"
+    )
+    brief, synth_usage = await run_explore_synthesis(
+        synth_prompt, models_cfg, failure_ctx=failure_ctx
+    )
     usages = [synth_usage]
 
     treatments: list[TreatmentSpec] = list(brief.treatments)
     goal_text = str(summary_data["project"]["goal"] or note)
-    facts_lines = [f"Mental object: {brief.mental_object.summary}"]
-    for c in brief.claims[:8]:
-        facts_lines.append(f"- {c.text}")
-    facts_summary = "\n".join(facts_lines)[:1500]
 
     judge_history: list[dict[str, Any]] = []
     for attempt in range(3):
-        judgment, j_usage = await run_distinctness_judge(treatments, models_cfg)
+        judgment, j_usage = await run_distinctness_judge(
+            treatments, models_cfg, failure_ctx=failure_ctx
+        )
         usages.append(j_usage)
         judge_history.append({"attempt": attempt, **judgment.model_dump()})
         if judgment.all_distinct or attempt == 2:
@@ -519,10 +680,45 @@ async def step_synthesize_and_judge(
         pair = judgment.duplicate_pair or [0, 3]
         replace_idx = pair[1] if len(pair) >= 2 and 0 <= pair[1] <= 3 else 3
         repl, r_usage = await run_replace_treatment(
-            goal_text, treatments, replace_idx, judgment.reason, models_cfg, facts_summary
+            goal_text,
+            treatments,
+            replace_idx,
+            judgment.reason,
+            models_cfg,
+            mental_object=brief.mental_object,
+            claims=brief.claims,
+            evidence_context=evidence_block,
+            failure_ctx=failure_ctx,
         )
         usages.append(r_usage)
         treatments[replace_idx] = repl.treatment
+
+    # Code-enforced grounding check (every number & proper name vs claims, with 1 repair).
+    bad_claim_names = find_ungrounded_claim_names(
+        brief.claims,
+        [note, str(summary_data["project"]["goal"] or ""), *task_blocks, *wrapped_sources],
+    )
+    ungrounded = find_ungrounded_details(brief.mental_object, treatments, brief.claims)
+    if bad_claim_names or ungrounded["numbers"] or ungrounded["proper_names"]:
+        repair_prompt = (
+            f"Owner note: {note}\n\n"
+            f"Flagged proper names in claim text not in sources: {bad_claim_names}\n"
+            f"Flagged numbers in mental_object/treatments not in claims: "
+            f"{ungrounded['numbers']}\n"
+            f"Flagged proper names in mental_object/treatments not in claims: "
+            f"{ungrounded['proper_names']}\n\n"
+            f"Current claims:\n{json.dumps([c.model_dump() for c in brief.claims], indent=1)}\n\n"
+            f"Current mental_object:\n{json.dumps(brief.mental_object.model_dump(), indent=1)}\n\n"
+            f"Current treatments:\n{json.dumps([t.model_dump() for t in treatments], indent=1)}\n\n"
+            f"{evidence_block}"
+        )
+        repaired, rep_usage = await run_repair_grounding(
+            repair_prompt, models_cfg, failure_ctx=failure_ctx
+        )
+        usages.append(rep_usage)
+        brief.claims = repaired.claims
+        brief.mental_object = repaired.mental_object
+        treatments = list(repaired.treatments)
 
     return json.dumps(
         {

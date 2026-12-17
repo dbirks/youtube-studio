@@ -71,6 +71,7 @@ class CalculationSpec(BaseModel):
     inputs: dict[str, float | int] = Field(default_factory=dict)
     result: float
     unit: str = ""
+    derived_from: list[str] = Field(default_factory=list)
 
 
 class DisputedSource(BaseModel):
@@ -120,6 +121,12 @@ class DistinctnessJudgment(BaseModel):
 class TreatmentReplacement(BaseModel):
     replace_index: int = Field(ge=0, le=3)
     treatment: TreatmentSpec
+
+
+class GroundingRepairOut(BaseModel):
+    claims: list[ClaimProposal] = Field(min_length=1)
+    mental_object: MentalObjectSpec
+    treatments: list[TreatmentSpec] = Field(min_length=4, max_length=4)
 
 
 class CardAnswerResponse(BaseModel):

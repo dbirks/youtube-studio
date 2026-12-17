@@ -158,6 +158,14 @@ def update_run_state(
                 {"id": run_id, "wfid": workflow_id, "now": now},
             )
         else:
+            clean_err = plain_style(error) if error else None
+            if state == "failed" and clean_err:
+                existing_err = conn.execute(
+                    text("SELECT error FROM run WHERE id = :id"),
+                    {"id": run_id},
+                ).scalar_one_or_none()
+                if existing_err and clean_err not in existing_err and "elapsed=" in existing_err:
+                    clean_err = f"{existing_err}; {clean_err}"
             conn.execute(
                 text(
                     """
@@ -172,10 +180,79 @@ def update_run_state(
                 {
                     "id": run_id,
                     "state": state,
-                    "error": plain_style(error) if error else None,
+                    "error": clean_err,
                     "now": now,
                 },
             )
+
+
+def record_model_failure(
+    database_url: str,
+    *,
+    run_id: uuid.UUID | None,
+    project_id: uuid.UUID | None = None,
+    task_id: uuid.UUID | None = None,
+    step_name: str,
+    model_name: str,
+    elapsed_s: float,
+    error_type: str,
+    error: str,
+    timed_out: bool = False,
+) -> None:
+    """Record a failed or timed-out model call as an artifact and on run.error."""
+    if run_id is None:
+        return
+    clean_err = plain_style(error, max_len=400) or error_type
+    kind_word = "timed out" if timed_out else "failed"
+    summary_line = (
+        f"{step_name} ({model_name}) {kind_word} after {elapsed_s:.2f}s: {error_type}: {clean_err}"
+    )
+    eng = get_sync_engine(database_url)
+    now = utcnow()
+    art_id = uuid.uuid4()
+    payload = {
+        "step": step_name,
+        "model": model_name,
+        "elapsed_s": round(elapsed_s, 3),
+        "timed_out": timed_out,
+        "error_type": error_type,
+        "error": clean_err,
+        "occurred_at": now.isoformat(),
+    }
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                """
+                INSERT INTO artifact (
+                    id, project_id, run_id, task_id, kind, title,
+                    mime_type, content, search_text, created_at
+                )
+                VALUES (
+                    :id, :project_id, :run_id, :task_id, 'model_failure', :title,
+                    'application/json', CAST(:content AS jsonb), :search_text, :now
+                )
+                """
+            ),
+            {
+                "id": art_id,
+                "project_id": project_id,
+                "run_id": run_id,
+                "task_id": task_id,
+                "title": f"Model {kind_word}: {step_name}"[:255],
+                "content": json.dumps(payload),
+                "search_text": summary_line,
+                "now": now,
+            },
+        )
+        existing = conn.execute(
+            text("SELECT error FROM run WHERE id = :id"),
+            {"id": run_id},
+        ).scalar_one_or_none()
+        combined = f"{existing}; {summary_line}" if existing else summary_line
+        conn.execute(
+            text("UPDATE run SET error = :err, updated_at = :now WHERE id = :id"),
+            {"id": run_id, "err": combined[:4000], "now": now},
+        )
 
 
 def update_project_status(
@@ -189,37 +266,31 @@ def update_project_status(
 ) -> dict[str, Any]:
     def _do(conn: Connection) -> dict[str, Any]:
         now = utcnow()
-        row = (
-            conn.execute(
-                text("SELECT state, status_line, needs_you FROM project WHERE id = :id"),
-                {"id": project_id},
-            )
-            .mappings()
-            .first()
-        )
-        if row is None:
-            return {"missing": True}
-        conn.execute(
+        # Only the given fields change, in one statement: reading the row first and writing
+        # everything back would undo what another run or the owner changed in between.
+        updated = conn.execute(
             text(
                 """
                 UPDATE project
-                SET state = :state,
-                    status_line = :status_line,
-                    needs_you = :needs_you,
+                SET state = COALESCE(CAST(:state AS varchar), state),
+                    status_line = COALESCE(CAST(:status_line AS text), status_line),
+                    needs_you = COALESCE(CAST(:needs_you AS boolean), needs_you),
                     updated_at = :now
                 WHERE id = :id
                 """
             ),
             {
                 "id": project_id,
-                "state": state if state is not None else row["state"],
+                "state": state,
                 "status_line": plain_style(status_line, max_len=500)
                 if status_line is not None
-                else row["status_line"],
-                "needs_you": needs_you if needs_you is not None else row["needs_you"],
+                else None,
+                "needs_you": needs_you,
                 "now": now,
             },
         )
+        if updated.rowcount == 0:
+            return {"missing": True}
         append_event_sync(conn, "project.updated", project_id, project_id)
         return {"project_id": str(project_id)}
 

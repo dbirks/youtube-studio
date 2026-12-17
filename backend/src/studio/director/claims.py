@@ -1,8 +1,9 @@
-"""Code-enforced claim verification: sourced, measured, disputed, or assumed."""
+"""Code-enforced claim verification: sourced, assumed, disputed, or measured."""
 
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import Any
 
@@ -12,8 +13,98 @@ from sqlalchemy.engine import Connection
 from studio.director.db import det_uuid, get_sync_engine, run_idempotent_effect, utcnow
 from studio.director.db_ops import save_artifact
 from studio.director.policy import plain_style, verify_calculation
-from studio.director.schemas import ClaimProposal
+from studio.director.schemas import CalculationSpec, ClaimProposal
 from studio.research.quotes import QuoteLocator, find_quote
+
+_LINE_PREFIX_RE = re.compile(r"^\s*\d+\s*\|\s?")
+
+
+def _strip_line_prefixes(quote: str) -> str:
+    lines = [ln for ln in quote.splitlines() if ln.strip()]
+    if lines and all(_LINE_PREFIX_RE.match(ln) for ln in lines):
+        return "\n".join(_LINE_PREFIX_RE.sub("", ln, count=1) for ln in lines)
+    return quote
+
+
+def _find_best_line(content_text: str, needle: str) -> int:
+    tokens = [t for t in re.findall(r"[A-Za-z0-9_.-]{3,}", needle)]
+    if tokens:
+        key = tokens[0]
+        for idx, line in enumerate(content_text.splitlines(), start=1):
+            if key in line:
+                return idx
+    return 1
+
+
+def verify_quote_against_source(content_text: str, quote: str) -> QuoteLocator | None:
+    """Verify *quote* against *content_text*, supporting prose, tables, and JSON configs."""
+    if not content_text or not quote or not quote.strip():
+        return None
+    loc = find_quote(content_text, quote)
+    if loc is not None:
+        return loc
+    cleaned = _strip_line_prefixes(quote)
+    if cleaned != quote:
+        loc = find_quote(content_text, cleaned)
+        if loc is not None:
+            return loc
+    if content_text.lstrip().startswith(("{", "[")):
+        try:
+            parsed = json.loads(content_text)
+        except ValueError:
+            return None
+        for dumped in (json.dumps(parsed), json.dumps(parsed, separators=(",", ":"))):
+            jloc = find_quote(dumped, cleaned)
+            if jloc is not None:
+                return QuoteLocator(
+                    quote=jloc.quote,
+                    line=_find_best_line(content_text, cleaned),
+                    heading="json",
+                    page=None,
+                    negation_before=jloc.negation_before,
+                )
+    return None
+
+
+def verify_quote_in_sources(
+    database_url: str,
+    project_id: uuid.UUID,
+    source_url: str | None,
+    quote: str,
+) -> tuple[dict[str, Any] | None, QuoteLocator | None]:
+    """Check *quote* against stored sources for *project_id* (checking *source_url* first)."""
+    sources = _load_project_sources(database_url, project_id)
+    src1 = _match_source(sources, source_url)
+    candidates = [src1] if src1 is not None else sources
+    for cand in candidates:
+        if cand is None:
+            continue
+        loc = verify_quote_against_source(str(cand["content_text"] or ""), quote)
+        if loc is not None and not loc.negation_before:
+            return cand, loc
+    return None, None
+
+
+def _format_calculation_claim_text(claim_text: str, calc: CalculationSpec, actual: float) -> str:
+    """Ensure derived claim text visibly shows the calculation and the claims it uses."""
+    val_str = f"{int(actual)}" if actual.is_integer() else f"{actual:.4g}"
+    unit_part = f" {calc.unit}" if calc.unit else ""
+    extra_bits: list[str] = []
+    if calc.expression not in claim_text and "=" not in claim_text:
+        inputs_str = ", ".join(f"{k}={v}" for k, v in calc.inputs.items())
+        expr_desc = f"{calc.expression} = {val_str}{unit_part}"
+        if inputs_str:
+            expr_desc += f" ({inputs_str})"
+        extra_bits.append(f"calc: {expr_desc}")
+    if calc.derived_from:
+        missing_refs = [
+            r for r in calc.derived_from if r and r.casefold() not in claim_text.casefold()
+        ]
+        if missing_refs:
+            extra_bits.append("uses: " + "; ".join(missing_refs))
+    if not extra_bits:
+        return claim_text
+    return f"{claim_text} [{'; '.join(extra_bits)}]"
 
 
 def _format_locator(loc: QuoteLocator) -> str:
@@ -79,9 +170,18 @@ def verify_and_store_claims(
         src1 = _match_source(sources, prop.source_url)
         if prop.disputed_by is not None and prop.quote:
             src2 = _match_source(sources, prop.disputed_by.source_url)
-            loc1 = find_quote(src1["content_text"], prop.quote) if src1 else None
-            loc2 = find_quote(src2["content_text"], prop.disputed_by.quote) if src2 else None
-            if loc1 is not None and loc2 is not None:
+            loc1 = verify_quote_against_source(src1["content_text"], prop.quote) if src1 else None
+            loc2 = (
+                verify_quote_against_source(src2["content_text"], prop.disputed_by.quote)
+                if src2
+                else None
+            )
+            if (
+                loc1 is not None
+                and loc2 is not None
+                and not loc1.negation_before
+                and not loc2.negation_before
+            ):
                 status = "disputed"
                 source_id = src1["id"] if src1 else None
                 quote = f'"{loc1.quote}" vs "{loc2.quote}"'
@@ -96,6 +196,7 @@ def verify_and_store_claims(
                     "inputs": prop.calculation.inputs,
                     "result": actual,
                     "unit": prop.calculation.unit,
+                    "derived_from": prop.calculation.derived_from,
                     "claim": claim_text,
                 }
                 save_artifact(
@@ -110,7 +211,9 @@ def verify_and_store_claims(
                     content=calc_payload,
                     search_text=f"{claim_text} {prop.calculation.expression} {actual}",
                 )
-                status = "measured"
+                # Contract lacks 'derived'/'calculated'; keep status arithmetic can defend.
+                status = "assumed"
+                claim_text = _format_calculation_claim_text(claim_text, prop.calculation, actual)
                 locator = f"calculation:{calc_id}"
         elif prop.quote:
             # Check the named source first; if omitted, scan all fetched sources for this project.
@@ -118,7 +221,7 @@ def verify_and_store_claims(
             for cand in candidates:
                 if cand is None:
                     continue
-                loc = find_quote(cand["content_text"], prop.quote)
+                loc = verify_quote_against_source(cand["content_text"], prop.quote)
                 if loc is not None and not loc.negation_before:
                     status = "sourced"
                     source_id = cand["id"]

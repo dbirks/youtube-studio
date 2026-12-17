@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import time
 from collections.abc import Sequence
 from typing import Any
 
+import httpx
 from pydantic_ai import Agent, ModelRetry, RunContext, UnexpectedModelBehavior
+from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.usage import RunUsage
 
 from studio.director.config import (
     RuntimeModels,
@@ -13,6 +19,7 @@ from studio.director.config import (
     build_model_settings,
     structured_output,
 )
+from studio.director.db_work import record_model_failure
 from studio.director.policy import GrantRefused, find_unmatched_quotes, validate_plan_tasks
 from studio.director.prompts import (
     CARD_ANSWER_PROMPT,
@@ -28,24 +35,160 @@ from studio.director.schemas import (
     TriagePlan,
 )
 
+logger = logging.getLogger("studio.director.agents")
+
 
 class ModelRepairFailed(RuntimeError):
-    """Raised in plain words when model output stays invalid after two repair attempts."""
+    """Raised in plain words when model output stays invalid after repair attempts."""
 
 
-def extract_usage(result: Any, model_name: str, step_name: str) -> dict[str, Any]:
+def extract_usage(
+    result: Any,
+    model_name: str,
+    step_name: str,
+    *,
+    elapsed_s: float | None = None,
+    run_usage: RunUsage | None = None,
+) -> dict[str, Any]:
     usage = getattr(result, "usage", None)
-    return {
+    if usage is None or (
+        int(getattr(usage, "input_tokens", 0) or 0) == 0
+        and int(getattr(usage, "output_tokens", 0) or 0) == 0
+        and run_usage is not None
+    ):
+        usage = run_usage
+    out: dict[str, Any] = {
         "step": step_name,
         "model": model_name,
         "requests": int(getattr(usage, "requests", 0) or 0),
         "input_tokens": int(getattr(usage, "input_tokens", 0) or 0),
         "output_tokens": int(getattr(usage, "output_tokens", 0) or 0),
     }
+    if elapsed_s is not None:
+        out["elapsed_s"] = round(elapsed_s, 3)
+    return out
+
+
+def _is_timeout_error(exc: BaseException) -> bool:
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError, httpx.TimeoutException)):
+        return True
+    name = type(exc).__name__.lower()
+    msg = str(exc).lower()
+    return "timeout" in name or "timed out" in msg
+
+
+async def log_and_record_model_failure(
+    *,
+    step_name: str,
+    model_name: str,
+    elapsed_s: float,
+    exc: BaseException,
+    failure_ctx: dict[str, Any] | None = None,
+) -> None:
+    timed_out = _is_timeout_error(exc)
+    kind = "timed out" if timed_out else "failed"
+    logger.error(
+        "Model call %s: step=%s model=%s elapsed=%.2fs error=%s: %s",
+        kind,
+        step_name,
+        model_name,
+        elapsed_s,
+        type(exc).__name__,
+        exc,
+    )
+    if failure_ctx and failure_ctx.get("database_url") and failure_ctx.get("run_id"):
+        await asyncio.to_thread(
+            record_model_failure,
+            failure_ctx["database_url"],
+            run_id=failure_ctx["run_id"],
+            project_id=failure_ctx.get("project_id"),
+            task_id=failure_ctx.get("task_id"),
+            step_name=step_name,
+            model_name=model_name,
+            elapsed_s=elapsed_s,
+            error_type=type(exc).__name__,
+            error=str(exc) or type(exc).__name__,
+            timed_out=timed_out,
+        )
+
+
+async def run_agent_execute(
+    agent: Agent[Any, Any],
+    prompt: str,
+    *,
+    usage: RunUsage,
+    **run_kwargs: Any,
+) -> Any:
+    """Stream OpenAIChatModel requests to avoid proxy idle 504s while keeping retries/tools."""
+    if isinstance(agent.model, OpenAIChatModel):
+        async with agent.iter(prompt, usage=usage, **run_kwargs) as agent_run:
+            async for node in agent_run:
+                if Agent.is_model_request_node(node):
+                    async with node.stream(agent_run.ctx) as stream:
+                        async for _ev in stream:
+                            pass
+        return agent_run.result
+    return await agent.run(prompt, usage=usage, **run_kwargs)
+
+
+async def run_agent_timed(
+    agent: Agent[Any, Any],
+    prompt: str,
+    *,
+    step_name: str,
+    model_name: str,
+    repair_message: str,
+    failure_ctx: dict[str, Any] | None = None,
+    last_refusal: list[GrantRefused] | None = None,
+    **run_kwargs: Any,
+) -> tuple[Any, dict[str, Any]]:
+    """Run *agent* with timing, RunUsage tracking, and failure/timeout logging to log and run."""
+    run_usage = RunUsage()
+    t0 = time.monotonic()
+    try:
+        res = await run_agent_execute(agent, prompt, usage=run_usage, **run_kwargs)
+    except asyncio.CancelledError:
+        elapsed_s = time.monotonic() - t0
+        logger.info(
+            "Model call cancelled: step=%s model=%s elapsed=%.2fs",
+            step_name,
+            model_name,
+            elapsed_s,
+        )
+        raise
+    except UnexpectedModelBehavior as exc:
+        elapsed_s = time.monotonic() - t0
+        await log_and_record_model_failure(
+            step_name=step_name,
+            model_name=model_name,
+            elapsed_s=elapsed_s,
+            exc=exc,
+            failure_ctx=failure_ctx,
+        )
+        if last_refusal:
+            raise last_refusal[-1] from exc
+        raise ModelRepairFailed(
+            f"{repair_message} (model={model_name}, elapsed={elapsed_s:.2f}s)"
+        ) from exc
+    except Exception as exc:
+        elapsed_s = time.monotonic() - t0
+        await log_and_record_model_failure(
+            step_name=step_name,
+            model_name=model_name,
+            elapsed_s=elapsed_s,
+            exc=exc,
+            failure_ctx=failure_ctx,
+        )
+        raise
+    elapsed_s = time.monotonic() - t0
+    return res, extract_usage(res, model_name, step_name, elapsed_s=elapsed_s, run_usage=run_usage)
 
 
 async def run_clean_transcript(
-    raw_text: str, models_cfg: RuntimeModels
+    raw_text: str,
+    models_cfg: RuntimeModels,
+    *,
+    failure_ctx: dict[str, Any] | None = None,
 ) -> tuple[CleanTranscriptOut, dict[str, Any]]:
     model_name = models_cfg.task_model
     model = build_chat_model(model_name, models_cfg, role_hint="clean_transcript")
@@ -57,17 +200,23 @@ async def run_clean_transcript(
         model_settings=build_model_settings(effort="low", max_tokens=10240, timeout_s=180.0),
         retries=2,
     )
-    try:
-        res = await agent.run(f"Raw voice transcript:\n{raw_text}")
-    except UnexpectedModelBehavior as exc:
-        raise ModelRepairFailed("Could not clean the transcript after two attempts.") from exc
-    return res.output, extract_usage(res, model_name, "clean_transcript")
+    res, usage = await run_agent_timed(
+        agent,
+        f"Raw voice transcript:\n{raw_text}",
+        step_name="clean_transcript",
+        model_name=model_name,
+        repair_message="Could not clean the transcript after two attempts.",
+        failure_ctx=failure_ctx,
+    )
+    return res.output, usage
 
 
 async def run_triage(
     transcripts: Sequence[str],
     context_prompt: str,
     models_cfg: RuntimeModels,
+    *,
+    failure_ctx: dict[str, Any] | None = None,
 ) -> tuple[TriagePlan, dict[str, Any]]:
     model_name = models_cfg.director_model
     model = build_chat_model(model_name, models_cfg, role_hint="triage")
@@ -90,13 +239,16 @@ async def run_triage(
             )
         return out
 
-    try:
-        res = await agent.run(context_prompt, deps=transcripts)
-    except UnexpectedModelBehavior as exc:
-        raise ModelRepairFailed(
-            "Could not turn the note into valid triage items after two repairs."
-        ) from exc
-    return res.output, extract_usage(res, model_name, "triage")
+    res, usage = await run_agent_timed(
+        agent,
+        context_prompt,
+        step_name="triage",
+        model_name=model_name,
+        repair_message="Could not turn the note into valid triage items after two repairs.",
+        failure_ctx=failure_ctx,
+        deps=transcripts,
+    )
+    return res.output, usage
 
 
 async def run_director_plan(
@@ -104,6 +256,8 @@ async def run_director_plan(
     parent_caps: frozenset[str],
     max_depth: int,
     models_cfg: RuntimeModels,
+    *,
+    failure_ctx: dict[str, Any] | None = None,
 ) -> tuple[DirectorPlan, dict[str, Any]]:
     model_name = models_cfg.director_model
     model = build_chat_model(model_name, models_cfg, role_hint="plan")
@@ -131,13 +285,17 @@ async def run_director_plan(
             raise ModelRetry(str(exc)) from exc
         return out
 
-    try:
-        res = await agent.run(prompt, deps=(parent_caps, max_depth))
-    except UnexpectedModelBehavior as exc:
-        if last_refusal:
-            raise last_refusal[-1] from exc
-        raise ModelRepairFailed("Could not build a valid research plan after two repairs.") from exc
-    return res.output, extract_usage(res, model_name, "plan")
+    res, usage = await run_agent_timed(
+        agent,
+        prompt,
+        step_name="plan",
+        model_name=model_name,
+        repair_message="Could not build a valid research plan after two repairs.",
+        failure_ctx=failure_ctx,
+        last_refusal=last_refusal,
+        deps=(parent_caps, max_depth),
+    )
+    return res.output, usage
 
 
 async def run_round_review(
@@ -145,6 +303,8 @@ async def run_round_review(
     parent_caps: frozenset[str],
     max_depth: int,
     models_cfg: RuntimeModels,
+    *,
+    failure_ctx: dict[str, Any] | None = None,
 ) -> tuple[RoundReview, dict[str, Any]]:
     model_name = models_cfg.director_model
     model = build_chat_model(model_name, models_cfg, role_hint="round_review")
@@ -173,19 +333,24 @@ async def run_round_review(
                 raise ModelRetry(str(exc)) from exc
         return out
 
-    try:
-        res = await agent.run(prompt, deps=(parent_caps, max_depth))
-    except UnexpectedModelBehavior as exc:
-        if last_refusal:
-            raise last_refusal[-1] from exc
-        raise ModelRepairFailed(
-            "Could not validate follow-up research tasks after two repairs."
-        ) from exc
-    return res.output, extract_usage(res, model_name, "round_review")
+    res, usage = await run_agent_timed(
+        agent,
+        prompt,
+        step_name="round_review",
+        model_name=model_name,
+        repair_message="Could not validate follow-up research tasks after two repairs.",
+        failure_ctx=failure_ctx,
+        last_refusal=last_refusal,
+        deps=(parent_caps, max_depth),
+    )
+    return res.output, usage
 
 
 async def run_card_answer_agent(
-    prompt: str, models_cfg: RuntimeModels
+    prompt: str,
+    models_cfg: RuntimeModels,
+    *,
+    failure_ctx: dict[str, Any] | None = None,
 ) -> tuple[CardAnswerResponse, dict[str, Any]]:
     model_name = models_cfg.director_model
     model = build_chat_model(model_name, models_cfg, role_hint="card_answer")
@@ -197,8 +362,12 @@ async def run_card_answer_agent(
         model_settings=build_model_settings(effort="low", max_tokens=2048),
         retries=2,
     )
-    try:
-        res = await agent.run(prompt)
-    except UnexpectedModelBehavior as exc:
-        raise ModelRepairFailed("Could not process card answer after two repairs.") from exc
-    return res.output, extract_usage(res, model_name, "card_answer")
+    res, usage = await run_agent_timed(
+        agent,
+        prompt,
+        step_name="card_answer",
+        model_name=model_name,
+        repair_message="Could not process card answer after two repairs.",
+        failure_ctx=failure_ctx,
+    )
+    return res.output, usage

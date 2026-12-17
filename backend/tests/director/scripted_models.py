@@ -545,7 +545,7 @@ def make_scripted_model_factory(scenario: str = "happy"):
                                             "Multi-head hash buckets averaging local context"
                                         ),
                                         "spatial_representation": (
-                                            "2D hash bucket matrix lighting up per 2-gram"
+                                            "2D hash bucket matrix lighting up per n-gram"
                                         ),
                                         "what_moves_and_why": (
                                             "Sliding token pairs activate sparse rows and sum"
@@ -637,6 +637,94 @@ def make_scripted_model_factory(scenario: str = "happy"):
                                 ),
                                 "follow_up_goal": "Research W8A8 activation quantization details.",
                                 "needs_more_research": True,
+                            },
+                        )
+                    ]
+                )
+
+            if role_hint == "repair_grounding":
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            tool_name,
+                            {
+                                "claims": [
+                                    {
+                                        "text": (
+                                            "DeepSeek uses an n-gram table "
+                                            "indexed by local token hashes."
+                                        ),
+                                        "source_url": SAMPLE_SOURCE_URL,
+                                        "quote": (
+                                            "DeepSeek uses an n-gram table indexed by "
+                                            "local token hashes across layers."
+                                        ),
+                                    },
+                                    {
+                                        "text": "Total lookup dims across 4 layers is 1024.",
+                                        "calculation": {
+                                            "expression": "layers * dims",
+                                            "inputs": {"layers": 4, "dims": 256},
+                                            "result": 1024.0,
+                                            "unit": "dims",
+                                        },
+                                    },
+                                ],
+                                "mental_object": {
+                                    "summary": (
+                                        "Per-layer token embeddings trade host lookup "
+                                        "for runtime FLOPs."
+                                    ),
+                                    "mechanism": (
+                                        "DeepSeek n-gram hashes index an external table "
+                                        "with 256 dims across 4 layers."
+                                    ),
+                                    "picture": (
+                                        "A vertical stack of transformer layers fed by "
+                                        "side-channel hash shelves."
+                                    ),
+                                    "maps_to": ["Hash index -> table row"],
+                                    "breaks_at": ["Breaks when lookup bandwidth saturates"],
+                                    "viewer_can_predict": [
+                                        "Total dims scale as 1024 across 4 layers"
+                                    ],
+                                },
+                                "treatments": [
+                                    {
+                                        "title": "Hash Shelf Injection",
+                                        "mental_model": "Side-channel lookup feeding each layer",
+                                        "spatial_representation": "Stacked layers and table",
+                                        "what_moves_and_why": "Token hashes look up 256 dims",
+                                        "where_it_breaks": "Omits prefetch pipelining",
+                                        "viewer_can_predict": "Total dims reach 1024 over 4 layers",
+                                    },
+                                    {
+                                        "title": "Compute vs Bandwidth Scale",
+                                        "mental_model": "Trading FFN FLOPs for embedding bytes",
+                                        "spatial_representation": "Two-pan balance",
+                                        "what_moves_and_why": "Table lookups add DRAM reads",
+                                        "where_it_breaks": "Decode is bandwidth-bound",
+                                        "viewer_can_predict": "When large batches hide latency",
+                                    },
+                                    {
+                                        "title": "Tied Head vs Per-Layer Fork",
+                                        "mental_model": "Shared dictionary vs per-layer tables",
+                                        "spatial_representation": (
+                                            "Looping ribbon vs branching tree"
+                                        ),
+                                        "what_moves_and_why": "Tokens re-index across 4 layers",
+                                        "where_it_breaks": "Omits shared projection matrices",
+                                        "viewer_can_predict": "Parameter growth per layer",
+                                    },
+                                    {
+                                        "title": "Prefetch Pipeline Timeline",
+                                        "mental_model": "Overlapping async fetch ahead of compute",
+                                        "spatial_representation": "Staggered swimlanes",
+                                        "what_moves_and_why": "Next fetch hides under compute",
+                                        "where_it_breaks": "Fails if transfer exceeds compute",
+                                        "viewer_can_predict": "Batch size to hide offload latency",
+                                    },
+                                ],
                             },
                         )
                     ]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -43,6 +44,9 @@ def _apply_migrations(database_url: str) -> None:
     config = Config(str(BACKEND_DIR / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     command.upgrade(config, "head")
+    for name, lgr in logging.Logger.manager.loggerDict.items():
+        if isinstance(lgr, logging.Logger) and name.startswith("studio"):
+            lgr.disabled = False
     ensure_director_tables(database_url)
 
 
