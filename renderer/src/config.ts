@@ -17,6 +17,23 @@ export interface Limits {
   scratch_bytes: number;
 }
 
+/** The configured CPU and wall limits are for a video of this length. */
+const LIMIT_BASE_MS = 8000;
+
+/**
+ * Work grows with the number of frames, so the CPU and wall limits must too. With a
+ * fixed CPU limit the kernel killed Chromium's GPU process after about 240 heavy
+ * frames, and the rest of the video was black.
+ */
+export function limitsForDuration(limits: Limits, durationMs: number): Limits {
+  const factor = Math.max(1, durationMs / LIMIT_BASE_MS);
+  return {
+    ...limits,
+    cpu_seconds: limits.cpu_seconds * factor,
+    wall_timeout_ms: Math.ceil(limits.wall_timeout_ms * factor),
+  };
+}
+
 export interface RendererConfig {
   spool: string;
   limits: Limits;

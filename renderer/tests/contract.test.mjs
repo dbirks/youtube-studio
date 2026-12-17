@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { compileScene } from "../build/compile.js";
+import { limitsForDuration } from "../build/config.js";
 import { readJobInput, sha256File, validateJob } from "../build/job.js";
 import { layoutCaptions } from "../build/shared/captions.js";
 import { makeSpool, root, simpleScene, writeJob } from "./helpers.mjs";
@@ -245,4 +246,12 @@ test("a caption is fully visible while it is spoken and never overlaps the next 
     layoutCaptions(fakeCtx, overlap, 799, palette).map((i) => i.text)[0],
     "before overlap",
   );
+});
+
+test("CPU and wall limits grow with the length of the video and never shrink", () => {
+  const limits = { cpu_seconds: 300, wall_timeout_ms: 300000, memory_mb: 3072 };
+  const short = limitsForDuration(limits, 2000);
+  assert.deepEqual([short.cpu_seconds, short.wall_timeout_ms], [300, 300000]);
+  const long = limitsForDuration(limits, 80000);
+  assert.deepEqual([long.cpu_seconds, long.wall_timeout_ms, long.memory_mb], [3000, 3000000, 3072]);
 });

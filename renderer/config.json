@@ -2,7 +2,7 @@
   "spool": "out/spool",
   "limits": {
     "wall_timeout_ms": 300000,
-    "cpu_seconds": 120,
+    "cpu_seconds": 300,
     "memory_mb": 3072,
     "processes": 192,
     "output_bytes": 134217728,

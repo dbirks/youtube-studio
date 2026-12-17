@@ -197,6 +197,10 @@ async function boot(): Promise<void> {
         `scene runtime error at frame ${safeFrame} (${Math.round(tMs)} ms): ${errorMessage(err)}`,
       );
     }
+    // A lost context draws nothing and throws nothing: the rest of the video would be black.
+    if (renderer.getContext().isContextLost()) {
+      throw new Error(`webgl context lost at frame ${safeFrame} (${Math.round(tMs)} ms)`);
+    }
     overlayCtx.clearRect(0, 0, WIDTH, HEIGHT);
     const captions = layoutCaptions(overlayCtx, job.cues ?? [], tMs, palette, { width: WIDTH });
     const captionBounds = captions.map((c) => c.bounds);

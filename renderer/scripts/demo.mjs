@@ -11,6 +11,9 @@ const args = process.argv.slice(2);
 const preview = args.includes("--preview");
 const onlyIdx = args.indexOf("--only");
 const only = onlyIdx >= 0 ? args[onlyIdx + 1] : null;
+// --seconds N stretches the demos: some faults only appear after several hundred frames.
+const secondsIdx = args.indexOf("--seconds");
+const seconds = secondsIdx >= 0 ? Number(args[secondsIdx + 1]) : 8;
 
 const DEMOS = [
   {
@@ -60,10 +63,22 @@ const DEMOS = [
 ];
 
 const config = loadConfig({ cwd: root });
-config.spool = path.join(root, "out/demos/spool");
+config.spool = path.join(root, seconds === 8 ? "out/demos/spool" : "out/demos/spool-long");
 const mode = preview ? "preview" : "final";
 const selected = DEMOS.filter((d) => !only || d.id === only);
 let failures = 0;
+for (const demo of selected) {
+  const stretch = (seconds * 1000) / demo.duration_ms;
+  demo.duration_ms = Math.round(demo.duration_ms * stretch);
+  demo.poster_ms = Math.round(demo.poster_ms * stretch);
+  for (const name of Object.keys(demo.markers)) {
+    demo.markers[name] = Math.round(demo.markers[name] * stretch);
+  }
+  for (const cue of demo.cues) {
+    cue.start_ms = Math.round(cue.start_ms * stretch);
+    cue.end_ms = Math.round(cue.end_ms * stretch);
+  }
+}
 
 for (const demo of selected) {
   const inDir = path.join(config.spool, "in", demo.id);

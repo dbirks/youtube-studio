@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { compileScene, type SceneCompileError } from "./compile.js";
-import type { RendererConfig } from "./config.js";
+import { limitsForDuration, type RendererConfig } from "./config.js";
 import {
   type InputHashes,
   type JobRead,
@@ -449,7 +449,7 @@ export async function renderJob(
   let sandboxResult: SandboxRunResult;
   try {
     sandboxResult = await runSandboxed(
-      config,
+      { ...config, limits: limitsForDuration(config.limits, job.job.duration_ms) },
       { jobId, inputDir: job.dir, sceneDir: workDir, stagingDir: staging },
       cancelPath,
     );

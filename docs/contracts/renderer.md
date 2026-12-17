@@ -167,7 +167,7 @@ Config is `renderer/config.json`; override the path with `RENDERER_CONFIG`, or i
 | config | default | meaning |
 |---|---|---|
 | `wall_timeout_ms` | 300000 | host wall cap per job |
-| `cpu_seconds` | 120 | per-process RLIMIT_CPU; Chromium renderer is killed by this |
+| `cpu_seconds` | 300 | per-process RLIMIT_CPU for a video of up to 8 s; grows with the length beyond that, as does `wall_timeout_ms`. When it kills the GPU process the job fails with "webgl context lost"; it never continues with a black picture |
 | `memory_mb` | 3072 | sampled process-tree RSS cap; a forced 2 GiB browser hog hits `limit_memory` |
 | `processes` | 192 | RLIMIT_NPROC in the sandbox user/PID namespace |
 | `output_bytes` | 134217728 (128 MiB) | `/out` tmpfs size + host staging cap |
