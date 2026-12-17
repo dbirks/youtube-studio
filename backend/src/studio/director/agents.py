@@ -20,19 +20,30 @@ from studio.director.config import (
     structured_output,
 )
 from studio.director.db_work import record_model_failure
-from studio.director.policy import GrantRefused, find_unmatched_quotes, validate_plan_tasks
+from studio.director.policy import (
+    GrantRefused,
+    find_owner_name_refs,
+    find_unmatched_quotes,
+    owner_refs_in_plan,
+    validate_plan_tasks,
+)
 from studio.director.prompts import (
     CARD_ANSWER_PROMPT,
     CLEAN_TRANSCRIPT_PROMPT,
+    GUIDANCE_GROUPING_PROMPT,
     PLAN_SYSTEM_PROMPT,
+    QUESTION_CHECK_PROMPT,
     TRIAGE_SYSTEM_PROMPT,
 )
 from studio.director.schemas import (
     CardAnswerResponse,
     CleanTranscriptOut,
     DirectorPlan,
+    GuidanceGrouping,
+    QuestionCheck,
     RoundReview,
     TriagePlan,
+    TriageQuestion,
 )
 
 logger = logging.getLogger("studio.director.agents")
@@ -40,6 +51,14 @@ logger = logging.getLogger("studio.director.agents")
 
 class ModelRepairFailed(RuntimeError):
     """Raised in plain words when model output stays invalid after repair attempts."""
+
+
+_OWNER_NAME_RETRY = (
+    "Every text the owner reads addresses them as 'you' or 'your'. "
+    "Remove the owner's name from the reply and from every title, goal, "
+    "assumption, and question field, and rewrite those sentences with "
+    "'you'/'your'."
+)
 
 
 def extract_usage(
@@ -237,6 +256,9 @@ async def run_triage(
             raise ModelRetry(
                 f"Each item quote must appear verbatim in the transcript. Fix these quotes: {bad}"
             )
+        owner_bad = owner_refs_in_plan(out)
+        if owner_bad:
+            raise ModelRetry(f"{_OWNER_NAME_RETRY} Offending fields: {owner_bad}")
         return out
 
     res, usage = await run_agent_timed(
@@ -249,6 +271,45 @@ async def run_triage(
         deps=transcripts,
     )
     return res.output, usage
+
+
+async def run_question_check(
+    note_text: str,
+    question: TriageQuestion,
+    models_cfg: RuntimeModels,
+    *,
+    failure_ctx: dict[str, Any] | None = None,
+) -> tuple[QuestionCheck, dict[str, Any]]:
+    """Second check with the note beside one proposed question: is it needed?"""
+    model_name = models_cfg.task_model
+    model = build_chat_model(model_name, models_cfg, role_hint="question_check")
+    agent = Agent(
+        model,
+        name="question_check",
+        system_prompt=QUESTION_CHECK_PROMPT,
+        output_type=structured_output(QuestionCheck, model),
+        model_settings=build_model_settings(effort="low", max_tokens=2048),
+        retries=2,
+    )
+    prompt = f"Owner note:\n{note_text}\n\nProposed question:\n{question.model_dump_json(indent=2)}"
+    res, usage = await run_agent_timed(
+        agent,
+        prompt,
+        step_name="question_check",
+        model_name=model_name,
+        repair_message="Could not check the proposed question after two repairs.",
+        failure_ctx=failure_ctx,
+    )
+    return res.output, usage
+
+
+def _plan_tasks_owner_refs(tasks: Sequence[Any]) -> list[str]:
+    bad: list[str] = []
+    for task in tasks:
+        for field in (task.title, task.goal, task.instructions, task.expected_artifact):
+            if find_owner_name_refs(field or ""):
+                bad.append(field)
+    return bad
 
 
 async def run_director_plan(
@@ -283,6 +344,9 @@ async def run_director_plan(
             raise ModelRetry(str(exc)) from exc
         except Exception as exc:
             raise ModelRetry(str(exc)) from exc
+        owner_bad = _plan_tasks_owner_refs(out.tasks)
+        if owner_bad:
+            raise ModelRetry(f"{_OWNER_NAME_RETRY} Offending fields: {owner_bad}")
         return out
 
     res, usage = await run_agent_timed(
@@ -339,6 +403,9 @@ async def run_round_review(
                 raise ModelRetry(str(exc)) from exc
             except Exception as exc:
                 raise ModelRetry(str(exc)) from exc
+            owner_bad = _plan_tasks_owner_refs(out.tasks)
+            if owner_bad:
+                raise ModelRetry(f"{_OWNER_NAME_RETRY} Offending fields: {owner_bad}")
         return out
 
     res, usage = await run_agent_timed(
@@ -370,12 +437,52 @@ async def run_card_answer_agent(
         model_settings=build_model_settings(effort="low", max_tokens=2048),
         retries=2,
     )
+
+    @agent.output_validator
+    def _check_card_answer(out: CardAnswerResponse) -> CardAnswerResponse:
+        owner_bad = [
+            field
+            for field in (out.reply_text, out.corrected_assumption, out.follow_up_goal or "")
+            if find_owner_name_refs(field)
+        ]
+        if owner_bad:
+            raise ModelRetry(f"{_OWNER_NAME_RETRY} Offending fields: {owner_bad}")
+        return out
+
     res, usage = await run_agent_timed(
         agent,
         prompt,
         step_name="card_answer",
         model_name=model_name,
         repair_message="Could not process card answer after two repairs.",
+        failure_ctx=failure_ctx,
+    )
+    return res.output, usage
+
+
+async def run_guidance_grouping(
+    remarks_prompt: str,
+    models_cfg: RuntimeModels,
+    *,
+    failure_ctx: dict[str, Any] | None = None,
+) -> tuple[GuidanceGrouping, dict[str, Any]]:
+    """Group stored remarks by repeated wish; the code verifies counts and quotes."""
+    model_name = models_cfg.director_model
+    model = build_chat_model(model_name, models_cfg, role_hint="guidance_grouping")
+    agent: Agent[str, GuidanceGrouping] = Agent(
+        model,
+        name="guidance_grouping",
+        system_prompt=GUIDANCE_GROUPING_PROMPT,
+        output_type=structured_output(GuidanceGrouping, model),
+        model_settings=build_model_settings(effort="low", max_tokens=8192, timeout_s=180.0),
+        retries=2,
+    )
+    res, usage = await run_agent_timed(
+        agent,
+        remarks_prompt,
+        step_name="guidance_grouping",
+        model_name=model_name,
+        repair_message="Could not group the remarks by repeated wish after two repairs.",
         failure_ctx=failure_ctx,
     )
     return res.output, usage

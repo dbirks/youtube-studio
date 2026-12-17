@@ -18,6 +18,7 @@ from studio.director.schemas import (
     PlanTask,
     TreatmentSpec,
     TriageItem,
+    TriagePlan,
 )
 from studio.research.quotes import normalize as normalize_quote
 
@@ -112,16 +113,28 @@ def validate_plan_tasks(
         authorize_grants(parent_capabilities, task.capabilities)
 
 
+_IMAGE_INSPECT_WORDS = (
+    "image",
+    "diagram",
+    "screenshot",
+    "figure",
+    "chart",
+    "visual inspection",
+    "vision",
+    "png",
+    "jpg",
+    "plot",
+)
+
+
 def resolve_task_model(task: PlanTask, models_cfg: RuntimeModels) -> str:
-    """Choose image/director model when images are needed, otherwise task model."""
-    if task.needs_images:
-        return models_cfg.image_model
+    """Choose image/director model when images are genuinely inspected, else task model."""
     lowered = f"{task.title} {task.goal} {task.expected_artifact}".lower()
-    if any(
-        tok in lowered for tok in ("image", "diagram screenshot", "visual inspection", "vision")
-    ):
-        if task.model == models_cfg.image_model:
-            return models_cfg.image_model
+    wants_vision = any(tok in lowered for tok in _IMAGE_INSPECT_WORDS)
+    if task.needs_images and wants_vision:
+        return models_cfg.image_model
+    if wants_vision and task.model == models_cfg.image_model:
+        return models_cfg.image_model
     return models_cfg.task_model
 
 
@@ -168,6 +181,45 @@ def plain_style(text: str, *, max_len: int | None = None) -> str:
     if max_len is not None and len(cleaned) > max_len:
         cleaned = cleaned[: max_len - 3].rstrip() + "..."
     return cleaned
+
+
+#: The single owner of this studio. Every text the owner reads must address
+#: them as "you"/"your", never by name or in the third person.
+OWNER_NAME = "David"
+# Not a full name: "David Silver" is a researcher, not the owner.
+_OWNER_NAME_RE = re.compile(r"\bDavid\b(?!\s+[A-Z][a-z])")
+
+
+def find_owner_name_refs(text: str) -> list[str]:
+    """Return every occurrence of the owner's name in owner-facing *text*."""
+    return [m.group(0) for m in _OWNER_NAME_RE.finditer(text or "")]
+
+
+def depersonalize_owner(text: str) -> str:
+    """Last-resort scrub so the owner's name never reaches an owner-facing text.
+
+    Models are told to write "you"; this runs only if a name survives anyway.
+    Grammar may be imperfect in rare constructions, but the name is gone.
+    """
+    out = re.sub(r"\bDavid's\b", "your", text or "")
+    return _OWNER_NAME_RE.sub("you", out)
+
+
+def owner_facing_texts(plan: TriagePlan) -> list[str]:
+    """All strings of a triage plan the owner will read (quotes excluded)."""
+    texts: list[str] = [plan.reply_text]
+    for it in plan.items:
+        texts.extend([it.title, it.goal, it.assumption])
+        if it.question is not None:
+            texts.append(it.question.prompt)
+            texts.append(it.question.assumption_so_far)
+            texts.extend(c.label for c in it.question.choices)
+    return [t for t in texts if t]
+
+
+def owner_refs_in_plan(plan: TriagePlan) -> list[str]:
+    """Return the owner-facing plan fields that still name the owner."""
+    return [t for t in owner_facing_texts(plan) if find_owner_name_refs(t)]
 
 
 def clamp_short_remark(text: str, fallback: str = "Note on scene") -> str:
@@ -453,6 +505,8 @@ def find_ungrounded_details(
     treatments: Sequence[TreatmentSpec],
     claims: Sequence[ClaimProposal],
     evidence_texts: Iterable[str] = (),
+    *,
+    summary_reply: str | None = None,
 ) -> dict[str, list[str]]:
     """Check numbers against claims and suspicious names against claims/quotes/sources/note."""
     claim_texts: list[str] = []
@@ -469,6 +523,7 @@ def find_ungrounded_details(
 
     title_texts: list[str] = []
     target_texts = [
+        *([] if not summary_reply else [summary_reply]),
         mental_object.summary,
         mental_object.mechanism,
         mental_object.picture,
@@ -555,6 +610,61 @@ _STYLE_PREF_RE = re.compile(
     r"\b(?:short\s+video|makes?\s+it\s+click|spec\s+sheet|separate\s+projects?|keep\s+those)\b",
     re.I,
 )
+
+#: Sentences expressing how the video should be made. These are wishes for the
+#: production, kept word for word with the project; they are not questions.
+_STYLE_WISH_RE = re.compile(
+    r"\b(?:"
+    r"spec\s+sheet"
+    r"|makes?\s+it\s+click"
+    r"|click\s+for\s+me"
+    r"|short\s+video"
+    r"|keep\s+(?:it|the\s+video)\s+short"
+    r"|don'?t\s+just\s+read"
+    r"|no\s+jargon"
+    r"|without\s+jargon"
+    r"|like\s+i\s*(?:am|m)?\s*new\b"
+    r"|intuition\s+first"
+    r")\b",
+    re.I,
+)
+
+
+def extract_style_wishes(note: str) -> list[str]:
+    """Return verbatim sentences of *note* that state how the video is made.
+
+    Deterministic backstop for the triage model: style wishes such as "Don't
+    just read me a spec sheet" or "make it click for me" must reach the
+    script and scene prompts word for word, so they are stored as exact
+    substrings of the note, never paraphrased.
+    """
+    cleaned = " ".join((note or "").split()).strip()
+    if not cleaned:
+        return []
+    # Split on . ? ! keeping the terminator so each sentence stays verbatim.
+    sentences: list[str] = []
+    buf = ""
+    for piece in re.split(r"([.?!]+)", cleaned):
+        if not piece:
+            continue
+        buf += piece
+        if re.fullmatch(r"[.?!]+", piece):
+            sentences.append(buf.strip())
+            buf = ""
+    if buf.strip():
+        sentences.append(buf.strip())
+    wishes: list[str] = []
+    seen: set[str] = set()
+    for part in sentences:
+        if not part or not _STYLE_WISH_RE.search(part):
+            continue
+        key = part.casefold()
+        if key not in seen:
+            seen.add(key)
+            wishes.append(part)
+    return wishes
+
+
 _Q_SKIP_WORDS = frozenset(
     {
         "what",
@@ -801,3 +911,496 @@ def find_duplicate_plan_tasks(
                     matches.append((idx, pt, ft))
                     break
     return matches
+
+
+_ZERO_INDEX_RE = re.compile(
+    r"\b(?:layers|blocks|h)\.\d+\b|\b(?:zero|0)[-\s]?indexed\b|\bcount(?:s|ed|ing)?\s+from\s+(?:zero|0)\b",
+    re.I,
+)
+_ONE_INDEX_RE = re.compile(
+    r"\b(?:one|1)[-\s]?indexed\b|\bcount(?:s|ed|ing)?\s+from\s+(?:one|1)\b",
+    re.I,
+)
+_PROSE_LAYER_RE = re.compile(r"\blayer\s+\d+\b|\b\d+(?:st|nd|rd|th)\s+layer\b", re.I)
+_INDEX_CLARIFIED_RE = re.compile(
+    r"\b(?:0|zero|1|one)[-\s]?(?:indexed|based)\b"
+    r"|\bcount(?:s|ed|ing)?\s+from\s+(?:0|zero|1|one)\b"
+    r"|\bstarting\s+(?:at|from)\s+(?:0|zero|1|one)\b",
+    re.I,
+)
+
+
+def find_mixed_indexing_without_clarification(
+    claims: Sequence[ClaimProposal],
+    output_texts: Iterable[str],
+    source_texts: Iterable[str] = (),
+) -> list[str]:
+    """Flag when claims/sources mix 0-based and 1-based numbering without explaining it."""
+    claim_blob = " ".join(f"{c.text} {c.quote or ''}" for c in claims)
+    src_blob = " ".join(t for t in source_texts if t)
+    evidence_blob = f"{claim_blob} {src_blob}"
+    has_zero = bool(_ZERO_INDEX_RE.search(evidence_blob))
+    has_one = bool(_ONE_INDEX_RE.search(evidence_blob)) or (
+        bool(re.search(r"\b(?:layers|blocks|h)\.\d+\b", evidence_blob))
+        and bool(_PROSE_LAYER_RE.search(claim_blob))
+    )
+    if not (has_zero and has_one):
+        return []
+    out_blob = " ".join(t for t in output_texts if t)
+    if _INDEX_CLARIFIED_RE.search(out_blob):
+        return []
+    return [
+        "Sources use both 0-based numbering (e.g. weight keys 'layers.1' or zero-indexed IDs) "
+        "and 1-based numbering (e.g. 'layer 2' in prose/configs); explicitly state which basis "
+        "each uses and compare positions on one common numbering basis."
+    ]
+
+
+_REL_STOPWORDS = frozenset(
+    {
+        *_DEDUP_STOPWORDS,
+        *_Q_SKIP_WORDS,
+        "when",
+        "only",
+        "faster",
+        "slower",
+        "same",
+        "way",
+        "like",
+        "just",
+        "already",
+        "want",
+        "make",
+        "click",
+        "short",
+        "video",
+        "read",
+        "spec",
+        "sheet",
+        "much",
+        "many",
+        "more",
+        "less",
+        "some",
+        "such",
+        "than",
+        "then",
+        "also",
+        "into",
+        "each",
+        "every",
+        "both",
+        "between",
+    }
+)
+
+
+def _question_focus_tokens(owner_questions: Sequence[str], note_text: str) -> set[str]:
+    joined = " ".join(owner_questions) if owner_questions else note_text
+    toks = set(re.findall(r"[a-z0-9][a-z0-9_.-]{1,}", joined.lower()))
+    return {t for t in toks if len(t) >= 3 and t not in _REL_STOPWORDS}
+
+
+def score_claim_for_questions(
+    claim_text: str,
+    quote: str | None,
+    owner_questions: Sequence[str],
+    note_text: str,
+    *,
+    term_doc_freq: dict[str, int] | None = None,
+    total_docs: int = 1,
+) -> tuple[float, bool]:
+    """Return (relevance_score, is_direct) measuring how directly a claim answers questions."""
+    blob = f"{claim_text} {quote or ''}".lower()
+    blob_toks = set(re.findall(r"[a-z0-9][a-z0-9_.-]{1,}", blob))
+    focus_toks = _question_focus_tokens(owner_questions, note_text)
+
+    q_matches = map_questions_to_claims(
+        owner_questions,
+        [{"text": claim_text, "quote": quote or ""}],
+        context_text=note_text,
+    )
+    answered_count = sum(1 for item in q_matches if item["answered"])
+    matched_q_count = sum(1 for item in q_matches if item["claims"])
+
+    overlap = focus_toks & blob_toks
+    weighted_overlap = 0.0
+    for tok in overlap:
+        df = (term_doc_freq or {}).get(tok, 1)
+        # Rarer question terms across candidates carry higher signal than ubiquitous nouns.
+        idf = math.log(1.0 + max(1, total_docs) / max(1, df))
+        weighted_overlap += idf
+
+    has_causal = any(rw in blob for rw in _WHY_REASON_WORDS)
+    has_mech = any(
+        kw in blob
+        for kw in (
+            "because",
+            "instead",
+            "compare",
+            "differ",
+            "unlike",
+            "whereas",
+            "faster",
+            "slower",
+            "step",
+        )
+    )
+    score = (
+        answered_count * 3.0
+        + matched_q_count * 1.5
+        + weighted_overlap * 1.4
+        + (1.2 if has_causal else 0.0)
+        + (1.0 if has_mech else 0.0)
+    )
+    is_direct = bool(
+        answered_count > 0
+        or (len(overlap) >= 2 and (has_causal or has_mech or weighted_overlap >= 1.8))
+    )
+    return score, is_direct
+
+
+def strip_owner_note_echo(reply: str, owner_note: str) -> str:
+    """Remove sentences in *reply* copied verbatim from *owner_note* (prompt echo guard)."""
+    reply_clean = " ".join((reply or "").split()).strip()
+    note_clean = " ".join((owner_note or "").split()).strip()
+    if not reply_clean or not note_clean:
+        return reply_clean
+    note_low = note_clean.casefold()
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", reply_clean) if s.strip()]
+    kept = [s for s in sentences if not (len(s) >= 15 and s.casefold().rstrip(".!?") in note_low)]
+    return " ".join(kept).strip() or reply_clean
+
+
+def rank_candidate_claims(
+    candidates: Sequence[dict[str, Any]],
+    owner_questions: Sequence[str],
+    note_text: str,
+    *,
+    limit: int = 24,
+) -> list[dict[str, Any]]:
+    """Order candidate claims by question helpfulness and cap background-only entries at <=1/3."""
+    if not candidates:
+        return []
+    doc_freq: dict[str, int] = {}
+    for c in candidates:
+        toks = set(
+            re.findall(
+                r"[a-z0-9][a-z0-9_.-]{1,}",
+                f"{c.get('text') or ''} {c.get('quote') or ''}".lower(),
+            )
+        )
+        for tok in toks:
+            doc_freq[tok] = doc_freq.get(tok, 0) + 1
+
+    scored: list[tuple[tuple[int, int, float], bool, dict[str, Any]]] = []
+    for cand in candidates:
+        ver_tier = 2 if cand.get("quote_verified") else (1 if cand.get("calc_verified") else 0)
+        rel_score, is_direct = score_claim_for_questions(
+            str(cand.get("text") or ""),
+            cand.get("quote"),
+            owner_questions,
+            note_text,
+            term_doc_freq=doc_freq,
+            total_docs=len(candidates),
+        )
+        scored.append(((ver_tier, 1 if is_direct else 0, rel_score), is_direct, dict(cand)))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+    direct = [item[2] for item in scored if item[1]]
+    background = [item[2] for item in scored if not item[1]]
+    if not direct:
+        return background[:limit]
+
+    # Keep background <= 1/3 of selected claims whenever direct claims can fill the rest.
+    max_bg = min(len(background), limit // 3)
+    picked_direct = direct[: limit - max_bg]
+    allowed_bg = min(max_bg, len(picked_direct) // 2) if picked_direct else 0
+    picked_bg = background[:allowed_bg]
+    out = picked_direct + picked_bg
+    if len(out) < min(limit, len(candidates)):
+        remaining_direct = direct[len(picked_direct) : limit - len(out)]
+        out.extend(remaining_direct)
+    return out[:limit]
+
+
+def enforce_claim_ranking_and_background_cap(
+    claims: Sequence[ClaimProposal],
+    assessments: Sequence[dict[str, Any]] | None,
+    owner_questions: Sequence[str],
+    note_text: str,
+    statement_entries: Sequence[dict[str, Any]] | None = None,
+) -> tuple[list[ClaimProposal], dict[str, str], dict[str, Any]]:
+    """Sort claims by helpfulness to owner questions and keep background <= 1/3."""
+    if not claims:
+        return [], {}, {"background_count": 0, "total": 0, "dropped_ids": []}
+
+    assess_by_id = {
+        str(a.get("claim_id") or "").strip(): a
+        for a in (assessments or [])
+        if str(a.get("claim_id") or "").strip()
+    }
+    cited_counts: dict[str, int] = {}
+    for st in statement_entries or []:
+        if not st.get("is_factual", True):
+            continue
+        for cid in st.get("claim_ids") or []:
+            cited_counts[cid] = cited_counts.get(cid, 0) + 1
+
+    doc_freq: dict[str, int] = {}
+    for c in claims:
+        toks = set(
+            re.findall(
+                r"[a-z0-9][a-z0-9_.-]{1,}",
+                f"{c.text} {c.quote or ''}".lower(),
+            )
+        )
+        for tok in toks:
+            doc_freq[tok] = doc_freq.get(tok, 0) + 1
+
+    items: list[dict[str, Any]] = []
+    for idx, c in enumerate(claims, start=1):
+        old_id = f"C{idx}"
+        a = assess_by_id.get(old_id)
+        rel_score, heuristic_direct = score_claim_for_questions(
+            c.text,
+            c.quote,
+            owner_questions,
+            note_text,
+            term_doc_freq=doc_freq,
+            total_docs=len(claims),
+        )
+        if a is not None:
+            is_bg = str(a.get("role") or "direct").lower() == "background"
+            rank_key = (
+                1 if is_bg else 0,
+                int(a.get("helpfulness_rank") or (1000 + idx)),
+                -rel_score,
+                idx,
+            )
+        else:
+            is_bg = not heuristic_direct
+            rank_key = (1 if is_bg else 0, -rel_score, idx)
+        items.append(
+            {
+                "old_id": old_id,
+                "claim": c,
+                "is_bg": is_bg,
+                "rank_key": rank_key,
+                "cited": cited_counts.get(old_id, 0),
+            }
+        )
+
+    items.sort(key=lambda it: it["rank_key"])
+    direct_items = [it for it in items if not it["is_bg"]]
+    bg_items = [it for it in items if it["is_bg"]]
+
+    dropped_ids: list[str] = []
+    if direct_items:
+        # Keep background <= 1/3 of total claims (bg <= total // 3 <=> 2*bg <= direct).
+        max_bg = len(direct_items) // 2
+        if len(bg_items) > max_bg:
+            # Prefer keeping background claims actually cited by kept statements if room remains.
+            bg_keep_order = sorted(
+                bg_items,
+                key=lambda it: (0 if it["cited"] > 0 else 1, it["rank_key"]),
+            )
+            kept_bg = bg_keep_order[:max_bg]
+            kept_bg_ids = {it["old_id"] for it in kept_bg}
+            dropped_ids = [it["old_id"] for it in bg_items if it["old_id"] not in kept_bg_ids]
+            bg_items = [it for it in bg_items if it["old_id"] in kept_bg_ids]
+
+    final_items = direct_items + bg_items
+    id_map: dict[str, str] = {}
+    final_claims: list[ClaimProposal] = []
+    for new_idx, it in enumerate(final_items, start=1):
+        new_id = f"C{new_idx}"
+        id_map[it["old_id"]] = new_id
+        final_claims.append(it["claim"])
+
+    return (
+        final_claims,
+        id_map,
+        {
+            "background_count": len(bg_items),
+            "direct_count": len(direct_items),
+            "total": len(final_claims),
+            "dropped_ids": dropped_ids,
+        },
+    )
+
+
+def validate_statement_claim_mapping(
+    statements: Sequence[dict[str, Any]],
+    valid_claim_ids: set[str],
+    verified_claim_ids: set[str] | None = None,
+) -> dict[str, Any]:
+    """Validate claim IDs cited for each statement and return unbacked factual statements."""
+    normalized: list[dict[str, Any]] = []
+    unbacked: list[dict[str, Any]] = []
+    invalid_ids_seen: list[str] = []
+    ver_set = verified_claim_ids if verified_claim_ids is not None else valid_claim_ids
+
+    for raw in statements:
+        raw_ids = [str(cid).strip() for cid in (raw.get("claim_ids") or []) if str(cid).strip()]
+        existing_ids = [cid for cid in raw_ids if cid in valid_claim_ids]
+        missing_ids = [cid for cid in raw_ids if cid not in valid_claim_ids]
+        invalid_ids_seen.extend(missing_ids)
+        is_factual = bool(raw.get("is_factual", True))
+        is_assumption = bool(raw.get("is_explicit_assumption", False))
+        supported = bool(raw.get("supported", True)) and bool(existing_ids)
+        has_verified = any(cid in ver_set for cid in existing_ids)
+        ok = (not is_factual) or is_assumption or (supported and has_verified)
+        entry = {
+            "section": str(raw.get("section") or ""),
+            "field": str(raw.get("field") or ""),
+            "statement": str(raw.get("statement") or "").strip(),
+            "is_factual": is_factual,
+            "claim_ids": existing_ids,
+            "invalid_claim_ids": missing_ids,
+            "supported": supported,
+            "is_explicit_assumption": is_assumption,
+            "ok": ok,
+            "reason": str(raw.get("reason") or ""),
+            "removed": False,
+        }
+        normalized.append(entry)
+        if not ok and entry["statement"]:
+            unbacked.append(entry)
+
+    return {
+        "entries": normalized,
+        "unbacked": unbacked,
+        "invalid_ids": list(dict.fromkeys(invalid_ids_seen)),
+    }
+
+
+def _remove_statement_from_text(text_val: str, target_stmt: str) -> tuple[str, bool]:
+    """Remove *target_stmt* (exact or closest high-overlap sentence) from *text_val*."""
+    if not text_val or not target_stmt:
+        return text_val, False
+    t_clean = " ".join(target_stmt.split()).strip()
+    if t_clean and t_clean in text_val:
+        updated = re.sub(r"\s{2,}", " ", text_val.replace(t_clean, " ")).strip(" ;,")
+        updated = re.sub(r"(?:,\s*(?:and|or)|\s+(?:and|or))$", "", updated, flags=re.I).strip(" ;,")
+        return updated, True
+
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\s*;\s*", text_val) if s.strip()]
+    if not sentences:
+        return text_val, False
+    t_toks = set(re.findall(r"[a-z0-9_.-]{3,}", t_clean.lower()))
+    if not t_toks:
+        return text_val, False
+    best_idx = -1
+    best_score = 0.0
+    for idx, sent in enumerate(sentences):
+        s_toks = set(re.findall(r"[a-z0-9_.-]{3,}", sent.lower()))
+        if not s_toks:
+            continue
+        inter = len(t_toks & s_toks)
+        score = inter / max(1, min(len(t_toks), len(s_toks)))
+        if score > best_score:
+            best_score = score
+            best_idx = idx
+    if best_idx >= 0 and best_score >= 0.65:
+        kept = [s for i, s in enumerate(sentences) if i != best_idx]
+        return " ".join(kept).strip(), True
+    return text_val, False
+
+
+def remove_unbacked_statements(
+    brief: Any,
+    treatments: list[TreatmentSpec],
+    unbacked_entries: Sequence[dict[str, Any]],
+    fallback_claims: Sequence[ClaimProposal] = (),
+) -> tuple[Any, list[TreatmentSpec], list[str]]:
+    """Deterministically strip remaining unbacked factual statements after one repair."""
+    removed_log: list[str] = []
+    fallback_text = (
+        fallback_claims[0].text
+        if fallback_claims
+        else "Details are restricted to the verified claims."
+    )
+    mo = brief.mental_object
+    new_treatments = list(treatments)
+
+    for entry in unbacked_entries:
+        sec = str(entry.get("section") or "")
+        fld = str(entry.get("field") or "")
+        stmt = str(entry.get("statement") or "").strip()
+        if not stmt:
+            continue
+        did_remove = False
+        if sec == "message":
+            updated, did_remove = _remove_statement_from_text(brief.summary_reply, stmt)
+            if did_remove:
+                brief.summary_reply = updated or plain_style(fallback_text, max_len=300)
+        elif sec == "mental_object":
+            for fname in (
+                [fld]
+                if fld in ("summary", "mechanism", "picture")
+                else ["summary", "mechanism", "picture"]
+            ):
+                val = getattr(mo, fname, "")
+                updated, hit = _remove_statement_from_text(val, stmt)
+                if hit:
+                    setattr(mo, fname, updated or fallback_text)
+                    did_remove = True
+                    break
+            if not did_remove:
+                for lname in (
+                    [fld]
+                    if fld in ("maps_to", "breaks_at", "viewer_can_predict")
+                    else ["maps_to", "breaks_at", "viewer_can_predict"]
+                ):
+                    items = list(getattr(mo, lname, []))
+                    new_items: list[str] = []
+                    for item in items:
+                        updated, hit = _remove_statement_from_text(item, stmt)
+                        if hit:
+                            did_remove = True
+                            if updated:
+                                new_items.append(updated)
+                        else:
+                            new_items.append(item)
+                    if did_remove:
+                        setattr(mo, lname, new_items or [fallback_text])
+                        break
+        elif sec.startswith("treatment_"):
+            try:
+                t_idx = int(sec.removeprefix("treatment_")) - 1
+            except ValueError:
+                t_idx = -1
+            if 0 <= t_idx < len(new_treatments):
+                tr = new_treatments[t_idx]
+                fields_to_try = (
+                    [fld]
+                    if fld
+                    in (
+                        "title",
+                        "mental_model",
+                        "spatial_representation",
+                        "what_moves_and_why",
+                        "where_it_breaks",
+                        "viewer_can_predict",
+                    )
+                    else [
+                        "mental_model",
+                        "spatial_representation",
+                        "what_moves_and_why",
+                        "where_it_breaks",
+                        "viewer_can_predict",
+                    ]
+                )
+                for fname in fields_to_try:
+                    val = getattr(tr, fname, "")
+                    updated, hit = _remove_statement_from_text(val, stmt)
+                    if hit:
+                        setattr(tr, fname, updated or fallback_text)
+                        did_remove = True
+                        break
+        if did_remove:
+            entry["removed"] = True
+            removed_log.append(f"[{sec}] {stmt}")
+
+    return brief, new_treatments, removed_log

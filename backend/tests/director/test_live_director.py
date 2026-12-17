@@ -400,10 +400,20 @@ LOOKUP_NOTE_TEXT = (
     "Don't just read me a spec sheet."
 )
 
+SPEC_DECODE_NOTE_TEXT = (
+    "How does speculative decoding get the same answer as the big model, only faster? "
+    "And when is it slower?"
+)
 
-async def test_live_lookup_table_note_brief(
-    director_settings: Settings, dbos_schema: str, tmp_path: Path
-):
+
+async def _run_live_note_brief(
+    director_settings: Settings,
+    dbos_schema: str,
+    tmp_path: Path,
+    *,
+    note_text: str,
+    report_prefix: str,
+) -> Path:
     started_at = time.monotonic()
     base_url, api_key = _resolve_live_creds(director_settings)
     live_settings = Settings(
@@ -416,7 +426,7 @@ async def test_live_lookup_table_note_brief(
     app = create_app(live_settings)
     app.state.director_worker = None
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as http:
-        resp = await http.post("/api/messages", json={"text": LOOKUP_NOTE_TEXT})
+        resp = await http.post("/api/messages", json={"text": note_text})
         assert resp.status_code == 201, resp.text
     await app.state.engine.dispose()
 
@@ -427,11 +437,11 @@ async def test_live_lookup_table_note_brief(
         media_dir=director_settings.media_dir,
         hook_dir=hook_dir,
         dbos_schema=dbos_schema,
-        executor_id=f"live-note-{uuid.uuid4().hex[:6]}",
+        executor_id=f"live-{report_prefix}-{uuid.uuid4().hex[:6]}",
         base_url=base_url,
         api_key=api_key,
         pause_step="",
-        log_path=tmp_path / "live-note-worker.log",
+        log_path=tmp_path / f"{report_prefix}-worker.log",
     )
     eng = get_sync_engine(director_settings.database_url)
     try:
@@ -447,7 +457,7 @@ async def test_live_lookup_table_note_brief(
                 ).all()
             if time.monotonic() - last_log >= 20.0:
                 print(
-                    f"[live-note] runs={[(str(r[0])[:8], r[1], r[2]) for r in runs]} "
+                    f"[{report_prefix}] runs={[(str(r[0])[:8], r[1], r[2]) for r in runs]} "
                     f"tasks={dict(task_counts)}",
                     flush=True,
                 )
@@ -456,18 +466,18 @@ async def test_live_lookup_table_note_brief(
             if explore_runs and all(r[2] == "done" for r in runs):
                 break
             if any(r[2] == "failed" for r in runs):
-                log_txt = (tmp_path / "live-note-worker.log").read_text(
+                log_txt = (tmp_path / f"{report_prefix}-worker.log").read_text(
                     encoding="utf-8", errors="replace"
                 )
                 pytest.fail(f"Live run failed: {runs}\nWorker log:\n{log_txt}")
             if proc.poll() is not None:
-                log_txt = (tmp_path / "live-note-worker.log").read_text(
+                log_txt = (tmp_path / f"{report_prefix}-worker.log").read_text(
                     encoding="utf-8", errors="replace"
                 )
                 pytest.fail(f"Live worker exited ({proc.returncode}):\n{log_txt}")
             await asyncio.sleep(1.0)
         else:
-            log_txt = (tmp_path / "live-note-worker.log").read_text(
+            log_txt = (tmp_path / f"{report_prefix}-worker.log").read_text(
                 encoding="utf-8", errors="replace"
             )
             pytest.fail(f"Live run timed out. runs={runs}\nWorker log:\n{log_txt}")
@@ -477,7 +487,7 @@ async def test_live_lookup_table_note_brief(
     elapsed_min = (time.monotonic() - started_at) / 60.0
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     ts = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-    report_path = OUT_DIR / f"live-note-report-{ts}.md"
+    report_path = OUT_DIR / f"{report_prefix}-report-{ts}.md"
 
     with eng.connect() as conn:
         projects = (
@@ -506,6 +516,14 @@ async def test_live_lookup_table_note_brief(
                 {"pid": pid},
             ).scalar_one()
             assert len(tr_art["treatments"]) == 4
+            scm_art = conn.execute(
+                text(
+                    "SELECT content FROM artifact "
+                    "WHERE project_id = :pid AND kind = 'statement_claim_map'"
+                ),
+                {"pid": pid},
+            ).scalar_one()
+            assert scm_art["statements"]
             dir_msg = conn.execute(
                 text(
                     "SELECT text FROM message "
@@ -519,3 +537,28 @@ async def test_live_lookup_table_note_brief(
 
     report_path.write_text("\n---\n\n".join(sections), encoding="utf-8")
     print(f"\nLIVE_REPORT_PATH={report_path.resolve()}")
+    return report_path
+
+
+async def test_live_lookup_table_note_brief(
+    director_settings: Settings, dbos_schema: str, tmp_path: Path
+):
+    await _run_live_note_brief(
+        director_settings,
+        dbos_schema,
+        tmp_path,
+        note_text=LOOKUP_NOTE_TEXT,
+        report_prefix="live-note",
+    )
+
+
+async def test_live_speculative_decoding_note_brief(
+    director_settings: Settings, dbos_schema: str, tmp_path: Path
+):
+    await _run_live_note_brief(
+        director_settings,
+        dbos_schema,
+        tmp_path,
+        note_text=SPEC_DECODE_NOTE_TEXT,
+        report_prefix="live-specdecode",
+    )

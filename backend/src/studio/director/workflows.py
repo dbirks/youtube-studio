@@ -14,6 +14,7 @@ from studio.director.db import get_sync_engine
 from studio.director.db_ops import mark_outbox_state, mark_transcription_job_state
 from studio.director.db_work import update_run_state
 from studio.director.explore_steps import RUN_QUEUE_NAME, TASK_QUEUE_NAME, get_runtime_settings
+from studio.director.guidance_learning import step_learn_guidance
 from studio.director.triage_steps import (
     step_apply_triage,
     step_clean_and_interpret,
@@ -108,6 +109,8 @@ async def transcribe_and_triage_workflow(
         )
         apply_json = await step_apply_triage(message_id_str, capture_id_str, triage_json, None)
         await _enqueue_followups(apply_json)
+        if json.loads(apply_json).get("remarks_saved"):
+            await step_learn_guidance(message_id_str)
         await asyncio.to_thread(mark_outbox_state, cfg.database_url, outbox_id_str, "done")
         return apply_json
     except Exception:
@@ -161,6 +164,8 @@ async def triage_message_workflow(
         )
         apply_json = await step_apply_triage(message_id_str, None, triage_json, run_id_str)
         await _enqueue_followups(apply_json)
+        if json.loads(apply_json).get("remarks_saved"):
+            await step_learn_guidance(message_id_str)
         await asyncio.to_thread(update_run_state, cfg.database_url, run_id=rid, state="done")
         await asyncio.to_thread(mark_outbox_state, cfg.database_url, outbox_id_str, "done")
         return apply_json

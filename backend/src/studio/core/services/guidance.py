@@ -259,3 +259,60 @@ async def project_only_proposal(
     prop.resolved_at = datetime.now(UTC)
     await session.flush()
     return {"proposal": await _proposal_out(session, prop), "version": None}
+
+
+async def current_guidance_for(
+    session: AsyncSession, *, project_id: uuid.UUID | None = None
+) -> dict[str, Any]:
+    """The accepted guidance text and version number production prompts read.
+
+    Returns the latest accepted :class:`GuidanceVersion` text plus its version
+    number; ``version`` is ``None`` while nothing has been accepted. When
+    *project_id* is given, the text of proposals the owner marked "Only for
+    this project" for that project is appended afterwards: those additions
+    apply to that project only and never change the global version number.
+    New revisions record the version they were made with in
+    ``revision.guidance_version_id``.
+    """
+    current = (
+        await session.execute(
+            select(GuidanceVersion).order_by(GuidanceVersion.version.desc()).limit(1)
+        )
+    ).scalar_one_or_none()
+    now = datetime.now(UTC)
+    merged = current or GuidanceVersion(
+        version=0,
+        teaching_guide="",
+        visual_guide="",
+        pronunciation_glossary={},
+        accepted_at=now,
+    )
+    applied_project_only: list[str] = []
+    if project_id is not None:
+        props = (
+            (
+                await session.execute(
+                    select(GuidanceProposal)
+                    .where(
+                        GuidanceProposal.state == "project_only",
+                        GuidanceProposal.project_id == project_id,
+                    )
+                    .order_by(GuidanceProposal.resolved_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for prop in props:
+            merged = _apply_proposal_to_version(
+                merged, prop.kind, dict(prop.proposed_content or {}), merged.version, now
+            )
+            applied_project_only.append(str(prop.id))
+    return {
+        "version": current.version if current else None,
+        "version_id": str(current.id) if current else None,
+        "teaching_guide": merged.teaching_guide,
+        "visual_guide": merged.visual_guide,
+        "pronunciation_glossary": dict(merged.pronunciation_glossary or {}),
+        "project_only_applied": applied_project_only,
+    }

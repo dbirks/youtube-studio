@@ -25,6 +25,14 @@ class TriageQuestion(BaseModel):
     assumption_so_far: str = Field(min_length=1, max_length=400)
 
 
+class QuestionCheck(BaseModel):
+    """Second-check verdict on whether a proposed triage question is needed."""
+
+    answered_in_note: bool = False
+    changes_work: bool = True
+    reason: str = ""
+
+
 class TriageItem(BaseModel):
     kind: Literal["new_project", "addition", "answer", "revision_request", "remark"]
     quote: str = Field(min_length=1)
@@ -43,6 +51,8 @@ class TriageItem(BaseModel):
 class TriagePlan(BaseModel):
     items: list[TriageItem] = Field(min_length=1)
     reply_text: str = Field(min_length=1)
+    #: Wishes about HOW the video is made, copied word for word from the note.
+    style_wishes: list[str] = Field(default_factory=list)
 
 
 class PlanTask(BaseModel):
@@ -127,6 +137,7 @@ class GroundingRepairOut(BaseModel):
     claims: list[ClaimProposal] = Field(min_length=1)
     mental_object: MentalObjectSpec
     treatments: list[TreatmentSpec] = Field(min_length=4, max_length=4)
+    summary_reply: str | None = None
 
 
 class CardAnswerResponse(BaseModel):
@@ -159,3 +170,41 @@ class MentalObjectGrade(BaseModel):
 
 class MentalObjectRewrite(BaseModel):
     mental_object: MentalObjectSpec
+
+
+class GuidanceWishEvidence(BaseModel):
+    """One stored remark that supports a proposed guidance change.
+
+    ``quote`` must be a verbatim fragment of that remark's stored text; the
+    learning code drops evidence items whose quote cannot be verified.
+    """
+
+    remark_id: str = Field(min_length=1)
+    quote: str = Field(min_length=1)
+
+
+class GuidanceWishGroup(BaseModel):
+    """One wish the owner's remarks repeat, grouped by meaning.
+
+    ``text`` is the guide addition for teaching_guide/visual_guide; ``term``
+    and ``pronunciation`` are required for pronunciation_glossary.
+    ``standing_instruction`` marks a rule for future videos (the code still
+    requires directive words in the remark). ``same_as`` names an earlier
+    proposal whose wish this is; the code accepts that id only if it exists.
+    """
+
+    wish: str = Field(min_length=1, max_length=200)
+    kind: Literal["teaching_guide", "visual_guide", "pronunciation_glossary"]
+    title: str = Field(min_length=1, max_length=255)
+    text: str = Field(default="", max_length=2000)
+    term: str = Field(default="", max_length=200)
+    pronunciation: str = Field(default="", max_length=200)
+    standing_instruction: bool = False
+    same_as: str = Field(default="", max_length=64)
+    evidence: list[GuidanceWishEvidence] = Field(default_factory=list)
+
+
+class GuidanceGrouping(BaseModel):
+    """The model's grouping of stored remarks into repeated wishes."""
+
+    groups: list[GuidanceWishGroup] = Field(default_factory=list)

@@ -35,6 +35,7 @@ from studio.director.context import load_capture_context
 from studio.director.db import get_sync_engine
 from studio.director.db_ops import mark_outbox_state, mark_transcription_job_state
 from studio.director.explore_steps import get_runtime_settings
+from studio.director.guidance_learning import step_learn_guidance
 from studio.director.policy import quote_in_transcript
 from studio.director.review.items import apply_withdrawals, pin_items
 from studio.director.review.moments import (
@@ -547,6 +548,8 @@ async def capture_workflow(
                 clean["cleaned_text"],
                 audio_problem_json,
             )
+            if json.loads(result_json).get("remark_ids"):
+                await step_learn_guidance(message_id_str)
         else:
             # Fallback or plain note: the existing triage chain, unchanged.
             triage_json = await step_run_triage(
@@ -561,6 +564,8 @@ async def capture_workflow(
             )
             result_json = await step_apply_triage(message_id_str, capture_id_str, triage_json, None)
             await _enqueue_followups(result_json)
+            if json.loads(result_json).get("remarks_saved"):
+                await step_learn_guidance(message_id_str)
         await asyncio.to_thread(mark_outbox_state, cfg.database_url, outbox_id_str, "done")
         return result_json
     except Exception:

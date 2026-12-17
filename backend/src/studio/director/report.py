@@ -163,9 +163,9 @@ def build_project_report(
         if a["kind"] == "calculation" and isinstance(a["content"], dict)
     }
     lines.append(f"## Claims ({len(claims)})")
-    for c in claims:
+    for idx, c in enumerate(claims, start=1):
         src_info = f" — [{c['source_title']}]({c['source_url']})" if c["source_url"] else ""
-        lines.append(f"- **[{c['status']}]** {c['text']}{src_info}")
+        lines.append(f"- **[{c['status']}]** C{idx}: {c['text']}{src_info}")
         if c["quote"]:
             lines.append(
                 f"  - Quote (verified={c['quote_verified']}, {c['locator']}): `{c['quote']}`"
@@ -210,25 +210,72 @@ def build_project_report(
         lines.append("## Token & Timing Metrics")
         total_in = 0
         total_out = 0
+        total_step_s = 0.0
         for ma in metric_arts:
             c = dict(ma["content"] or {})
             total_in += int(c.get("total_input_tokens", 0))
             total_out += int(c.get("total_output_tokens", 0))
+            steps = list(c.get("steps", []))
+            run_step_s = sum(float(s.get("elapsed_s") or 0.0) for s in steps)
+            total_step_s += run_step_s
             lines.append(
-                f"- Run elapsed: {c.get('elapsed_minutes', 0):.2f} min | "
+                f"- Run elapsed (wall): {c.get('elapsed_minutes', 0):.2f} min | "
+                f"step sum: {run_step_s:.1f}s ({run_step_s / 60.0:.2f} min) | "
                 f"in={c.get('total_input_tokens', 0)} out={c.get('total_output_tokens', 0)}"
             )
-            for step in c.get("steps", []):
+            lines.append("")
+            lines.append("| Step | Model | Requests | Input Tokens | Output Tokens | Elapsed (s) |")
+            lines.append("|---|---|---:|---:|---:|---:|")
+            for step in steps:
+                step_name = str(step.get("step") or "").replace("|", "\\|")
                 elapsed = (
-                    f" ({step.get('elapsed_s'):.1f}s)" if step.get("elapsed_s") is not None else ""
+                    f"{float(step['elapsed_s']):.1f}" if step.get("elapsed_s") is not None else "-"
                 )
                 lines.append(
-                    f"  - `{step.get('step')}` ({step.get('model')}): "
-                    f"in={step.get('input_tokens')} out={step.get('output_tokens')}{elapsed}"
+                    f"| `{step_name}` | `{step.get('model')}` | "
+                    f"{step.get('requests', 0)} | {step.get('input_tokens', 0)} | "
+                    f"{step.get('output_tokens', 0)} | {elapsed} |"
                 )
+            lines.append("")
         lines.append(
-            f"- **Total tokens**: input={total_in}, output={total_out}, sum={total_in + total_out}"
+            f"- **Total tokens**: input={total_in}, output={total_out}, sum={total_in + total_out} "
+            f"(sum of step times={total_step_s:.1f}s)"
         )
+
+    scm_arts = [a for a in artifacts if a["kind"] == "statement_claim_map"]
+    if scm_arts:
+        latest_scm = dict(scm_arts[-1]["content"] or {})
+        stmts = list(latest_scm.get("statements") or [])
+        lines.append("")
+        lines.append("## Statement-to-Claim Table")
+        lines.append("| Section | Statement | Claim IDs | Status | Notes |")
+        lines.append("|---|---|---|---|---|")
+        for st in stmts:
+            sec = str(st.get("section") or "")
+            if st.get("field"):
+                sec = f"{sec}.{st['field']}"
+            txt = str(st.get("statement") or "").replace("|", "\\|").replace("\n", " ")
+            cids = ", ".join(st.get("claim_ids") or []) or "-"
+            if st.get("removed"):
+                status = "removed"
+            elif not st.get("is_factual", True):
+                status = "non-factual"
+            elif st.get("is_explicit_assumption"):
+                status = "assumption"
+            elif st.get("ok"):
+                status = "backed"
+            else:
+                status = "unbacked"
+            note_txt = str(st.get("reason") or "").replace("|", "\\|").replace("\n", " ")
+            lines.append(f"| `{sec}` | {txt} | {cids} | {status} | {note_txt} |")
+        if latest_scm.get("removed_statements"):
+            lines.append(f"- Removed unbacked statements: {latest_scm['removed_statements']}")
+        if latest_scm.get("ranking_stats"):
+            rs = latest_scm["ranking_stats"]
+            lines.append(
+                f"- Claim mix: direct={rs.get('direct_count', 0)}, "
+                f"background={rs.get('background_count', 0)}, total={rs.get('total', 0)}"
+            )
 
     review_arts = [a for a in artifacts if a["kind"] == "grounding_review"]
     if review_arts:
@@ -239,7 +286,8 @@ def build_project_report(
             lines.append(
                 f"- Remaining suspicious items after repair: "
                 f"claim_names={rc.get('claim_names')}, numbers={rc.get('numbers')}, "
-                f"proper_names={rc.get('proper_names')}"
+                f"proper_names={rc.get('proper_names')}, indexing={rc.get('indexing')}, "
+                f"model_mismatches={rc.get('model_mismatches')}"
             )
 
     failure_arts = [a for a in artifacts if a["kind"] == "model_failure"]

@@ -21,6 +21,7 @@ from studio.director.agents import (
     log_and_record_model_failure,
     run_card_answer_agent,
     run_clean_transcript,
+    run_question_check,
     run_triage,
 )
 from studio.director.config import load_runtime_config
@@ -46,12 +47,79 @@ from studio.director.db_ops import (
 )
 from studio.director.db_work import create_followup_run, create_project_and_run, save_remark
 from studio.director.explore_steps import get_runtime_settings
-from studio.director.policy import clamp_short_remark, plain_style
+from studio.director.policy import (
+    clamp_short_remark,
+    depersonalize_owner,
+    extract_style_wishes,
+    plain_style,
+)
 from studio.director.schemas import TriagePlan
 from studio.voice.asr import TranscriptResult, transcribe
 from studio.voice.client import InferenceClient
 
 _ASR_OVERRIDE: Callable[[Path, str], Awaitable[TranscriptResult]] | None = None
+
+
+def _collect_style_wishes(plan: TriagePlan, note_pool: list[str]) -> list[str]:
+    """Style wishes kept word for word: model output plus the code backstop.
+
+    A wish survives only if it is an exact substring of one of *note_pool*
+    (whitespace-normalised), so stored wishes are always the owner's words.
+    """
+    norm_pool = [" ".join((t or "").split()) for t in note_pool if t and t.strip()]
+    wishes: list[str] = []
+    seen: set[str] = set()
+
+    def _add(candidate: str) -> None:
+        cand = " ".join((candidate or "").split()).strip()
+        if not cand or cand in seen:
+            return
+        if any(cand in norm or cand.casefold() in norm.casefold() for norm in norm_pool):
+            seen.add(cand)
+            wishes.append(cand)
+
+    for wish in plan.style_wishes:
+        _add(wish)
+    for note in note_pool:
+        for wish in extract_style_wishes(note):
+            _add(wish)
+    # Drop fragments that are only a piece of a fuller kept wish.
+    wishes = [
+        w
+        for w in wishes
+        if not any(
+            other != w and w.casefold() in other.casefold() and other in wishes for other in wishes
+        )
+    ]
+    return wishes
+
+
+async def gate_questions(
+    plan: TriagePlan,
+    note_text: str,
+    models_cfg: Any,
+    *,
+    failure_ctx: dict[str, Any] | None = None,
+) -> TriagePlan:
+    """Drop every proposed question the note already answers or that would not
+    change the work. The note is kept beside each question for the second
+    check; a note with no question is the normal outcome."""
+    kept: list[Any] = []
+    for item in plan.items:
+        if item.question is not None:
+            check, _usage = await run_question_check(
+                note_text, item.question, models_cfg, failure_ctx=failure_ctx
+            )
+            if check.answered_in_note or not check.changes_work:
+                logging.getLogger("studio.director.triage").info(
+                    "Dropped proposed question (note answers it or work unchanged): %s",
+                    check.reason or item.question.prompt,
+                )
+                item.question = None
+                item.unclear = False
+        kept.append(item)
+    plan.items = kept
+    return plan
 
 
 def set_asr_override(fn: Callable[[Path, str], Awaitable[TranscriptResult]] | None) -> None:
@@ -361,6 +429,10 @@ async def step_run_triage(
     )
     plan, usage = await run_triage(transcripts, prompt, models_cfg, failure_ctx=failure_ctx)
 
+    # Second check with the note beside each proposed question: questions the
+    # note already answers, or that would not change the work, are dropped.
+    plan = await gate_questions(plan, cleaned_text or raw_text, models_cfg)
+
     # Enforce card capture context binding even if the model missed card_id.
     if cap_ctx and cap_ctx.card_id is not None:
         has_card_answer = any(
@@ -372,6 +444,7 @@ async def step_run_triage(
 
     segments = json.loads(segments_json) if segments_json else []
     words = json.loads(words_json) if words_json else []
+    style_wishes = _collect_style_wishes(plan, [cleaned_text, raw_text])
     total_ms = duration_ms or (int(msg["spoken_ms"]) if msg and msg["spoken_ms"] else 0)
     pins: list[dict[str, Any]] = []
     for it in plan.items:
@@ -400,9 +473,19 @@ async def step_run_triage(
             "plan": plan.model_dump(),
             "pins": pins,
             "audio_problem": cap_ctx.audio_problem if cap_ctx else None,
+            "style_wishes": style_wishes,
             "usage": usage,
         }
     )
+
+
+def _note_with_style_wishes(note: str, style_wishes: list[str]) -> str:
+    """Append the owner's verbatim style wishes to an explore run note so the
+    director plan, treatments, and later script prompts all see them."""
+    if not style_wishes:
+        return note
+    lines = "\n".join(f"- {w}" for w in style_wishes)
+    return f"{note}\n\nOwner style wishes for the video (exact words, keep them):\n{lines}"
 
 
 @DBOS.step(name="director.triage.apply")
@@ -419,6 +502,9 @@ async def step_apply_triage(
     plan = TriagePlan.model_validate(data["plan"])
     pins: list[dict[str, Any]] = data["pins"]
     audio_problem = data.get("audio_problem")
+    style_wishes: list[str] = [
+        w for w in (data.get("style_wishes") or []) if isinstance(w, str) and w.strip()
+    ]
 
     hooks.record_marker("triage.before_apply", {"message_id": message_id_str})
     hooks.maybe_pause("triage.before_apply")
@@ -436,6 +522,7 @@ async def step_apply_triage(
 
         explore_jobs: list[dict[str, str]] = []
         answered_cards: list[str] = []
+        remarks_saved = 0
         attached_cards: list[dict[str, Any]] = []
         primary_pid: uuid.UUID | None = uuid.UUID(default_pid) if default_pid else None
 
@@ -444,39 +531,57 @@ async def step_apply_triage(
                 pid = det_uuid(f"project:{message_id_str}:{idx}")
                 rid = det_uuid(f"run:{message_id_str}:{idx}")
                 wfid = f"explore-{rid}"
+                explore_note = _note_with_style_wishes(item.goal or item.quote, style_wishes)
                 create_project_and_run(
                     cfg.database_url,
                     effect_key=f"triage:new_project:{message_id_str}:{idx}",
                     project_id=pid,
                     run_id=rid,
-                    title=item.title or item.quote[:80],
-                    goal=item.goal or item.quote,
+                    title=depersonalize_owner(item.title) or item.quote[:80],
+                    goal=depersonalize_owner(item.goal) or item.quote,
                     note=item.quote,
                     workflow_id=wfid,
                 )
+                if style_wishes:
+                    save_artifact(
+                        cfg.database_url,
+                        effect_key=f"triage:style_wishes:{message_id_str}:{idx}",
+                        artifact_id=det_uuid(f"style_wishes:{message_id_str}:{idx}"),
+                        project_id=pid,
+                        run_id=None,
+                        task_id=None,
+                        kind="style_wishes",
+                        title="Owner style wishes",
+                        content={"wishes": style_wishes},
+                        search_text=" ".join(style_wishes),
+                    )
                 if primary_pid is None:
                     primary_pid = pid
                 explore_jobs.append(
                     {
                         "project_id": str(pid),
                         "run_id": str(rid),
-                        "note": item.goal or item.quote,
+                        "note": explore_note,
                         "wfid": wfid,
                     }
                 )
-                if item.unclear or item.question is not None:
+                # A question card only exists when the model proposed an
+                # explicit question and the second check kept it; unclear=True
+                # alone (an assumption, not a question) never asks.
+                if item.question is not None:
                     q = item.question
                     q_payload = {
-                        "project": plain_style(item.title or "New project"),
-                        "prompt": plain_style(q.prompt)
-                        if q
-                        else "Which angle or detail would you like focused on first?",
-                        "assumption_so_far": plain_style(
-                            (q.assumption_so_far if q else item.assumption)
+                        "project": depersonalize_owner(plain_style(item.title or "New project")),
+                        "prompt": depersonalize_owner(plain_style(q.prompt)),
+                        "assumption_so_far": depersonalize_owner(
+                            plain_style(q.assumption_so_far or item.assumption)
                             or "Starting with the primary technical mechanism."
                         ),
                         "blocking": False,
-                        "choices": [c.model_dump() for c in q.choices] if q else [],
+                        "choices": [
+                            {**c.model_dump(), "label": depersonalize_owner(c.label)}
+                            for c in q.choices
+                        ],
                     }
                     attached_cards.append(
                         {
@@ -494,20 +599,35 @@ async def step_apply_triage(
                     pid = det_uuid(f"project:{message_id_str}:{idx}")
                     rid = det_uuid(f"run:{message_id_str}:{idx}")
                     wfid = f"explore-{rid}"
+                    explore_note = _note_with_style_wishes(item.goal or item.quote, style_wishes)
                     create_project_and_run(
                         cfg.database_url,
                         effect_key=f"triage:fallback_project:{message_id_str}:{idx}",
                         project_id=pid,
                         run_id=rid,
-                        title=item.title or item.quote[:80],
-                        goal=item.goal or item.quote,
+                        title=depersonalize_owner(item.title) or item.quote[:80],
+                        goal=depersonalize_owner(item.goal) or item.quote,
                         note=item.quote,
                         workflow_id=wfid,
                     )
+                    if style_wishes:
+                        save_artifact(
+                            cfg.database_url,
+                            effect_key=f"triage:style_wishes:{message_id_str}:{idx}",
+                            artifact_id=det_uuid(f"style_wishes:{message_id_str}:{idx}"),
+                            project_id=pid,
+                            run_id=None,
+                            task_id=None,
+                            kind="style_wishes",
+                            title="Owner style wishes",
+                            content={"wishes": style_wishes},
+                            search_text=" ".join(style_wishes),
+                        )
                 else:
                     pid = uuid.UUID(target_pid_str)
                     rid = det_uuid(f"run:{message_id_str}:{idx}")
                     wfid = f"explore-{rid}"
+                    explore_note = _note_with_style_wishes(item.goal or item.quote, style_wishes)
                     create_followup_run(
                         cfg.database_url,
                         effect_key=f"triage:addition:{message_id_str}:{idx}",
@@ -523,7 +643,7 @@ async def step_apply_triage(
                     {
                         "project_id": str(pid),
                         "run_id": str(rid),
-                        "note": item.goal or item.quote,
+                        "note": explore_note,
                         "wfid": wfid,
                     }
                 )
@@ -593,7 +713,7 @@ async def step_apply_triage(
                                 text("SELECT project_id FROM revision WHERE id = :rid"),
                                 {"rid": rev_uuid},
                             ).scalar_one_or_none()
-                        save_remark(
+                        remark_res = save_remark(
                             cfg.database_url,
                             effect_key=f"triage:remark:{message_id_str}:{idx}",
                             remark_id=det_uuid(f"remark:{message_id_str}:{idx}"),
@@ -604,6 +724,8 @@ async def step_apply_triage(
                             short=clamp_short_remark(item.short or item.quote),
                             panel=panel,
                         )
+                        if remark_res.get("remark_id"):
+                            remarks_saved += 1
                     except ValueError:
                         pass
                 if item.kind == "revision_request":
@@ -625,7 +747,7 @@ async def step_apply_triage(
                             note=item.quote,
                         )
 
-        reply_text = plain_style(plan.reply_text)
+        reply_text = depersonalize_owner(plain_style(plan.reply_text))
         if audio_problem and audio_problem.get("message"):
             prob = plain_style(str(audio_problem["message"]))
             if prob.lower() not in reply_text.lower():
@@ -654,6 +776,7 @@ async def step_apply_triage(
                 "items": [
                     {**it.model_dump(), "pin": p} for it, p in zip(plan.items, pins, strict=True)
                 ],
+                "style_wishes": style_wishes,
                 "reply_message_id": str(reply_msg_id),
             },
             search_text=reply_text + " " + " ".join(it.quote for it in plan.items),
@@ -662,7 +785,11 @@ async def step_apply_triage(
         if cid is not None:
             mark_transcription_job_state(cfg.database_url, str(cid), "done")
 
-        return {"explore_jobs": explore_jobs, "answered_cards": answered_cards}
+        return {
+            "explore_jobs": explore_jobs,
+            "answered_cards": answered_cards,
+            "remarks_saved": remarks_saved,
+        }
 
     return json.dumps(await asyncio.to_thread(_apply_sync))
 

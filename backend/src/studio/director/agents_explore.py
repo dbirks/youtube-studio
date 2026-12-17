@@ -6,9 +6,11 @@ import asyncio
 import dataclasses
 import json
 import logging
+import random
 import time
-from typing import Any
+from typing import Any, Literal
 
+from pydantic import BaseModel, Field
 from pydantic_ai import Agent, ModelRetry, RunContext, UnexpectedModelBehavior, UsageLimits
 from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.messages import (
@@ -67,6 +69,60 @@ from studio.director.tools import ChildToolDeps, _excerpt_matching_lines, regist
 from studio.research import wrap_untrusted
 
 logger = logging.getLogger("studio.director.agents_explore")
+
+
+def _is_transient_model_error(exc: BaseException) -> bool:
+    name = type(exc).__name__.lower()
+    msg = str(exc).lower()
+    return (
+        "connection" in name
+        or "ratelimit" in name
+        or "429" in msg
+        or "at capacity" in msg
+        or "connection error" in msg
+        or "readerror" in name
+        or "remoteprotocolerror" in name
+    )
+
+
+async def _run_agent_timed_with_retry(
+    agent: Agent[Any, Any],
+    prompt: str,
+    *,
+    step_name: str,
+    model_name: str,
+    repair_message: str,
+    failure_ctx: dict[str, Any] | None = None,
+    max_retries: int = 2,
+    **run_kwargs: Any,
+) -> tuple[Any, dict[str, Any]]:
+    for attempt in range(max_retries + 1):
+        try:
+            return await run_agent_timed(
+                agent,
+                prompt,
+                step_name=step_name,
+                model_name=model_name,
+                repair_message=repair_message,
+                failure_ctx=failure_ctx if attempt == max_retries else None,
+                **run_kwargs,
+            )
+        except Exception as exc:
+            if _is_transient_model_error(exc) and attempt < max_retries:
+                delay_s = 4.0 * (attempt + 1) + random.uniform(0.5, 2.5)
+                logger.warning(
+                    "Transient error on %s (%s): %s; retrying in %.1fs (%d/%d)",
+                    step_name,
+                    model_name,
+                    type(exc).__name__,
+                    delay_s,
+                    attempt + 1,
+                    max_retries,
+                )
+                await asyncio.sleep(delay_s)
+                continue
+            raise
+    raise RuntimeError("unreachable")  # pragma: no cover
 
 
 def _treatment_texts(t: TreatmentSpec) -> list[str]:
@@ -211,7 +267,7 @@ async def _run_limit_fallback_extraction(
         name="director_child_fallback",
         system_prompt=LIMIT_FALLBACK_PROMPT,
         output_type=structured_output(FallbackExtractionOut, model),
-        model_settings=build_model_settings(effort="low", max_tokens=8192, timeout_s=180.0),
+        model_settings=build_model_settings(effort="low", max_tokens=24576, timeout_s=300.0),
         retries=1,
     )
     prior_notes = (
@@ -307,7 +363,7 @@ async def run_child_task_agent(
         deps_type=ChildToolDeps,
         system_prompt=CHILD_TASK_SYSTEM_PROMPT,
         output_type=str,
-        model_settings=build_model_settings(effort="low", max_tokens=8192, timeout_s=180.0),
+        model_settings=build_model_settings(effort="low", max_tokens=12288, timeout_s=240.0),
         retries=2,
     )
     register_granted_tools(agent, deps.capabilities)
@@ -339,25 +395,54 @@ async def run_child_task_agent(
     t0 = time.monotonic()
     step_name = f"task:{spec.title}"
     budget_warned = False
+
+    def _is_capacity_429(exc: BaseException) -> bool:
+        msg = f"{type(exc).__name__} {exc}".lower()
+        return (
+            "429" in msg
+            or "at capacity" in msg
+            or "ratelimit" in msg
+            or "rate_limit" in msg
+            or "rate limit" in msg
+        )
+
     try:
-        async with agent.iter(
-            prompt,
-            usage=run_usage,
-            deps=deps,
-            usage_limits=UsageLimits(request_limit=deps.request_limit),
-        ) as agent_run:
-            async for node in agent_run:
-                if Agent.is_model_request_node(node):
-                    _prune_noted_page_text(agent_run.ctx.state.message_history)
-                    rem = deps.request_limit - int(run_usage.requests or 0)
-                    if rem <= 3 and not budget_warned:
-                        budget_warned = True
-                        _inject_budget_warning(agent_run.ctx.state.message_history, rem)
-                    if isinstance(agent.model, OpenAIChatModel):
-                        async with node.stream(agent_run.ctx) as stream:
-                            async for _ev in stream:
-                                pass
-        res = agent_run.result
+        res = None
+        for attempt in range(4):
+            try:
+                async with agent.iter(
+                    prompt,
+                    usage=run_usage,
+                    deps=deps,
+                    usage_limits=UsageLimits(request_limit=deps.request_limit),
+                ) as agent_run:
+                    async for node in agent_run:
+                        if Agent.is_model_request_node(node):
+                            _prune_noted_page_text(agent_run.ctx.state.message_history)
+                            rem = deps.request_limit - int(run_usage.requests or 0)
+                            if rem <= 3 and not budget_warned:
+                                budget_warned = True
+                                _inject_budget_warning(agent_run.ctx.state.message_history, rem)
+                            if isinstance(agent.model, OpenAIChatModel):
+                                async with node.stream(agent_run.ctx) as stream:
+                                    async for _ev in stream:
+                                        pass
+                res = agent_run.result
+                break
+            except Exception as exc:
+                if _is_capacity_429(exc) and attempt < 3 and not deps.notes:
+                    delay_s = (5.0 * (attempt + 1)) + random.uniform(0.5, 3.0)
+                    logger.warning(
+                        "Rate limit/capacity 429 on %s (%s); retrying in %.1fs (attempt %d/3)",
+                        step_name,
+                        model_name,
+                        delay_s,
+                        attempt + 1,
+                    )
+                    await asyncio.sleep(delay_s)
+                    continue
+                raise
+        assert res is not None
     except asyncio.CancelledError:
         elapsed_s = time.monotonic() - t0
         logger.info(
@@ -473,7 +558,7 @@ async def run_explore_synthesis(
         name="director_synthesize",
         system_prompt=SYNTHESIS_SYSTEM_PROMPT,
         output_type=structured_output(ExploreBrief, model),
-        model_settings=build_model_settings(effort="low", max_tokens=32768, timeout_s=420.0),
+        model_settings=build_model_settings(effort="low", max_tokens=24576, timeout_s=480.0),
         retries=2,
     )
 
@@ -497,7 +582,7 @@ async def run_explore_synthesis(
             )
         return out
 
-    res, usage = await run_agent_timed(
+    res, usage = await _run_agent_timed_with_retry(
         agent,
         prompt,
         step_name="synthesize",
@@ -508,6 +593,180 @@ async def run_explore_synthesis(
     return res.output, usage
 
 
+class StatementClaimEntry(BaseModel):
+    section: Literal[
+        "message", "mental_object", "treatment_1", "treatment_2", "treatment_3", "treatment_4"
+    ]
+    field: str = ""
+    statement: str = Field(min_length=1)
+    is_factual: bool = True
+    claim_ids: list[str] = Field(default_factory=list)
+    supported: bool = True
+    is_explicit_assumption: bool = False
+    reason: str = ""
+
+
+class ClaimRelevanceEntry(BaseModel):
+    claim_id: str = Field(min_length=1)
+    role: Literal["direct", "background"] = "direct"
+    helpfulness_rank: int = Field(ge=1)
+    reason: str = ""
+
+
+class StatementClaimCheckOut(BaseModel):
+    statements: list[StatementClaimEntry] = Field(default_factory=list)
+    claim_assessments: list[ClaimRelevanceEntry] = Field(default_factory=list)
+
+
+STATEMENT_CLAIM_CHECK_PROMPT = (
+    "You are a strict fact-grounding auditor checking texts against a numbered claim ledger "
+    "(C1, C2, ...).\n"
+    "Keep reasoning very brief and JSON compact (leave reason='' when supported=True).\n"
+    "Tasks (do ONLY the requested slice):\n"
+    "1) For each sentence or bullet in the requested section(s), output one StatementClaimEntry:\n"
+    "   - is_factual=True for any assertion about how a real system works, what it stores, "
+    "numbers, layer/step positions, comparisons, or trade-offs (including facts inside an "
+    "analogy). is_factual=False ONLY for pure questions, workflow next-step notes, or pure "
+    "visual staging with no factual assertion.\n"
+    "   - claim_ids: exact IDs (e.g. ['C1']) from the ledger supporting EVERY factual detail. "
+    "Never invent IDs or stretch a claim to cover unmentioned modules, layers, or numbers.\n"
+    "   - supported=True ONLY if cited claim(s) prove the stated facts (valid summary or "
+    "comparison paraphrases stay supported=True when facts match); set supported=False if "
+    "citing an [assumed] claim or asserting an unmentioned module, layer, or number.\n"
+    "   - is_explicit_assumption=True ONLY if the text explicitly marks it as an assumption.\n"
+    "2) When asked for claim_assessments, rate EVERY claim C1..Cn:\n"
+    "   - role='direct' if it directly answers one or more owner questions; 'background' if it "
+    "only gives baseline setup the owner did not ask about.\n"
+    "   - helpfulness_rank: 1..N (1 = most helpful for answering the owner's questions)."
+)
+
+
+async def run_statement_claim_check(
+    goal: str,
+    owner_questions: list[str],
+    claims_with_meta: list[dict[str, Any]],
+    summary_reply: str,
+    mental_object: MentalObjectSpec,
+    treatments: list[TreatmentSpec],
+    models_cfg: RuntimeModels,
+    *,
+    failure_ctx: dict[str, Any] | None = None,
+) -> tuple[StatementClaimCheckOut, dict[str, Any]]:
+    """Second-model audit mapping statements to claim IDs and ranking claims in parallel slices."""
+    model_name = models_cfg.task_model
+    claims_lines = []
+    for c in claims_with_meta:
+        q_part = f" | quote: {str(c['quote'])[:200]}" if c.get("quote") else ""
+        loc_part = f" | locator: {c['locator']}" if c.get("locator") else ""
+        src_part = f" | source: {c['source_url']}" if c.get("source_url") else ""
+        claims_lines.append(f"- {c['id']} [{c['status']}]: {c['text']}{q_part}{loc_part}{src_part}")
+    claims_block = "\n".join(claims_lines) or "(none)"
+    q_block = "\n".join(f"- {q}" for q in owner_questions) or f"- {goal}"
+
+    def _format_tr(idx: int, t: TreatmentSpec) -> str:
+        return (
+            f"treatment_{idx}:\n"
+            f"  title: {t.title}\n"
+            f"  mental_model: {t.mental_model}\n"
+            f"  spatial_representation: {t.spatial_representation}\n"
+            f"  what_moves_and_why: {t.what_moves_and_why}\n"
+            f"  where_it_breaks: {t.where_it_breaks}\n"
+            f"  viewer_can_predict: {t.viewer_can_predict}"
+        )
+
+    async def _check_slice(
+        step_label: str,
+        target_sections: set[str],
+        body_prompt: str,
+        *,
+        include_assessments: bool,
+    ) -> tuple[StatementClaimCheckOut, dict[str, Any]]:
+        model = build_chat_model(model_name, models_cfg, role_hint="statement_claim_check")
+        agent: Agent[None, StatementClaimCheckOut] = Agent(
+            model,
+            name="statement_claim_checker",
+            system_prompt=STATEMENT_CLAIM_CHECK_PROMPT,
+            output_type=structured_output(StatementClaimCheckOut, model),
+            model_settings=build_model_settings(effort="low", max_tokens=24576, timeout_s=300.0),
+            retries=2,
+        )
+        if include_assessments and not target_sections:
+            task_note = (
+                "Return statements=[] and ONLY output claim_assessments for every claim C1..Cn."
+            )
+        elif include_assessments:
+            task_note = (
+                f"Audit ONLY sections {sorted(target_sections)} and output claim_assessments."
+            )
+        else:
+            task_note = (
+                f"Audit ONLY sections {sorted(target_sections)} (return claim_assessments=[])."
+            )
+        prompt = (
+            f"Owner questions:\n{q_block}\n\n"
+            f"Claim ledger:\n{claims_block}\n\n"
+            f"{task_note}\n\n"
+            f"{body_prompt}"
+        )
+        res, usage = await _run_agent_timed_with_retry(
+            agent,
+            prompt,
+            step_name=step_label,
+            model_name=model_name,
+            repair_message="Could not complete statement-to-claim check.",
+            failure_ctx=failure_ctx,
+        )
+        filtered = [s for s in res.output.statements if s.section in target_sections]
+        assessments = res.output.claim_assessments if include_assessments else []
+        return StatementClaimCheckOut(statements=filtered, claim_assessments=assessments), usage
+
+    slice_msg = _check_slice(
+        "statement_claim_check:msg",
+        {"message"},
+        f"message (summary_reply):\n{summary_reply}",
+        include_assessments=False,
+    )
+    slice_mo = _check_slice(
+        "statement_claim_check:mo",
+        {"mental_object"},
+        f"mental_object:\n{_format_mental_object_text(mental_object)}",
+        include_assessments=False,
+    )
+    slice_tr12 = _check_slice(
+        "statement_claim_check:tr1_2",
+        {"treatment_1", "treatment_2"},
+        "\n\n".join(_format_tr(i + 1, treatments[i]) for i in (0, 1) if i < len(treatments)),
+        include_assessments=False,
+    )
+    slice_tr34 = _check_slice(
+        "statement_claim_check:tr3_4",
+        {"treatment_3", "treatment_4"},
+        "\n\n".join(_format_tr(i + 1, treatments[i]) for i in (2, 3) if i < len(treatments)),
+        include_assessments=False,
+    )
+    slice_rank = _check_slice(
+        "statement_claim_check:rank",
+        set(),
+        "Classify each claim C1..Cn as direct vs background and rank by helpfulness.",
+        include_assessments=True,
+    )
+    results = await asyncio.gather(slice_msg, slice_mo, slice_tr12, slice_tr34, slice_rank)
+    merged = StatementClaimCheckOut(
+        statements=[s for out, _ in results for s in out.statements],
+        claim_assessments=results[4][0].claim_assessments,
+    )
+    usages = [u for _, u in results]
+    combined_usage = {
+        "step": "statement_claim_check",
+        "model": model_name,
+        "requests": sum(int(u.get("requests", 0)) for u in usages),
+        "input_tokens": sum(int(u.get("input_tokens", 0)) for u in usages),
+        "output_tokens": sum(int(u.get("output_tokens", 0)) for u in usages),
+        "elapsed_s": round(max(float(u.get("elapsed_s") or 0.0) for u in usages), 3),
+    }
+    return merged, combined_usage
+
+
 async def run_distinctness_judge(
     treatments: list[TreatmentSpec],
     models_cfg: RuntimeModels,
@@ -515,7 +774,7 @@ async def run_distinctness_judge(
     failure_ctx: dict[str, Any] | None = None,
 ) -> tuple[DistinctnessJudgment, dict[str, Any]]:
     """Separate model call that sees ONLY the 4 treatments."""
-    model_name = models_cfg.director_model
+    model_name = models_cfg.task_model
     model = build_chat_model(model_name, models_cfg, role_hint="distinctness_judge")
     agent = Agent(
         model,
@@ -535,7 +794,7 @@ async def run_distinctness_judge(
         f"  Viewer can predict: {t.viewer_can_predict}"
         for idx, t in enumerate(treatments)
     )
-    res, usage = await run_agent_timed(
+    res, usage = await _run_agent_timed_with_retry(
         agent,
         f"Judge these 4 treatments:\n\n{rendered}",
         step_name="distinctness_judge",
@@ -558,7 +817,7 @@ async def run_replace_treatment(
     evidence_context: str = "",
     failure_ctx: dict[str, Any] | None = None,
 ) -> tuple[TreatmentReplacement, dict[str, Any]]:
-    model_name = models_cfg.director_model
+    model_name = models_cfg.task_model
     model = build_chat_model(model_name, models_cfg, role_hint="replace_treatment")
     agent: Agent[int, TreatmentReplacement] = Agent(
         model,
@@ -566,7 +825,7 @@ async def run_replace_treatment(
         deps_type=int,
         system_prompt=REPLACE_TREATMENT_PROMPT.format(replace_index=replace_index),
         output_type=structured_output(TreatmentReplacement, model),
-        model_settings=build_model_settings(effort="low", max_tokens=8192, timeout_s=180.0),
+        model_settings=build_model_settings(effort="low", max_tokens=6144, timeout_s=180.0),
         retries=2,
     )
 
@@ -598,7 +857,9 @@ async def run_replace_treatment(
         else ""
     )
     ev_block = (
-        f"Evidence from tasks and sources:\n{evidence_context}\n\n" if evidence_context else ""
+        f"Evidence from tasks and sources:\n{evidence_context[:5000]}\n\n"
+        if evidence_context
+        else ""
     )
     prompt = (
         f"Topic goal: {goal}\n\n"
@@ -609,7 +870,7 @@ async def run_replace_treatment(
         f"Overlap reason: {reason}\n\n"
         f"Current treatments:\n{existing}"
     )
-    res, usage = await run_agent_timed(
+    res, usage = await _run_agent_timed_with_retry(
         agent,
         prompt,
         step_name="replace_treatment",
@@ -627,7 +888,7 @@ async def run_repair_grounding(
     *,
     failure_ctx: dict[str, Any] | None = None,
 ) -> tuple[GroundingRepairOut, dict[str, Any]]:
-    model_name = models_cfg.director_model
+    model_name = models_cfg.task_model
     model = build_chat_model(model_name, models_cfg, role_hint="repair_grounding")
     agent: Agent[None, GroundingRepairOut] = Agent(
         model,
@@ -643,6 +904,13 @@ async def run_repair_grounding(
         if len(out.treatments) != 4:
             raise ModelRetry("Exactly 4 treatments are required.")
         texts = _mental_object_texts(out.mental_object)
+        if out.summary_reply:
+            texts.append(out.summary_reply)
+            reply_words = len(out.summary_reply.split())
+            if reply_words > 120:
+                raise ModelRetry(
+                    f"summary_reply has {reply_words} words; keep it to at most 120 plain words."
+                )
         for tr in out.treatments:
             texts.extend(_treatment_texts(tr))
         meta = find_meta_work_text(texts)
@@ -650,7 +918,7 @@ async def run_repair_grounding(
             raise ModelRetry("Remove meta-work/planning text: " + "; ".join(meta))
         return out
 
-    res, usage = await run_agent_timed(
+    res, usage = await _run_agent_timed_with_retry(
         agent,
         prompt,
         step_name="repair_grounding",
@@ -693,7 +961,7 @@ async def run_mental_object_reader_test(
         "Read ONLY this explanation and explain it back in your own words:\n\n"
         f"{_format_mental_object_text(mo)}"
     )
-    res, usage = await run_agent_timed(
+    res, usage = await _run_agent_timed_with_retry(
         agent,
         prompt_body,
         step_name="mo_reader",
@@ -715,7 +983,7 @@ async def run_mental_object_grader(
     failure_ctx: dict[str, Any] | None = None,
 ) -> tuple[MentalObjectGrade, dict[str, Any]]:
     """Grade the engineer's understanding against the claims and teaching criteria."""
-    model_name = models_cfg.director_model
+    model_name = models_cfg.task_model
     model = build_chat_model(model_name, models_cfg, role_hint="mo_grader")
     agent = Agent(
         model,
@@ -738,7 +1006,7 @@ async def run_mental_object_grader(
         f"- Unseen example prediction: {comprehension.unseen_example_prediction}\n"
         f"- Unclear or unexplained terms: {comprehension.unclear_or_jargon}"
     )
-    res, usage = await run_agent_timed(
+    res, usage = await _run_agent_timed_with_retry(
         agent,
         prompt,
         step_name="mo_grader",
@@ -761,14 +1029,14 @@ async def run_rewrite_mental_object(
     failure_ctx: dict[str, Any] | None = None,
 ) -> tuple[MentalObjectRewrite, dict[str, Any]]:
     """Rewrite the mental object to fix comprehension gaps, up to twice."""
-    model_name = models_cfg.director_model
+    model_name = models_cfg.task_model
     model = build_chat_model(model_name, models_cfg, role_hint="mo_rewrite")
     agent: Agent[None, MentalObjectRewrite] = Agent(
         model,
         name="mental_object_rewriter",
         system_prompt=MO_REWRITE_PROMPT,
         output_type=structured_output(MentalObjectRewrite, model),
-        model_settings=build_model_settings(effort="low", max_tokens=12288),
+        model_settings=build_model_settings(effort="low", max_tokens=12288, timeout_s=240.0),
         retries=1,
     )
 
@@ -790,7 +1058,7 @@ async def run_rewrite_mental_object(
         f"Grader feedback: {grade.feedback}\n\n"
         f"Evidence context:\n{evidence_context[:6000]}"
     )
-    res, usage = await run_agent_timed(
+    res, usage = await _run_agent_timed_with_retry(
         agent,
         prompt,
         step_name="mo_rewrite",

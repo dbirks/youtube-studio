@@ -15,7 +15,11 @@ from pydantic_ai import Agent, RunContext
 from pydantic_ai.tools import ToolDefinition
 from sqlalchemy import text
 
-from studio.director.claims import _format_locator, verify_quote_in_sources
+from studio.director.claims import (
+    _format_locator,
+    check_claim_source_model_match,
+    verify_quote_in_sources,
+)
 from studio.director.db import det_uuid, get_sync_engine
 from studio.director.db_ops import save_artifact
 from studio.director.db_work import save_source, update_task_progress
@@ -236,8 +240,265 @@ def _format_hf_models_listing(payload: str) -> str:
     return "\n".join(lines)
 
 
+def _is_relevant_repo_file(path: str) -> bool:
+    low = path.lower()
+    if any(
+        low.endswith(ext)
+        for ext in (
+            ".safetensors",
+            ".bin",
+            ".pt",
+            ".pth",
+            ".ckpt",
+            ".onnx",
+            ".gguf",
+            ".png",
+            ".jpg",
+            ".jpeg",
+            ".gif",
+            ".webp",
+            ".svg",
+            ".ico",
+            ".woff",
+            ".woff2",
+            ".zip",
+            ".tar",
+            ".gz",
+            ".whl",
+            ".so",
+            ".dylib",
+            ".dll",
+        )
+    ):
+        return False
+    name = low.rsplit("/", 1)[-1]
+    if name in ("tokenizer.json", "tokenizer.model", "vocab.json", "merges.txt", ".gitattributes"):
+        return False
+    return True
+
+
+def _repo_file_priority(path: str) -> tuple[int, int, str]:
+    low = path.lower()
+    name = low.rsplit("/", 1)[-1]
+    if "config" in name and name.endswith(".json"):
+        tier = 0
+    elif name.endswith(".py") and any(
+        k in low for k in ("model", "modeling", "config", "infer", "layer", "attn")
+    ):
+        tier = 1
+    elif name.endswith(".py"):
+        tier = 2
+    elif name.endswith((".json", ".yaml", ".yml", ".toml")):
+        tier = 3
+    elif name.startswith("readme"):
+        tier = 4
+    else:
+        tier = 5
+    return (tier, len(path), low)
+
+
+def parse_repo_target(url_or_id: str) -> dict[str, str] | None:
+    """Parse a Hugging Face or GitHub repo/file URL into normalized repo metadata."""
+    raw = (url_or_id or "").strip()
+    if not raw:
+        return None
+    if "://" not in raw and "/" in raw and " " not in raw:
+        # Allow 'org/repo' shorthand -> default to Hugging Face if ambiguous? Wait: don't guess;
+        # only parse explicit URLs unless unambiguous.
+        return None
+    parts = urlsplit(raw)
+    host = parts.netloc.lower()
+    segs = [s for s in parts.path.split("/") if s]
+    if "huggingface.co" in host:
+        if not segs:
+            return None
+        kind = "models"
+        idx = 0
+        if segs[0] in ("datasets", "spaces"):
+            kind = segs[0]
+            idx = 1
+        elif segs[0] in ("api", "docs", "blog", "papers", "models"):
+            return None
+        if len(segs) < idx + 2:
+            return None
+        owner, repo = segs[idx], segs[idx + 1]
+        return {
+            "provider": "huggingface",
+            "kind": kind,
+            "owner": owner,
+            "repo": repo,
+            "repo_id": f"{owner}/{repo}",
+            "repo_url": f"https://huggingface.co/{owner}/{repo}"
+            if kind == "models"
+            else f"https://huggingface.co/{kind}/{owner}/{repo}",
+        }
+    if host in ("github.com", "www.github.com"):
+        if len(segs) < 2:
+            return None
+        owner, repo = segs[0], segs[1].removesuffix(".git")
+        branch = "HEAD"
+        subpath = ""
+        if len(segs) >= 4 and segs[2] in ("tree", "blob", "raw"):
+            branch = segs[3]
+            subpath = "/".join(segs[4:])
+        return {
+            "provider": "github",
+            "owner": owner,
+            "repo": repo,
+            "repo_id": f"{owner}/{repo}",
+            "branch": branch,
+            "subpath": subpath,
+            "repo_url": f"https://github.com/{owner}/{repo}",
+        }
+    if host == "raw.githubusercontent.com":
+        if len(segs) < 4:
+            return None
+        owner, repo, branch = segs[0], segs[1], segs[2]
+        subpath = "/".join(segs[3:])
+        return {
+            "provider": "github",
+            "owner": owner,
+            "repo": repo,
+            "repo_id": f"{owner}/{repo}",
+            "branch": branch,
+            "subpath": subpath,
+            "repo_url": f"https://github.com/{owner}/{repo}",
+        }
+    return None
+
+
+async def fetch_repo_file_list(
+    url: str,
+    *,
+    resolver: Resolver | None = None,
+    transport: Any | None = None,
+    max_files: int = 35,
+) -> tuple[str, list[dict[str, str]]]:
+    """List relevant config/code/doc files with raw URLs for a HF or GitHub repository."""
+    target = parse_repo_target(url)
+    if target is None:
+        return url, []
+
+    files: list[dict[str, str]] = []
+    if target["provider"] == "huggingface":
+        kind = target["kind"]
+        repo_id = target["repo_id"]
+        prefix = (
+            f"https://huggingface.co/{repo_id}/raw/main"
+            if kind == "models"
+            else f"https://huggingface.co/{kind}/{repo_id}/raw/main"
+        )
+        paths: list[str] = []
+        for api_url in (
+            f"https://huggingface.co/api/{kind}/{repo_id}/tree/main?recursive=1",
+            f"https://huggingface.co/api/{kind}/{repo_id}",
+        ):
+            try:
+                res = await fetch(api_url, resolver=resolver, transport=transport, timeout=12.0)
+                data = json.loads(res.text)
+            except (ResearchError, ValueError):
+                continue
+            if isinstance(data, list):
+                paths = [
+                    str(item.get("path") or "")
+                    for item in data
+                    if isinstance(item, dict) and item.get("type", "file") == "file"
+                ]
+                if paths:
+                    break
+            elif isinstance(data, dict) and isinstance(data.get("siblings"), list):
+                paths = [
+                    str(s.get("rfilename") or "")
+                    for s in data["siblings"]
+                    if isinstance(s, dict) and s.get("rfilename")
+                ]
+                if paths:
+                    break
+        for p in sorted(
+            (p for p in paths if p and _is_relevant_repo_file(p)), key=_repo_file_priority
+        ):
+            files.append({"path": p, "raw_url": f"{prefix}/{p}"})
+        return target["repo_url"], files[:max_files]
+
+    # GitHub repo or directory subpath
+    owner = target["owner"]
+    repo = target["repo"]
+    branch = target.get("branch") or "HEAD"
+    subpath = (target.get("subpath") or "").strip("/")
+    dir_path = (
+        subpath.rsplit("/", 1)[0]
+        if ("/" in subpath and "." in subpath.rsplit("/", 1)[-1])
+        else subpath
+    )
+    if dir_path:
+        api_url = f"https://api.github.com/repos/{owner}/{repo}/contents/{dir_path}?ref={branch}"
+        try:
+            res = await fetch(api_url, resolver=resolver, transport=transport, timeout=12.0)
+            data = json.loads(res.text)
+            if isinstance(data, list):
+                for item in data:
+                    if not isinstance(item, dict) or item.get("type") != "file":
+                        continue
+                    p = str(item.get("path") or "")
+                    if p and _is_relevant_repo_file(p):
+                        dl = str(
+                            item.get("download_url")
+                            or f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{p}"
+                        )
+                        files.append({"path": p, "raw_url": dl})
+                files.sort(key=lambda f: _repo_file_priority(f["path"]))
+                return f"{target['repo_url']}/tree/{branch}/{dir_path}", files[:max_files]
+        except (ResearchError, ValueError):
+            pass
+
+    tree_url = f"https://api.github.com/repos/{owner}/{repo}/git/trees/{branch}?recursive=1"
+    try:
+        res = await fetch(tree_url, resolver=resolver, transport=transport, timeout=12.0)
+        data = json.loads(res.text)
+        tree_items = data.get("tree") if isinstance(data, dict) else None
+        if isinstance(tree_items, list):
+            paths = [
+                str(item.get("path") or "")
+                for item in tree_items
+                if isinstance(item, dict) and item.get("type") == "blob"
+            ]
+            for p in sorted(
+                (p for p in paths if p and _is_relevant_repo_file(p)), key=_repo_file_priority
+            ):
+                files.append(
+                    {
+                        "path": p,
+                        "raw_url": f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{p}",
+                    }
+                )
+    except (ResearchError, ValueError):
+        pass
+    return target["repo_url"], files[:max_files]
+
+
 def register_granted_tools(agent: Agent[ChildToolDeps, str], capabilities: frozenset[str]) -> None:
     """Register ONLY the tools explicitly granted in *capabilities*."""
+
+    if "web.search" in capabilities:
+
+        @agent.tool(prepare=_allow_new_reading)
+        async def list_repo_files(ctx: RunContext[ChildToolDeps], repo_or_url: str) -> str:
+            """List config, modeling code, and doc files (with raw URLs) in a HF or GitHub repo."""
+            if "web.search" not in ctx.deps.capabilities:
+                raise PermissionError("web.search capability not granted")
+            await _ensure_not_cancelled_async(ctx.deps)
+            repo_label, files = await fetch_repo_file_list(
+                repo_or_url,
+                resolver=ctx.deps.fetch_resolver,
+                transport=ctx.deps.fetch_transport,
+            )
+            if not files:
+                return f"No file listing found for {repo_or_url}."
+            body = f"Files in {repo_label}:\n" + "\n".join(
+                f"- {f['path']} -> {f['raw_url']}" for f in files
+            )
+            wrapped, _ = wrap_untrusted(body, source=repo_label)
+            return wrapped + _budget_notice(ctx)
 
     if "web.search" in capabilities:
 
@@ -650,11 +911,24 @@ def register_granted_tools(agent: Agent[ChildToolDeps, str], capabilities: froze
                     quote,
                 )
                 if matched_src is not None and loc is not None:
-                    entry["quote_verified"] = True
-                    entry["quote"] = loc.quote
-                    entry["source_url"] = str(matched_src["url"])
-                    entry["locator"] = _format_locator(loc)
-                    feedback_parts.append(f"quote verified (sourced at {entry['locator']})")
+                    matched_model, mismatch_reason = check_claim_source_model_match(
+                        text, loc.heading, str(matched_src["url"])
+                    )
+                    if matched_model:
+                        entry["quote_verified"] = True
+                        entry["quote"] = loc.quote
+                        entry["source_url"] = str(matched_src["url"])
+                        entry["locator"] = _format_locator(loc)
+                        feedback_parts.append(f"quote verified (sourced at {entry['locator']})")
+                    else:
+                        entry["quote_verified"] = False
+                        entry["quote"] = loc.quote
+                        entry["source_url"] = str(matched_src["url"])
+                        entry["locator"] = _format_locator(loc)
+                        feedback_parts.append(
+                            f"quote found at {entry['locator']}, BUT {mismatch_reason}; "
+                            "revise the claim text to credit that model/version and re-propose"
+                        )
                 else:
                     feedback_parts.append(
                         "quote NOT found verbatim in stored sources (would become assumed); "

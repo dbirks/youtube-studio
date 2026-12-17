@@ -589,6 +589,33 @@ async def test_synthesis_targeted_source_task_mo_rewrite_and_reviewer_flags(
                         )
                     ]
                 )
+            if role_hint == "statement_claim_check":
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            tname,
+                            {
+                                "statements": [
+                                    {
+                                        "section": "mental_object",
+                                        "field": "summary",
+                                        "statement": (
+                                            "Qwen4-35B-A3B stores a 20B n-gram embedding table "
+                                            "at layer 2."
+                                        ),
+                                        "is_factual": True,
+                                        "claim_ids": ["C1"],
+                                        "supported": True,
+                                        "is_explicit_assumption": False,
+                                    }
+                                ],
+                                "claim_assessments": [
+                                    {"claim_id": "C1", "role": "direct", "helpfulness_rank": 1}
+                                ],
+                            },
+                        )
+                    ]
+                )
             if role_hint == "repair_grounding":
                 counts["repair"] += 1
                 # Repair still leaves "VortexTable" suspicious -> run keeps text and flags reviewer!
