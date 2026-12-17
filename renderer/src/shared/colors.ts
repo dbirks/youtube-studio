@@ -57,9 +57,18 @@ export function createPalette(input: PaletteInput = {}): Palette {
     if (color === "ink") return tokens.ink;
     if (color === "accent") return tokens.accent;
     if (/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(color)) return color;
+    const rgbFn =
+      /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*[\d.]+\s*)?\)$/.exec(color);
+    if (rgbFn) {
+      // The alpha channel of rgba() is ignored: colours are drawn solid and faded with alpha.
+      const channel = (index: number): number =>
+        Math.max(0, Math.min(255, Number.parseInt(rgbFn[index], 10)));
+      return rgbToHex({ r: channel(1), g: channel(2), b: channel(3) });
+    }
     throw new Error(
-      `color ${JSON.stringify(color)} is not a palette token or hex; ` +
-        `write: color: "accent" (tokens: bg, lavender, text, muted, ink, accent) or color: "#ff9f45"`,
+      `color ${JSON.stringify(color)} is not a palette token, hex or rgb() string; ` +
+        `write: color: "accent" (tokens: bg, lavender, text, muted, ink, accent), ` +
+        `color: "#ff9f45" or color: "rgb(255, 159, 69)"`,
     );
   };
   return { ...tokens, resolve };

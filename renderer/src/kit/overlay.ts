@@ -1,9 +1,11 @@
 // Registry and handles for overlay-drawn text: labels, plain text, cards, word lines, and code panels.
 import { clamp01 } from "../shared/math.js";
 import type { ColorInput, Palette, Rect, Vec3 } from "../shared/types.js";
-import { resolvePosition } from "./drawable.js";
+import { resolveAnchor, resolvePosition } from "./drawable.js";
+import { estimateWordsSize } from "./overlay-words.js";
 import type {
   Anchor,
+  BoxEdge,
   CardHandle,
   CardOptions,
   LabelHandle,
@@ -17,6 +19,74 @@ import type {
   WordsOptions,
   WordTileHandle,
 } from "./types.js";
+
+/**
+ * The camera's screen axes and zoom, so a plate's pixel size can become world units for the
+ * center()/edge() anchors of cards, word lines and labels.
+ */
+export interface ScreenBasis {
+  right: [number, number, number];
+  up: [number, number, number];
+  /** Screen pixels per world unit at the current zoom. */
+  pxPerWorld: number;
+}
+
+/** The plate a card is drawn as, in pixels at size 1 (same estimate the shot planner uses). */
+export function cardPlateHalfPx(record: CardRecord): { halfW: number; halfH: number } {
+  const lines = (record.text || "0000000000").split("\n");
+  const longest = Math.max(...lines.map((line) => line.length));
+  return {
+    halfW: (record.size * (longest * 0.58 + 1)) / 2,
+    halfH: (record.size * (lines.length * 1.22 + 0.5)) / 2,
+  };
+}
+
+/** The text block a label is drawn as, in pixels (same estimate the shot planner uses). */
+export function labelPlateHalfPx(record: LabelRecord): { halfW: number; halfH: number } {
+  return { halfW: (record.text.length * record.size * 0.61) / 2, halfH: (record.size * 0.9) / 2 };
+}
+
+/**
+ * center()/edge() for a thing drawn as a screen-facing plate at a world point: the point it
+ * stands at, and points on the plate's boundary. The plate's pixel size becomes world units
+ * through the camera's basis; without a camera the point itself is returned.
+ */
+function plateAnchors(
+  at: () => Vec3,
+  halfSize: () => { halfW: number; halfH: number },
+  basis: () => ScreenBasis | null,
+  zoom: () => number,
+): { center(): Vec3; edge(side: BoxEdge): Vec3 } {
+  return {
+    center() {
+      return at();
+    },
+    edge(side: BoxEdge): Vec3 {
+      const centre = at();
+      const b = basis();
+      if (!b || !(b.pxPerWorld > 0)) return centre;
+      const { halfW, halfH } = halfSize();
+      const s = zoom();
+      const hw = (halfW * s) / b.pxPerWorld;
+      const hh = (halfH * s) / b.pxPerWorld;
+      if (side === "left")
+        return [
+          centre[0] - b.right[0] * hw,
+          centre[1] - b.right[1] * hw,
+          centre[2] - b.right[2] * hw,
+        ];
+      if (side === "right")
+        return [
+          centre[0] + b.right[0] * hw,
+          centre[1] + b.right[1] * hw,
+          centre[2] + b.right[2] * hw,
+        ];
+      if (side === "bottom")
+        return [centre[0] - b.up[0] * hh, centre[1] - b.up[1] * hh, centre[2] - b.up[2] * hh];
+      return centre; // "front": a flat plate facing the camera has no front face
+    },
+  };
+}
 
 export interface LabelRecord {
   id: string;
@@ -120,6 +190,11 @@ function cloneAnchor(at: LabelOptions["at"]): LabelOptions["at"] {
   return typeof at === "function" ? at : [...at];
 }
 
+/** Screen position from an option that accepts [x, y] or [x, y, z] (z ignored). */
+function screenAt(at: [number, number] | Vec3): [number, number] {
+  return [at[0], at[1]];
+}
+
 function splitWordsText(text: string | string[]): string[] {
   if (Array.isArray(text)) {
     if (!text.every((item) => typeof item === "string")) {
@@ -142,13 +217,13 @@ function validateAnchor(at: Anchor, caller: string): Anchor {
   if (typeof at === "function") return at;
   if (
     Array.isArray(at) &&
-    at.length === 3 &&
+    (at.length === 2 || at.length === 3) &&
     at.every((v) => typeof v === "number" && Number.isFinite(v))
   ) {
-    return [at[0], at[1], at[2]];
+    return at.length === 3 ? [at[0], at[1], at[2]] : [at[0], at[1]];
   }
   throw new Error(
-    `${caller} expects at as [x, y, z] or () => Vec3; write: ${caller}({ at: [0, 2, 0], text: "..." })`,
+    `${caller} expects at as [x, y, z], [x, y] or a function of one; write: ${caller}({ at: [0, 2, 0], text: "..." })`,
   );
 }
 
@@ -165,6 +240,9 @@ export class OverlayRegistry {
   private orderCounter = 0;
   private readonly cardOf = new WeakMap<object, CardRecord>();
   private readonly wordsOf = new WeakMap<object, WordsRecord>();
+  private readonly labelOf = new WeakMap<object, LabelRecord>();
+  private readonly textOf = new WeakMap<object, TextRecord>();
+  private readonly panelOf = new WeakMap<object, PanelRecord>();
 
   cardRecord(handle: object): CardRecord | undefined {
     return this.cardOf.get(handle);
@@ -174,9 +252,22 @@ export class OverlayRegistry {
     return this.wordsOf.get(handle);
   }
 
+  labelRecord(handle: object): LabelRecord | undefined {
+    return this.labelOf.get(handle);
+  }
+
+  textRecord(handle: object): TextRecord | undefined {
+    return this.textOf.get(handle);
+  }
+
+  panelRecord(handle: object): PanelRecord | undefined {
+    return this.panelOf.get(handle);
+  }
+
   constructor(
     private readonly palette: Palette,
     private readonly idGen: (prefix: string) => string,
+    private readonly basis: () => ScreenBasis | null = () => null,
   ) {}
 
   addLabel(options: LabelOptions): LabelHandle {
@@ -197,6 +288,12 @@ export class OverlayRegistry {
     };
     this.labels.push(record);
     const resolveColor = (c: ColorInput) => this.palette.resolve(c);
+    const anchors = plateAnchors(
+      () => resolveAnchor(record.at),
+      () => labelPlateHalfPx(record),
+      () => this.basis(),
+      () => 1,
+    );
     const handle: LabelHandle = {
       setText(text: string) {
         record.text = text;
@@ -204,6 +301,10 @@ export class OverlayRegistry {
       },
       setAt(at) {
         record.at = cloneAnchor(at);
+        return handle;
+      },
+      setPosition(a: number | Vec3, b?: number, c?: number) {
+        record.at = resolvePosition(a, b, c);
         return handle;
       },
       setVisible(visible: boolean) {
@@ -226,7 +327,13 @@ export class OverlayRegistry {
         record.offset = [...offset];
         return handle;
       },
+      isVisible() {
+        return record.visible;
+      },
+      center: anchors.center,
+      edge: anchors.edge,
     };
+    this.labelOf.set(handle, record);
     return handle;
   }
 
@@ -246,6 +353,12 @@ export class OverlayRegistry {
       visible: options.visible ?? true,
     };
     this.cards.push(record);
+    const anchors = plateAnchors(
+      () => resolveAnchor(record.at),
+      () => cardPlateHalfPx(record),
+      () => this.basis(),
+      () => this.cardScale,
+    );
     const handle: CardHandle = {
       setText(text: string) {
         record.text = text;
@@ -275,6 +388,11 @@ export class OverlayRegistry {
         record.bg = palette.resolve(color);
         return handle;
       },
+      isVisible() {
+        return record.visible;
+      },
+      center: anchors.center,
+      edge: anchors.edge,
     };
     this.cardOf.set(handle, record);
     return handle;
@@ -319,6 +437,12 @@ export class OverlayRegistry {
       }
       return style;
     };
+    const anchors = plateAnchors(
+      () => resolveAnchor(record.at),
+      () => estimateWordsSize(record),
+      () => this.basis(),
+      () => this.cardScale,
+    );
     const handle: WordsHandle = {
       setText(text: string | string[]) {
         record.tiles = splitWordsText(text);
@@ -451,10 +575,15 @@ export class OverlayRegistry {
           if (placed && record.visible && record.alpha > 0.06 && index < record.tiles.length) {
             return [placed[0], placed[1], placed[2]];
           }
-          const base = typeof record.at === "function" ? record.at() : record.at;
+          const base = resolveAnchor(record.at);
           return [base[0], base[1], base[2]];
         };
       },
+      isVisible() {
+        return record.visible;
+      },
+      center: anchors.center,
+      edge: anchors.edge,
     };
     this.wordsOf.set(handle, record);
     return handle;
@@ -463,7 +592,7 @@ export class OverlayRegistry {
   addText(options: TextOptions): TextHandle {
     const record: TextRecord = {
       id: this.idGen("text"),
-      at: [...options.at],
+      at: screenAt(options.at),
       text: options.text,
       size: options.size ?? 36,
       color: options.color ?? "text",
@@ -478,6 +607,10 @@ export class OverlayRegistry {
     const handle: TextHandle = {
       setText(text: string) {
         record.text = text;
+        return handle;
+      },
+      setPosition(a: number | [number, number] | Vec3, b?: number) {
+        record.at = typeof a === "number" ? [a, b ?? 0] : [a[0], a[1]];
         return handle;
       },
       setVisible(visible: boolean) {
@@ -496,14 +629,18 @@ export class OverlayRegistry {
         record.color = palette.resolve(color);
         return handle;
       },
+      isVisible() {
+        return record.visible;
+      },
     };
+    this.textOf.set(handle, record);
     return handle;
   }
 
   addPanel(options: PanelOptions): PanelHandle {
     const record: PanelRecord = {
       id: this.idGen("panel"),
-      at: [...options.at],
+      at: screenAt(options.at),
       width: options.width,
       lines: [...options.lines],
       title: options.title,
@@ -518,6 +655,7 @@ export class OverlayRegistry {
       visible: options.visible ?? true,
     };
     this.panels.push(record);
+    const palette = this.palette;
     const handle: PanelHandle = {
       setLines(lines: string[]) {
         record.lines = [...lines];
@@ -543,7 +681,15 @@ export class OverlayRegistry {
         record.visible = visible;
         return handle;
       },
+      setColor(color: ColorInput) {
+        record.color = palette.resolve(color);
+        return handle;
+      },
+      isVisible() {
+        return record.visible;
+      },
     };
+    this.panelOf.set(handle, record);
     return handle;
   }
 }

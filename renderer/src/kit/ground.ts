@@ -16,7 +16,7 @@ export function buildGround(ctx: KitContext, options: GroundOptions = {}): Groun
   const near = options.near ?? 2;
   const far = options.far ?? 12;
   const size = options.size ?? 6.5;
-  const opacity = options.opacity ?? 0.72;
+  const opacity = options.alpha ?? options.opacity ?? 0.72;
   const color = ctx.palette.resolve(options.color ?? "lavender");
   const positions: number[] = [];
   const dists: number[] = [];
@@ -71,6 +71,7 @@ export function buildGround(ctx: KitContext, options: GroundOptions = {}): Groun
   );
   const points = new THREE.Points(geometry, material);
   ctx.addObject(points);
+  if (options.visible === false) points.visible = false;
   const uniforms = material.uniforms as Record<string, { value: unknown }>;
   let currentColor = ctx.palette.resolve(options.color ?? "lavender");
   const at = (dx: number, dz: number): Vec3 => {
@@ -90,6 +91,12 @@ export function buildGround(ctx: KitContext, options: GroundOptions = {}): Groun
         uniform.value = value;
       }
       return handle;
+    },
+    setAlpha(next: number) {
+      return handle.setOpacity(next);
+    },
+    isVisible() {
+      return points.visible;
     },
     setColor(color: string) {
       const resolved = ctx.palette.resolve(color);

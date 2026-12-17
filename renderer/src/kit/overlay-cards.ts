@@ -2,7 +2,7 @@
 import { mixHex } from "../shared/colors.js";
 import { clamp } from "../shared/math.js";
 import type { Palette, Rect } from "../shared/types.js";
-import { GONE } from "./drawable.js";
+import { GONE, resolveAnchor } from "./drawable.js";
 import type { CardRecord, OverlayItem } from "./overlay.js";
 import type { Block, ProjectFn } from "./overlay-labels.js";
 import { fontString, measureBlock, readableOn } from "./overlay-panels.js";
@@ -287,7 +287,7 @@ export function measureCardGroups(
   for (let i = 0; i < cards.length; i++) {
     const record = cards[i];
     if (!record.visible || record.alpha <= GONE || record.text.length === 0) continue;
-    const at = typeof record.at === "function" ? record.at() : record.at;
+    const at = resolveAnchor(record.at);
     const centre = project(at);
     if (!Number.isFinite(centre.x) || !Number.isFinite(centre.y)) continue;
     const bg = mixHex(back, record.bg, record.alpha);

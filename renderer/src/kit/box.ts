@@ -89,13 +89,9 @@ export function buildBox(
   }
   ctx.addObject(mesh, parent);
   const id = ctx.nextId("box");
-  ctx.registerGeometry(id, "box", mesh, undefined, {
-    stackId: stackMeta?.stackId,
-    stackIndex: stackMeta?.stackIndex,
-    baseColor: () => `#${frontMaterial.color.getHexString()}`,
-    isVisible: () => isTreeVisible(mesh) && frontMaterial.opacity > GONE,
-  });
-  if (options.opacity !== undefined && options.opacity < 1) {
+  const alpha = options.alpha ?? options.opacity ?? 1;
+  if (options.visible === false) mesh.visible = false;
+  if (alpha < 1) {
     for (const m of [
       topMaterial,
       frontMaterial,
@@ -104,9 +100,15 @@ export function buildBox(
       outlineMaterial,
       edgeMaterial,
     ]) {
-      setMaterialOpacity(m, options.opacity);
+      setMaterialOpacity(m, alpha);
     }
   }
+  ctx.registerGeometry(id, "box", mesh, undefined, {
+    stackId: stackMeta?.stackId,
+    stackIndex: stackMeta?.stackIndex,
+    baseColor: () => `#${frontMaterial.color.getHexString()}`,
+    isVisible: () => isTreeVisible(mesh) && frontMaterial.opacity > GONE,
+  });
 
   const resolveColor = (color: ColorInput) => palette.resolve(color);
   const localPoint = (x: number, y: number, z: number): Vec3 => {
@@ -140,6 +142,12 @@ export function buildBox(
         setMaterialOpacity(m, clamped);
       }
       return handle;
+    },
+    setAlpha(next: number) {
+      return handle.setOpacity(next);
+    },
+    isVisible() {
+      return mesh.visible;
     },
     setVisible(next: boolean) {
       visible = next;

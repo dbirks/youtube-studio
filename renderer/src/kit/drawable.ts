@@ -3,7 +3,36 @@
 import * as THREE from "three";
 import { clamp01 } from "../shared/math.js";
 import type { Vec3 } from "../shared/types.js";
-import type { BoxEdge } from "./types.js";
+import type { Anchor, BoxEdge } from "./types.js";
+
+/**
+ * Resolve an anchor to a world point. `[x, y]` stands for `[x, y, 0]`. A function is called;
+ * a function it returns is called too (`words.wordAt(i)` returns a function, and wrapping that
+ * once more is a natural thing to write). Nested functions are followed up to a small depth.
+ */
+export function resolveAnchor(at: Anchor): Vec3 {
+  let value: unknown = at;
+  for (let depth = 0; typeof value === "function"; depth++) {
+    if (depth >= 8) {
+      throw new Error(
+        "an anchor returned another function more than 8 times; " +
+          "write: at: () => box.center() (a function returning a point, [x, y, z])",
+      );
+    }
+    value = (value as () => unknown)();
+  }
+  if (
+    Array.isArray(value) &&
+    (value.length === 2 || value.length === 3) &&
+    value.every((v) => typeof v === "number" && Number.isFinite(v))
+  ) {
+    return [value[0], value[1], value[2] ?? 0];
+  }
+  throw new Error(
+    `an anchor must be [x, y, z], [x, y] or a function returning one; ` +
+      `write: k.label({ at: [0, 2, 0], text: "..." }) (got ${JSON.stringify(value)})`,
+  );
+}
 
 /** Accepts (x, y, z) or [x, y, z]; both call shapes are part of the public API. */
 export function resolvePosition(a: number | Vec3, b?: number, c?: number): Vec3 {

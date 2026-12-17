@@ -7,6 +7,7 @@
 // session; a collision would mean two different states hashing equal, which is
 // ~2^-64 per pair for this 64-bit FNV construction.
 import * as THREE from "three";
+import { resolveAnchor } from "../kit/drawable.js";
 import type { OverlayRegistry } from "../kit/overlay.js";
 import type { CaptionItem } from "../shared/captions.js";
 
@@ -361,7 +362,7 @@ export function hashOverlayState(
       h.f64(rec.offset[0]);
       h.f64(rec.offset[1]);
     } else h.i32(-1);
-    const anchor = typeof rec.at === "function" ? rec.at() : rec.at;
+    const anchor = resolveAnchor(rec.at);
     h.f64(anchor[0]);
     h.f64(anchor[1]);
     h.f64(anchor[2]);
@@ -411,7 +412,7 @@ export function hashOverlayState(
     h.str(rec.font);
     h.f64(rec.alpha);
     h.boolean(rec.visible);
-    const at = typeof rec.at === "function" ? rec.at() : rec.at;
+    const at = resolveAnchor(rec.at);
     const screen = project([at[0], at[1], at[2]]);
     h.f64(screen.x);
     h.f64(screen.y);
@@ -440,7 +441,7 @@ export function hashOverlayState(
       h.str(s?.markColor ?? "");
       h.f64(s?.alpha ?? 1);
     }
-    const at = typeof rec.at === "function" ? rec.at() : rec.at;
+    const at = resolveAnchor(rec.at);
     const screen = project([at[0], at[1], at[2]]);
     h.f64(screen.x);
     h.f64(screen.y);

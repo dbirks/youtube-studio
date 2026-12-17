@@ -14,36 +14,68 @@ export type FitTarget =
   | { object: THREE.Object3D }
   | { mesh: THREE.Object3D }
   | { group: THREE.Object3D }
+  /** A stand-in with an explicit world-space box: cards, word lines and labels use it. */
+  | { bounds: () => THREE.Box3 }
   | ReadonlyArray<FitTarget>;
 
-export interface BoxOptions {
+export type BoxEdge = "left" | "right" | "front" | "bottom";
+
+/**
+ * What every maker accepts: `visible` (default true) starts the thing shown or hidden,
+ * `alpha` fades it (0..1, 1 = full). `opacity` is an alias of `alpha`; `alpha` wins if both
+ * are given. Every handle has the same setters for these.
+ */
+export interface VisibilityOptions {
+  visible?: boolean;
+  alpha?: number;
+  /** Alias of alpha. */
+  opacity?: number;
+}
+
+/**
+ * The core of every handle: `setVisible`, `setAlpha` (`setOpacity` is an alias), `setColor`
+ * and `isVisible`. Setters return the handle, so they chain.
+ */
+export interface Handle {
+  setVisible(visible: boolean): this;
+  setAlpha(alpha: number): this;
+  /** Alias of setAlpha. */
+  setOpacity(alpha: number): this;
+  setColor(color: ColorInput): this;
+  /** Whether the thing is shown right now. */
+  isVisible(): boolean;
+}
+
+/**
+ * A handle that stands at a world point: `setPosition` moves it, `center()` is the point it is
+ * drawn at, `edge(side)` a point on its boundary. On a flat plate facing the camera (card,
+ * words, label) `left`/`right`/`bottom` are on the plate and `front` is the centre, because a
+ * flat plate has no front face. An arrow that ends at `card.edge("left")` ends where the card
+ * is drawn.
+ */
+export interface Placed extends Handle {
+  setPosition(x: number, y: number, z: number): this;
+  setPosition(at: Vec3): this;
+  center(): Vec3;
+  edge(side: BoxEdge): Vec3;
+}
+
+/**
+ * Every world-space handle (box, rows, table, cells, ground, arrow, bars): a `Placed` handle
+ * plus its three.js object and `top()`. On composite handles center/top/edge are points on the
+ * object's world-space bounding box with box face semantics; setPosition moves the whole handle.
+ */
+export interface Drawable extends Placed {
+  readonly object: THREE.Object3D;
+  top(): Vec3;
+}
+
+export interface BoxOptions extends VisibilityOptions {
   at: Vec3;
   size?: [number, number, number];
   color?: ColorInput;
   ink?: boolean;
   edges?: boolean;
-  opacity?: number;
-}
-
-export type BoxEdge = "left" | "right" | "front" | "bottom";
-
-/**
- * Core of every drawing handle: visibility, opacity, color, position and the
- * world-space anchors center()/top()/edge(side). Setters return the handle for
- * chaining. setPosition accepts both (x, y, z) and [x, y, z]. On composite
- * handles center/top/edge are points on the object's world-space bounding box
- * with box face semantics; setPosition moves the whole handle.
- */
-export interface Drawable {
-  readonly object: THREE.Object3D;
-  setVisible(visible: boolean): this;
-  setOpacity(alpha: number): this;
-  setColor(color: ColorInput): this;
-  setPosition(x: number, y: number, z: number): this;
-  setPosition(at: Vec3): this;
-  center(): Vec3;
-  top(): Vec3;
-  edge(side: BoxEdge): Vec3;
 }
 
 export interface BoxHandle extends Drawable {
@@ -53,7 +85,7 @@ export interface BoxHandle extends Drawable {
   setHeight(h: number): this;
 }
 
-export interface RowsOptions {
+export interface RowsOptions extends VisibilityOptions {
   at: Vec3;
   count: number;
   width?: number;
@@ -64,7 +96,6 @@ export interface RowsOptions {
   /** Per-slab colors: an array, a function of the index, or omitted. */
   colors?: ColorInput[] | ((index: number) => ColorInput | undefined);
   ink?: boolean;
-  opacity?: number;
 }
 
 export interface RowsHandle extends Drawable {
@@ -78,7 +109,7 @@ export type CellColorInput = ColorInput | ((row: number, col: number) => ColorIn
 /** A per-row color: one value for every row, an array, or a function of row. */
 export type RowColorInput = ColorInput | ColorInput[] | ((row: number) => ColorInput | undefined);
 
-export interface TableOptions {
+export interface TableOptions extends VisibilityOptions {
   at: Vec3;
   rows: number;
   cols: number;
@@ -93,7 +124,6 @@ export interface TableOptions {
   cellColor?: CellColorInput;
   highlightRows?: number[];
   highlightColor?: ColorInput;
-  opacity?: number;
 }
 
 export interface TableHandle extends Drawable {
@@ -102,7 +132,7 @@ export interface TableHandle extends Drawable {
   row(row: number): BoxHandle[];
 }
 
-export interface CellsOptions {
+export interface CellsOptions extends VisibilityOptions {
   at: Vec3;
   rows: number;
   cols: number;
@@ -114,7 +144,6 @@ export interface CellsOptions {
   rowColors?: RowColorInput;
   highlightRows?: number[];
   highlightColor?: ColorInput;
-  opacity?: number;
 }
 
 export interface CellsHandle extends Drawable {
@@ -127,13 +156,12 @@ export interface CellsHandle extends Drawable {
   setRowColor(row: number, color: ColorInput): this;
 }
 
-export interface GroundOptions {
+export interface GroundOptions extends VisibilityOptions {
   center?: [number, number];
   radius?: number;
   near?: number;
   far?: number;
   size?: number;
-  opacity?: number;
   color?: ColorInput;
 }
 
@@ -143,22 +171,25 @@ export interface GroundOptions {
  */
 export type GroundHandle = Drawable;
 
-export interface ArrowOptions {
+export interface ArrowOptions extends VisibilityOptions {
   color?: ColorInput;
   radius?: number;
   head?: boolean;
   headRadius?: number;
   headLength?: number;
-  opacity?: number;
 }
 
 export interface ArrowHandle extends Drawable {
   setProgress(progress: number): this;
 }
 
-export type Anchor = Vec3 | (() => Vec3);
+/**
+ * Where a thing stands: `[x, y, z]`, or `[x, y]` at z = 0, or a function returning one.
+ * Functions may nest (`words.wordAt(i)` returns a function; wrapping it once more is fine).
+ */
+export type Anchor = Vec3 | [number, number] | (() => Anchor);
 
-export interface LabelOptions {
+export interface LabelOptions extends VisibilityOptions {
   at: Anchor;
   text: string;
   size?: number;
@@ -170,25 +201,17 @@ export interface LabelOptions {
   leader?: boolean;
   /** Keep the label at its preferred/offset position; do not relocate it during collision avoidance. */
   locked?: boolean;
-  alpha?: number;
-  /** Alias of alpha (same name as the 3D handles' opacity). */
-  opacity?: number;
-  visible?: boolean;
   id?: string;
 }
 
-export interface LabelHandle {
+export interface LabelHandle extends Placed {
   setText(text: string): this;
+  /** Moves the label's world anchor; `at` may be a function or `[x, y]`. */
   setAt(at: Anchor): this;
-  setVisible(visible: boolean): this;
-  setAlpha(alpha: number): this;
-  /** Alias of setAlpha (same name as the 3D handles' opacity). */
-  setOpacity(alpha: number): this;
-  setColor(color: ColorInput): this;
   setOffset(offset: [number, number]): this;
 }
 
-export interface CardOptions {
+export interface CardOptions extends VisibilityOptions {
   /** World position of the card's centre; a function follows a moving object. */
   at: Anchor;
   text: string;
@@ -197,25 +220,15 @@ export interface CardOptions {
   bg?: ColorInput;
   border?: ColorInput;
   font?: "mono" | "sans";
-  /** Alias of opacity. */
-  alpha?: number;
-  opacity?: number;
-  visible?: boolean;
 }
 
 /** A plate with a word or value on it: a thing in the scene that can move. */
-export interface CardHandle {
+export interface CardHandle extends Placed {
   setText(text: string): this;
-  setPosition(x: number, y: number, z: number): this;
-  setPosition(at: Vec3): this;
-  setVisible(visible: boolean): this;
-  setAlpha(alpha: number): this;
-  setOpacity(alpha: number): this;
-  setColor(color: ColorInput): this;
   setBg(color: ColorInput): this;
 }
 
-export interface WordsOptions {
+export interface WordsOptions extends VisibilityOptions {
   /** World position of the line's centre; a function follows a moving object. */
   at: Anchor;
   /** A string is split at spaces; an array gives the tiles in reading order. */
@@ -225,10 +238,6 @@ export interface WordsOptions {
   bg?: ColorInput;
   border?: ColorInput;
   font?: "mono" | "sans";
-  /** Alias of opacity. */
-  alpha?: number;
-  opacity?: number;
-  visible?: boolean;
   /** 1 = separate tiles (default), 0 = joined into one plate with normal spaces. */
   gap?: number;
 }
@@ -248,14 +257,8 @@ export interface WordsMarkOptions {
 }
 
 /** A line of word tiles drawn as one upright, reading-order unit centred on `at`. */
-export interface WordsHandle {
+export interface WordsHandle extends Placed {
   setText(text: string | string[]): this;
-  setPosition(x: number, y: number, z: number): this;
-  setPosition(at: Vec3): this;
-  setVisible(visible: boolean): this;
-  setAlpha(alpha: number): this;
-  setOpacity(alpha: number): this;
-  setColor(color: ColorInput): this;
   setBg(color: ColorInput): this;
   word(index: number): WordTileHandle;
   /** Highlight tiles [from..to] (inclusive); call with no options to clear. */
@@ -267,31 +270,28 @@ export interface WordsHandle {
   wordAt(index: number): () => Vec3;
 }
 
-export interface TextOptions {
-  at: [number, number];
+export interface TextOptions extends VisibilityOptions {
+  /** Screen position `[x, y]` (a `[x, y, z]` is accepted; z is ignored). */
+  at: [number, number] | Vec3;
   text: string;
   size?: number;
   color?: ColorInput;
   font?: "mono" | "sans";
   weight?: 500 | 600;
   align?: "left" | "center" | "right";
-  alpha?: number;
-  /** Alias of alpha (same name as the 3D handles' opacity). */
-  opacity?: number;
-  visible?: boolean;
 }
 
-export interface TextHandle {
+/** Screen-fixed text: it has no world position, so no center()/edge(). */
+export interface TextHandle extends Handle {
   setText(text: string): this;
-  setVisible(visible: boolean): this;
-  setAlpha(alpha: number): this;
-  /** Alias of setAlpha (same name as the 3D handles' opacity). */
-  setOpacity(alpha: number): this;
-  setColor(color: ColorInput): this;
+  /** Moves the screen position; a third coordinate is ignored. */
+  setPosition(x: number, y: number): this;
+  setPosition(at: [number, number] | Vec3): this;
 }
 
-export interface PanelOptions {
-  at: [number, number];
+export interface PanelOptions extends VisibilityOptions {
+  /** Screen position `[x, y]` (a `[x, y, z]` is accepted; z is ignored). */
+  at: [number, number] | Vec3;
   width: number;
   lines: string[];
   title?: string;
@@ -302,20 +302,13 @@ export interface PanelOptions {
   padding?: number;
   lineNumbers?: boolean;
   highlightLine?: number;
-  alpha?: number;
-  /** Alias of alpha (same name as the 3D handles' opacity). */
-  opacity?: number;
-  visible?: boolean;
 }
 
-export interface PanelHandle {
+/** Screen-fixed panel: it has no world position, so no center()/edge(). */
+export interface PanelHandle extends Handle {
   setLines(lines: string[]): this;
   setTitle(title: string | undefined): this;
   setHighlightLine(index: number | undefined): this;
-  setAlpha(alpha: number): this;
-  /** Alias of setAlpha (same name as the 3D handles' opacity). */
-  setOpacity(alpha: number): this;
-  setVisible(visible: boolean): this;
 }
 
 export interface BarItem {
@@ -325,7 +318,7 @@ export interface BarItem {
   color?: ColorInput;
 }
 
-export interface BarsOptions {
+export interface BarsOptions extends VisibilityOptions {
   at: Vec3;
   items: BarItem[];
   maxHeight?: number;
@@ -353,18 +346,36 @@ export interface FitCameraOptions {
   dynamic?: boolean;
 }
 
-/** Every drawing handle: boxes, rows and their slabs, cells, arrows, cards, labels. */
+/**
+ * Every drawing handle: boxes, rows and their slabs, cells, arrows, cards, labels, words, text,
+ * panels and bars. Anything with a `setVisible` can be shown and hidden in time.
+ */
 export interface Showable {
   setVisible(visible: boolean): unknown;
 }
 
-/** Anything a shot can show: drawn objects, their parts, cards, and word lines. */
-export type ShotTarget = FitTarget | CardHandle | WordsHandle;
+/**
+ * What `k.during` can show and hide in time: any handle, a raw three.js object, or arrays of
+ * either, nested.
+ */
+export type Timed = Showable | THREE.Object3D | ReadonlyArray<Timed>;
+
+/**
+ * Anything a shot can show or the camera can fit: drawn objects and their parts, cards, word
+ * lines, labels (which count where they stand), plus screen-fixed text and panels (accepted and
+ * ignored for camera room, since they are already fixed on the screen).
+ */
+export type ShotTarget =
+  FitTarget | CardHandle | WordsHandle | LabelHandle | TextHandle | PanelHandle;
+
+/** Shot targets, or arrays of them, nested to any depth. */
+export type ShotShow = ShotTarget | ReadonlyArray<ShotShow>;
+
 export interface ShotOptions {
   /** The camera starts moving here (ms); the first shot simply stands. */
   at: number;
   /** What fills the picture from then on. */
-  show: ShotTarget | ReadonlyArray<ShotTarget>;
+  show: ShotShow;
   /** Free space around it, 0 to 0.35 (default 0.08). */
   padding?: number;
   /** How long the camera glides to it (ms, default 900). */
@@ -395,12 +406,13 @@ export interface SceneKit {
   text(options: TextOptions): TextHandle;
   panel(options: PanelOptions): PanelHandle;
   bars(options: BarsOptions): BarsHandle;
-  fitCamera(targets: FitTarget | FitTarget[], options?: FitCameraOptions): void;
+  fitCamera(targets: ShotShow, options?: FitCameraOptions): void;
   /**
    * These things are there from one moment to another (null: to the end) and nowhere else in time.
-   * Give every object that is not there from the first to the last second its time.
+   * Give every object that is not there from the first to the last second its time. Accepts any
+   * handle, any raw three.js object, and arrays of either, nested.
    */
-  during(from: number, until: number | null, ...things: Showable[]): void;
+  during(from: number, until: number | null, ...things: Timed[]): void;
   /** Camera moves: from each moment on, what fills the picture. Use this or fitCamera, not both. */
   shots(shots: ShotOptions[]): void;
 
@@ -412,7 +424,9 @@ export interface SceneKit {
   easeOut(t: number): number;
   smoothstep(edge0: number, edge1: number, x: number): number;
   clamp01(t: number): number;
+  /** Blend two numbers or two points: k.lerp(0, 10, 0.5) and k.lerp([0,0,0], [2,4,6], 0.5). */
   lerp(a: number, b: number, t: number): number;
+  lerp(a: Vec3, b: Vec3, t: number): Vec3;
   random(index?: number): number;
   randomKey(key: string): number;
 }

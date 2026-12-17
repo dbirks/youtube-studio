@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { clamp01 } from "../shared/math.js";
 import type { ColorInput, Vec3 } from "../shared/types.js";
 import type { ArrowEntry, ArrowWorldSegment, KitContext } from "./context.js";
-import { boxAnchors, resolvePosition, setMaterialOpacity } from "./drawable.js";
+import { boxAnchors, resolveAnchor, resolvePosition, setMaterialOpacity } from "./drawable.js";
 import type { Anchor, ArrowHandle, ArrowOptions } from "./types.js";
 
 interface Segment {
@@ -43,7 +43,8 @@ export function buildArrow(
   const radius = options.radius ?? 0.045;
   const headRadius = options.headRadius ?? 0.14;
   const headLength = options.headLength ?? 0.34;
-  const opacity = options.opacity ?? 1;
+  const opacity = options.alpha ?? options.opacity ?? 1;
+  if (options.visible === false) group.visible = false;
   const baseMat = density.trackMaterial(
     new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity }),
   );
@@ -63,7 +64,7 @@ export function buildArrow(
     );
   const resolveVecs = (): THREE.Vector3[] =>
     rawPoints.map((p) => {
-      const v = typeof p === "function" ? p() : p;
+      const v = resolveAnchor(p);
       return new THREE.Vector3(v[0], v[1], v[2]);
     });
   const vecs = resolveVecs();
@@ -221,6 +222,12 @@ export function buildArrow(
         setMaterialOpacity(mat, a);
       }
       return handle;
+    },
+    setAlpha(next: number) {
+      return handle.setOpacity(next);
+    },
+    isVisible() {
+      return group.visible;
     },
     setColor(next: ColorInput) {
       const resolved = ctx.palette.resolve(next);

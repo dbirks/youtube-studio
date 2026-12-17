@@ -2,7 +2,7 @@
 import { mixHex } from "../shared/colors.js";
 import { clamp, clamp01, lerp } from "../shared/math.js";
 import type { Palette, Rect, Vec3 } from "../shared/types.js";
-import { GONE } from "./drawable.js";
+import { GONE, resolveAnchor } from "./drawable.js";
 import type { OverlayItem, OverlayRegistry, WordsRecord } from "./overlay.js";
 import {
   CARD_AREA,
@@ -159,7 +159,7 @@ export function measureWordsGroup(
   scale = 1,
 ): WordsGroupLayout | null {
   if (!record.visible || record.alpha <= GONE || record.tiles.length === 0) return null;
-  const baseWorld = typeof record.at === "function" ? record.at() : record.at;
+  const baseWorld = resolveAnchor(record.at);
   const centre = project([baseWorld[0], baseWorld[1], baseWorld[2]]);
   if (!Number.isFinite(centre.x) || !Number.isFinite(centre.y)) return null;
 
@@ -320,7 +320,7 @@ function layoutAllCardsAndWords(
     const out = new Map<string, { x: number; y: number }>();
     for (const rec of registry.cards) {
       if (!rec.visible || rec.alpha <= GONE || typeof rec.at !== "function") continue;
-      const p = project(rec.at());
+      const p = project(resolveAnchor(rec.at));
       out.set(rec.id, p);
     }
     return out;

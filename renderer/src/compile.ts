@@ -6,6 +6,41 @@ import * as ts from "typescript";
 
 const RENDERER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ALLOWED_IMPORTS = new Set(["three", "@studio/kit"]);
+/**
+ * `import type { Vec3 } from "../../shared/types.js"` and friends: a type-only import of the
+ * kit's own types, wherever the writer thinks they live. It is erased before the scene runs, so
+ * treating it as "@studio/kit" adds no runtime module; the import check itself stays strict.
+ */
+const SHARED_TYPES_PATH = /(^|\/|\\)shared\/types(\.js)?$/;
+function isSharedTypesImport(name: string): boolean {
+  return SHARED_TYPES_PATH.test(name);
+}
+/** True when an import declaration imports types only (`import type ...` or every binding `type`-marked). */
+function isTypeOnlyImport(node: ts.ImportDeclaration): boolean {
+  const clause = node.importClause;
+  if (!clause) return false;
+  if (clause.isTypeOnly) return true;
+  const bindings = clause.namedBindings;
+  if (!bindings || !ts.isNamedImports(bindings)) return false;
+  return bindings.elements.length > 0 && bindings.elements.every((element) => element.isTypeOnly);
+}
+/**
+ * Diagnostic codes that are style, not mistakes, and must not fail a scene: the implicit-any
+ * family (7005..7053) and unused-name family (6133..6205). A model writing a scene in one pass
+ * leaves `const tokens = []`, unannotated parameters and the occasional unused import; none of
+ * those are wrong-program signals. Wrong argument types, unknown names and bad arithmetic still
+ * carry their own codes and still fail.
+ */
+const IMPLICIT_ANY_CODES = new Set([
+  7005, 7006, 7008, 7010, 7011, 7015, 7016, 7019, 7022, 7023, 7024, 7029, 7031, 7034, 7051, 7052,
+  7053,
+]);
+const UNUSED_NAME_CODES = new Set([6133, 6138, 6192, 6196, 6198, 6199, 6203, 6204, 6205]);
+function isStyleDiagnostic(code: number, message: string): boolean {
+  if (IMPLICIT_ANY_CODES.has(code) || UNUSED_NAME_CODES.has(code)) return true;
+  // Backstop: any diagnostic TypeScript phrases as "implicitly has ... any" is implicit-any.
+  return /implicitly has[\s\S]*\bany\b/.test(message);
+}
 const FORBIDDEN_GLOBALS = new Set([
   "Date",
   "performance",
@@ -91,11 +126,15 @@ function scanPolicy(source: string): SceneCompileError[] {
       if (spec && ts.isStringLiteralLike(spec)) {
         const name = spec.text;
         if (!ALLOWED_IMPORTS.has(name)) {
-          add(
-            spec,
-            "scene_import_rejected",
-            `imports are limited to 'three' and '@studio/kit' (found '${name}')`,
-          );
+          const typeOnlySharedTypes =
+            ts.isImportDeclaration(node) && isSharedTypesImport(name) && isTypeOnlyImport(node);
+          if (!typeOnlySharedTypes) {
+            add(
+              spec,
+              "scene_import_rejected",
+              `imports are limited to 'three' and '@studio/kit' (found '${name}')`,
+            );
+          }
         }
       }
     } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
@@ -184,7 +223,47 @@ declare global {
 export {};
 `;
 
+/**
+ * Point type-only imports of the kit's own shared types at "@studio/kit", which the type check
+ * resolves and which re-exports every one of them. Only the specifier text is replaced, so the
+ * line and column of everything before it (the imported names) are unchanged.
+ */
+function pointSharedTypesAtKit(source: string): string {
+  const sf = ts.createSourceFile(
+    "scene.ts",
+    source,
+    ts.ScriptTarget.ES2022,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const ranges: Array<[start: number, end: number]> = [];
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isImportDeclaration(node) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteralLike(node.moduleSpecifier) &&
+      !ALLOWED_IMPORTS.has(node.moduleSpecifier.text) &&
+      isSharedTypesImport(node.moduleSpecifier.text) &&
+      isTypeOnlyImport(node)
+    ) {
+      ranges.push([node.moduleSpecifier.getStart(sf), node.moduleSpecifier.getEnd()]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  if (ranges.length === 0) return source;
+  let out = "";
+  let last = 0;
+  for (const [start, end] of ranges) {
+    out += `${source.slice(last, start)}"@studio/kit"`;
+    last = end;
+  }
+  out += source.slice(last);
+  return out;
+}
+
 function typecheck(source: string, jobKey: string): SceneCompileError[] {
+  const sceneSourceText = pointSharedTypesAtKit(source);
   const virtualDir = path.join(RENDERER_ROOT, ".compile-virtual");
   const sceneFile = path.join(virtualDir, `${jobKey}-scene.ts`);
   const preludeFile = path.join(virtualDir, "studio-globals.d.ts");
@@ -194,6 +273,9 @@ function typecheck(source: string, jobKey: string): SceneCompileError[] {
     moduleResolution: ts.ModuleResolutionKind.Bundler,
     lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
     strict: true,
+    // noImplicitAny stays ON so `const tokens = []` evolves into a real array type instead of
+    // collapsing to `never[]`. The implicit-any and unused-name diagnostics it reports are style,
+    // not mistakes, and are dropped below; wrong argument types and unknown names still fail.
     noEmit: true,
     skipLibCheck: true,
     types: [],
@@ -211,7 +293,7 @@ function typecheck(source: string, jobKey: string): SceneCompileError[] {
     return originalFileExists(fileName);
   };
   host.readFile = (fileName: string): string | undefined => {
-    if (fileName === sceneFile) return source;
+    if (fileName === sceneFile) return sceneSourceText;
     if (fileName === preludeFile) return PRELUDE;
     return originalReadFile(fileName);
   };
@@ -222,7 +304,13 @@ function typecheck(source: string, jobKey: string): SceneCompileError[] {
     shouldCreateNewSourceFile?: boolean,
   ): ts.SourceFile | undefined => {
     if (fileName === sceneFile) {
-      return ts.createSourceFile(fileName, source, languageVersion, true, ts.ScriptKind.TS);
+      return ts.createSourceFile(
+        fileName,
+        sceneSourceText,
+        languageVersion,
+        true,
+        ts.ScriptKind.TS,
+      );
     }
     if (fileName === preludeFile) {
       return ts.createSourceFile(fileName, PRELUDE, languageVersion, true, ts.ScriptKind.TS);
@@ -248,9 +336,12 @@ function typecheck(source: string, jobKey: string): SceneCompileError[] {
   const errors: SceneCompileError[] = [];
   for (const diag of diagnostics) {
     if (diag.file && diag.file.fileName !== sceneFile) continue;
+    const message = ts.flattenDiagnosticMessageText(diag.messageText, " ");
+    // Style, not mistakes: implicit-any (a one-pass scene leaves `const tokens = []` or an
+    // unannotated parameter) and unused names. Everything else still fails the check.
+    if (isStyleDiagnostic(diag.code, message)) continue;
     const start = diag.start ?? 0;
     const { line, character } = ts.getLineAndCharacterOfPosition(sceneSource, start);
-    const message = ts.flattenDiagnosticMessageText(diag.messageText, " ");
     errors.push({
       code: "scene_type_error",
       message: `scene.ts:${line + 1}:${character + 1}: error TS${diag.code}: ${message}`,

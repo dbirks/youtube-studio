@@ -5,7 +5,14 @@ import * as THREE from "three";
 import { clamp, easeInOutCubic } from "../shared/math.js";
 import type { Vec3 } from "../shared/types.js";
 import { boundsOf } from "./camera.js";
-import type { CardHandle, FitTarget, ShotOptions, ShotTarget, WordsHandle } from "./types.js";
+import type {
+  CardHandle,
+  FitTarget,
+  ShotOptions,
+  ShotShow,
+  ShotTarget,
+  WordsHandle,
+} from "./types.js";
 
 const AZIMUTH = Math.PI / 4;
 const ELEVATION = (35.264 * Math.PI) / 180;
@@ -86,6 +93,8 @@ export function createShots(
   seek: (tMs: number) => void,
   cardSize: (card: CardHandle | WordsHandle) => CardSize | null,
   labelHintsFor?: (targets: FitTarget[]) => LabelHint[],
+  labelHintFor?: (target: ShotTarget) => LabelHint | null,
+  screenFixed?: (target: ShotTarget) => boolean,
 ): ShotDirector {
   if (shots.length === 0)
     throw new Error("k.shots needs at least one shot: k.shots([{ at: 0, show: [box] }])");
@@ -98,12 +107,30 @@ export function createShots(
   } {
     const things: Extent = { ...EMPTY };
     const cards: MeasuredCard[] = [];
+    const labels: LabelHint[] = [];
     const geometry: FitTarget[] = [];
-    const list = (Array.isArray(shot.show) ? shot.show : [shot.show]) as ShotTarget[];
+    const list: ShotTarget[] = [];
+    const flatten = (show: ShotShow): void => {
+      if (Array.isArray(show)) {
+        for (const item of show) flatten(item);
+        return;
+      }
+      list.push(show as ShotTarget);
+    };
+    flatten(shot.show);
     for (const target of list) {
       const card = cardSize(target as CardHandle | WordsHandle);
-      if (card) cards.push({ ...card, target });
-      else geometry.push(target as FitTarget);
+      if (card) {
+        cards.push({ ...card, target });
+        continue;
+      }
+      const hint = labelHintFor ? labelHintFor(target) : null;
+      if (hint) {
+        labels.push(hint);
+        continue;
+      }
+      if (screenFixed?.(target)) continue;
+      geometry.push(target as FitTarget);
     }
     const p = new THREE.Vector3();
     for (const target of geometry) {
@@ -115,8 +142,8 @@ export function createShots(
             grow(things, p.dot(RIGHT), p.dot(UP), 0, 0);
           }
     }
-    const labels = labelHintsFor ? labelHintsFor(geometry) : [];
-    return { things, cards, labels };
+    const ownedLabels = labelHintsFor ? labelHintsFor(geometry) : [];
+    return { things, cards, labels: [...labels, ...ownedLabels] };
   }
 
   function grow(e: Extent, u: number, v: number, du: number, dv: number): void {

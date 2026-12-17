@@ -2,6 +2,7 @@
 import { mixHex } from "../shared/colors.js";
 import type { Palette, Rect, Vec3 } from "../shared/types.js";
 import { SAFE_AREA } from "../shared/types.js";
+import { resolveAnchor } from "./drawable.js";
 import type { LabelRecord, OverlayItem } from "./overlay.js";
 import {
   detectLabelGroups,
@@ -275,7 +276,7 @@ export function drawLabels(
     const descent = metrics.actualBoundingBoxDescent;
     const width = metrics.width;
     const height = ascent + descent;
-    const anchorWorld = typeof record.at === "function" ? record.at() : record.at;
+    const anchorWorld = resolveAnchor(record.at);
     const anchor = project([anchorWorld[0], anchorWorld[1], anchorWorld[2]] as Vec3);
     if (!Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) continue;
     const owner = findOwnerGeometry(record.id, anchor, geometryBlocks, opts.ownerIds);

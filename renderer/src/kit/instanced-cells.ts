@@ -37,7 +37,8 @@ export function buildCells(ctx: KitContext, options: CellsOptions): CellsHandleI
   const count = rows * cols;
   const group = new THREE.Group();
   ctx.addObject(group);
-  const opacity = options.opacity ?? 1;
+  const opacity = options.alpha ?? options.opacity ?? 1;
+  if (options.visible === false) group.visible = false;
   const materialOpts = { color: 0xffffff, transparent: opacity < 1, opacity };
   const topMat = ctx.resources.trackMaterial(new THREE.MeshBasicMaterial(materialOpts));
   const frontMat = ctx.resources.trackMaterial(new THREE.MeshBasicMaterial(materialOpts));
@@ -223,6 +224,12 @@ export function buildCells(ctx: KitContext, options: CellsOptions): CellsHandleI
         setMaterialOpacity(mat, a);
       }
       return handle;
+    },
+    setAlpha(next: number) {
+      return handle.setOpacity(next);
+    },
+    isVisible() {
+      return group.visible;
     },
     setColor(color: ColorInput) {
       for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) setCellColor(r, c, color);

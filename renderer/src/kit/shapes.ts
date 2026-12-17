@@ -38,6 +38,7 @@ export function buildRows(ctx: KitContext, options: RowsOptions): RowsHandleImpl
   ctx.addObject(group);
   const stackId = ctx.nextId("stack");
   const slabs: BoxHandleImpl[] = [];
+  const alpha = options.alpha ?? options.opacity ?? 1;
   for (let i = 0; i < count; i++) {
     const perIndex = typeof options.colors === "function" ? options.colors(i) : options.colors?.[i];
     const color = perIndex ?? options.color ?? "lavender";
@@ -49,13 +50,14 @@ export function buildRows(ctx: KitContext, options: RowsOptions): RowsHandleImpl
           size: [width, thickness, depth],
           color,
           ink: options.ink,
-          opacity: options.opacity,
+          alpha,
         },
         group,
         { stackId, stackIndex: i },
       ),
     );
   }
+  if (options.visible === false) group.visible = false;
   const anchors = boxAnchors(group);
   const handle: RowsHandleImpl = {
     object: group,
@@ -71,9 +73,15 @@ export function buildRows(ctx: KitContext, options: RowsOptions): RowsHandleImpl
       group.visible = next;
       return handle;
     },
-    setOpacity(alpha: number) {
-      setTreeOpacity(group, alpha);
+    setOpacity(opacity: number) {
+      setTreeOpacity(group, opacity);
       return handle;
+    },
+    setAlpha(next: number) {
+      return handle.setOpacity(next);
+    },
+    isVisible() {
+      return group.visible;
     },
     setColor(color: ColorInput) {
       for (const slab of slabs) slab.setColor(color);
@@ -123,6 +131,7 @@ export function buildTable(ctx: KitContext, options: TableOptions): TableHandle 
     return options.rowColors ?? options.rowColor;
   };
   const boxes: BoxHandleImpl[][] = [];
+  const alpha = options.alpha ?? options.opacity ?? 1;
   for (let r = 0; r < rows; r++) {
     const row: BoxHandleImpl[] = [];
     for (let c = 0; c < cols; c++) {
@@ -141,7 +150,7 @@ export function buildTable(ctx: KitContext, options: TableOptions): TableHandle 
             color,
             ink: true,
             edges: false,
-            opacity: options.opacity,
+            alpha,
           },
           group,
         ),
@@ -149,6 +158,7 @@ export function buildTable(ctx: KitContext, options: TableOptions): TableHandle 
     }
     boxes.push(row);
   }
+  if (options.visible === false) group.visible = false;
   const anchors = boxAnchors(group);
   const handle: TableHandle = {
     object: group,
@@ -165,9 +175,15 @@ export function buildTable(ctx: KitContext, options: TableOptions): TableHandle 
       group.visible = next;
       return handle;
     },
-    setOpacity(alpha: number) {
-      setTreeOpacity(group, alpha);
+    setOpacity(opacity: number) {
+      setTreeOpacity(group, opacity);
       return handle;
+    },
+    setAlpha(next: number) {
+      return handle.setOpacity(next);
+    },
+    isVisible() {
+      return group.visible;
     },
     setColor(color: ColorInput) {
       for (const row of boxes) for (const box of row) box.setColor(color);
@@ -372,6 +388,9 @@ export function buildBars(ctx: KitContext, options: BarsOptions): BarsHandleImpl
   });
   const maxValuesByIndex = bars.map((b) => b.mesh.scale.y);
   const anchors = boxAnchors(group);
+  const barsAlpha = options.alpha ?? options.opacity ?? 1;
+  if (options.visible === false) group.visible = false;
+  if (barsAlpha < 1) setTreeOpacity(group, barsAlpha);
   const handle: BarsHandleImpl = {
     object: group,
     bars,
@@ -387,9 +406,15 @@ export function buildBars(ctx: KitContext, options: BarsOptions): BarsHandleImpl
       group.visible = next;
       return handle;
     },
-    setOpacity(alpha: number) {
-      setTreeOpacity(group, alpha);
+    setOpacity(opacity: number) {
+      setTreeOpacity(group, opacity);
       return handle;
+    },
+    setAlpha(next: number) {
+      return handle.setOpacity(next);
+    },
+    isVisible() {
+      return group.visible;
     },
     setColor(color: ColorInput) {
       for (const bar of bars) bar.setColor(color);

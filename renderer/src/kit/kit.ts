@@ -16,9 +16,16 @@ import { buildArrow } from "./arrows.js";
 import { buildBox } from "./box.js";
 import { type CameraFitter, createCameraFitter } from "./camera.js";
 import type { ArrowEntry, GeometryEntry, KitContext } from "./context.js";
+import { resolveAnchor } from "./drawable.js";
 import { buildGround } from "./ground.js";
 import { buildCells } from "./instanced-cells.js";
-import { type OverlayItem, OverlayRegistry } from "./overlay.js";
+import {
+  cardPlateHalfPx,
+  labelPlateHalfPx,
+  type OverlayItem,
+  OverlayRegistry,
+  type ScreenBasis,
+} from "./overlay.js";
 import { drawOverlay } from "./overlay-draw.js";
 import type { ArrowObstacle, GeometryBlock } from "./overlay-labels.js";
 import { estimateWordsSize, syncWordsLayout } from "./overlay-words.js";
@@ -58,11 +65,14 @@ import type {
   SceneKitOptions,
   SceneUpdate,
   ShotOptions,
+  ShotShow,
+  ShotTarget,
   Showable,
   TableHandle,
   TableOptions,
   TextHandle,
   TextOptions,
+  Timed,
   WordsHandle,
   WordsOptions,
 } from "./types.js";
@@ -93,7 +103,7 @@ export interface CreatedKit {
   dispose(): void;
 }
 
-function makeContext(options: SceneKitOptions): KitContext {
+function makeContext(options: SceneKitOptions, basis?: () => ScreenBasis | null): KitContext {
   const resources: Resources = createResources(options.palette.resolve("bg"));
   const scene = new THREE.Scene();
   scene.background = null;
@@ -102,7 +112,7 @@ function makeContext(options: SceneKitOptions): KitContext {
   const arrowEntries: ArrowEntry[] = [];
   const cameraHooks: ((camera: THREE.OrthographicCamera, allowedWidthPx: number) => void)[] = [];
   const palette = options.palette;
-  const overlay = new OverlayRegistry(palette, (prefix) => `${prefix}-${++idCounter}`);
+  const overlay = new OverlayRegistry(palette, (prefix) => `${prefix}-${++idCounter}`, basis);
   const nextId = (prefix: string): string => `${prefix}-${++idCounter}`;
   const ctx: KitContext = {
     width: options.width,
@@ -146,10 +156,36 @@ function makeContext(options: SceneKitOptions): KitContext {
  */
 const WORDS_ROOM = 160;
 
+/** k.lerp over both numbers and points: k.lerp(0, 10, 0.5) and k.lerp([0,0,0], [2,4,6], 0.5). */
+function kitLerp(a: number, b: number, t: number): number;
+function kitLerp(a: Vec3, b: Vec3, t: number): Vec3;
+function kitLerp(a: number | Vec3, b: number | Vec3, t: number): number | Vec3 {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+  }
+  return lerp(a as number, b as number, t);
+}
+
 export function createKit(options: SceneKitOptions): CreatedKit {
-  const ctx = makeContext(options);
+  const ctx = makeContext(options, screenBasis);
   const scene = ctx.scene;
   const camera = new THREE.OrthographicCamera(-4, 4, 4, -4, 0.1, 400);
+  /**
+   * The camera's screen axes and zoom, so a card/label's pixel plate can become world units
+   * for center()/edge() anchors. Called only while building or rendering, never at module load.
+   */
+  function screenBasis(): ScreenBasis | null {
+    if (!camera) return null;
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+    const viewHeight = (camera.top - camera.bottom) / camera.zoom;
+    const pxPerWorld = options.height / Math.max(viewHeight, 1e-6);
+    return {
+      right: [right.x, right.y, right.z],
+      up: [up.x, up.y, up.z],
+      pxPerWorld,
+    };
+  }
   const fitter: CameraFitter = createCameraFitter(camera, options.width, options.height);
   let update: SceneUpdate = () => {};
   let autoFitInstalled = false;
@@ -369,11 +405,112 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     played = tMs;
   }
 
-  const fitCamera = (targets: FitTarget | FitTarget[], opts: FitCameraOptions = {}): void => {
-    fitter.setTargets(targets, opts);
+  const fitCamera = (targets: ShotShow, opts: FitCameraOptions = {}): void => {
+    fitter.setTargets(fitTargetsOf(targets), opts);
     fitAndHook();
     autoFitInstalled = true;
   };
+
+  /**
+   * Cards, word lines and labels are drawn as screen-facing plates. When a shot or fitCamera
+   * shows one, its plate becomes a world-space box so the camera can frame it like any object.
+   */
+  const REFERENCE_PX_PER_WORLD = 110;
+  const plateWorldBox = (center: Vec3, halfW: number, halfH: number): THREE.Box3 => {
+    const b = screenBasis();
+    const right = new THREE.Vector3(...(b?.right ?? ([1, 0, 0] as [number, number, number])));
+    const up = new THREE.Vector3(...(b?.up ?? ([0, 1, 0] as [number, number, number])));
+    const box = new THREE.Box3();
+    const p = new THREE.Vector3();
+    for (const su of [-1, 1]) {
+      for (const sv of [-1, 1]) {
+        p.set(center[0], center[1], center[2]);
+        p.addScaledVector(right, su * halfW);
+        p.addScaledVector(up, sv * halfH);
+        box.expandByPoint(p);
+      }
+    }
+    return box;
+  };
+
+  /**
+   * Turn a shot's show-list into what the camera understands: handles become their objects,
+   * cards/word lines/labels become plate boxes, and screen-fixed text and panels drop out
+   * (they already fill their part of the screen by construction).
+   */
+  const fitTargetsOf = (targets: ShotShow): FitTarget[] => {
+    const out: FitTarget[] = [];
+    const push = (item: ShotShow): void => {
+      if (Array.isArray(item)) {
+        for (const sub of item) push(sub);
+        return;
+      }
+      const card = ctx.overlay.cardRecord(item);
+      if (card) {
+        out.push({
+          bounds: () => {
+            const at = resolveAnchor(card.at);
+            const { halfW, halfH } = cardPlateHalfPx(card);
+            return plateWorldBox(
+              at,
+              halfW / REFERENCE_PX_PER_WORLD,
+              halfH / REFERENCE_PX_PER_WORLD,
+            );
+          },
+        });
+        return;
+      }
+      const words = ctx.overlay.wordsRecord(item);
+      if (words) {
+        out.push({
+          bounds: () => {
+            const at = resolveAnchor(words.at);
+            const { halfW, halfH } = estimateWordsSize(words);
+            return plateWorldBox(
+              at,
+              halfW / REFERENCE_PX_PER_WORLD,
+              halfH / REFERENCE_PX_PER_WORLD,
+            );
+          },
+        });
+        return;
+      }
+      const label = ctx.overlay.labelRecord(item);
+      if (label) {
+        out.push({
+          bounds: () => {
+            const at = resolveAnchor(label.at);
+            const { halfW, halfH } = labelPlateHalfPx(label);
+            return plateWorldBox(
+              at,
+              halfW / REFERENCE_PX_PER_WORLD,
+              halfH / REFERENCE_PX_PER_WORLD,
+            );
+          },
+        });
+        return;
+      }
+      if (ctx.overlay.textRecord(item) || ctx.overlay.panelRecord(item)) return;
+      out.push(item as FitTarget);
+    };
+    push(targets);
+    return out;
+  };
+
+  const labelHintFor = (target: ShotTarget): LabelHint | null => {
+    const rec = ctx.overlay.labelRecord(target);
+    if (!rec?.visible || rec.alpha <= 0.01) return null;
+    const at = resolveAnchor(rec.at);
+    return {
+      width: rec.text.length * rec.size * 0.61,
+      height: rec.size * 0.9,
+      at,
+      prefer: rec.prefer,
+    };
+  };
+
+  const screenFixed = (target: ShotTarget): boolean =>
+    Boolean(ctx.overlay.textRecord(target) || ctx.overlay.panelRecord(target));
 
   // Glyphs of IBM Plex Sans 600 are about 0.58 em wide; the plate adds 1 em around them.
   function cardSize(target: CardHandle | WordsHandle): CardSize | null {
@@ -384,7 +521,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       return {
         visible: record.visible && record.alpha > 0.05 && record.text.length > 0,
         alpha: record.alpha,
-        at: typeof record.at === "function" ? record.at() : record.at,
+        at: resolveAnchor(record.at),
         halfW: Math.min((record.size * (longest * 0.58 + 1)) / 2, WORDS_ROOM),
         halfH: (record.size * (lines.length * 1.22 + 0.5)) / 2,
       };
@@ -395,7 +532,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     return {
       visible: wrec.visible && wrec.alpha > 0.05 && wrec.tiles.length > 0,
       alpha: wrec.alpha,
-      at: typeof wrec.at === "function" ? wrec.at() : wrec.at,
+      at: resolveAnchor(wrec.at),
       halfW: Math.min(halfW, WORDS_ROOM),
       halfH,
     };
@@ -441,7 +578,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     const hints: LabelHint[] = [];
     for (const rec of ctx.overlay.labels) {
       if (!rec.visible || rec.alpha <= 0.01 || rec.locked || rec.offset !== null) continue;
-      const at = typeof rec.at === "function" ? rec.at() : rec.at;
+      const at = resolveAnchor(rec.at);
       const owner = matchOwnerEntry(at);
       if (!owner || !targetObjects.has(owner.object)) continue;
       const sb = owner.stackId ? stackBounds.get(owner.stackId) : undefined;
@@ -527,10 +664,34 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       return buildBars(ctx, barsOptions);
     },
     fitCamera,
-    during(from: number, until: number | null, ...things: Showable[]): void {
-      for (const thing of things.flat() as Showable[]) {
-        lifetimes.push({ thing, from, until: until ?? Number.POSITIVE_INFINITY });
-      }
+    during(from: number, until: number | null, ...things: Timed[]): void {
+      const timed: Showable[] = [];
+      const push = (item: Timed): void => {
+        if (Array.isArray(item)) {
+          for (const sub of item) push(sub);
+          return;
+        }
+        const showable = item as Showable;
+        if (typeof showable.setVisible === "function") {
+          timed.push(showable);
+          return;
+        }
+        const object = item as THREE.Object3D;
+        if (object?.isObject3D) {
+          timed.push({
+            setVisible: (visible: boolean) => {
+              object.visible = visible;
+            },
+          });
+          return;
+        }
+        throw new Error(
+          "k.during expects handles, three.js objects, or arrays of them; write: k.during(1000, null, box, label)",
+        );
+      };
+      for (const thing of things) push(thing);
+      const untilMs = until ?? Number.POSITIVE_INFINITY;
+      for (const thing of timed) lifetimes.push({ thing, from, until: untilMs });
     },
     shots(shots: ShotOptions[]): void {
       director = createShots(
@@ -542,6 +703,8 @@ export function createKit(options: SceneKitOptions): CreatedKit {
         play,
         cardSize,
         labelHintsFor,
+        labelHintFor,
+        screenFixed,
       );
     },
     add(object: THREE.Object3D, addOptions?: { geometry?: boolean }): THREE.Object3D {
@@ -583,9 +746,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     clamp01(t: number): number {
       return clamp01(t);
     },
-    lerp(a: number, b: number, t: number): number {
-      return lerp(a, b, t);
-    },
+    lerp: kitLerp,
     random(index: number = 0): number {
       return seededRandom(ctx.seed, index);
     },
@@ -636,7 +797,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       const ownerIds = new Map<string, string>();
       for (const rec of ctx.overlay.labels) {
         if (!rec.visible || rec.alpha <= 0.01) continue;
-        const at = typeof rec.at === "function" ? rec.at() : rec.at;
+        const at = resolveAnchor(rec.at);
         const owner = matchOwnerEntry(at);
         if (owner) ownerIds.set(rec.id, owner.id);
       }
