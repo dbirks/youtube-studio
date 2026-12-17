@@ -17,6 +17,15 @@ Records agreed product and architectural decisions. Accepted means the owner agr
 | [0011](0011-isolation-and-delivery.md) | Isolate generated code and deliver container images | Proposed |
 | [0012](0012-durable-dispatch.md) | Plain DBOS child workflows for agent tasks | Accepted |
 | [0013](0013-render-isolation.md) | Separate renderer process, one bubblewrap sandbox per job | Accepted |
+| [0014](0014-one-upload-per-approval.md) | One upload per approval, claimed on the database clock | Built + tested; acceptance proposed, David not confirmed |
+| [0015](0015-renderer-skips-unchanged-frames.md) | Renderer skips frames whose state did not change | Built + tested; acceptance proposed, David not confirmed |
+| [0016](0016-narration-in-owners-voice.md) | Narration in the owner's own voice, line by line | Server built + tested; acceptance proposed, David not confirmed |
+| [0017](0017-model-split.md) | Which model does which step, with measured speeds | Built + tested; acceptance proposed, David not confirmed |
+
+Note (2026-12-17): ADR 0011 is built and tested (see the implementation-status note in that
+file); its status change to "accepted by implementation, David has not confirmed" is proposed
+there, pending David's confirmation. A code-vs-ADR audit table lives in
+[docs/research/2026-12-17-adr-code-audit.md](../research/2026-12-17-adr-code-audit.md).
 
 ## Template
 

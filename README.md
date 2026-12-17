@@ -1,9 +1,78 @@
 # YouTube Studio
 
-A private, self-hosted personal learning studio. Capture questions and voice notes, investigate technical topics with a creative director and dynamically delegated agents, produce original educational Shorts, refine them through voice-first review, and publish approved versions to YouTube.
+A private, single-owner learning studio: talk about a topic, and a director agent researches it,
+drafts narrated Three.js Shorts, and — only with your explicit approval — publishes them to
+YouTube. It exists to build a better mental model for its owner, not to farm content.
 
-**Goal: impart intuition, not generate content at scale.**
+Status (2026-12-17): backend, frontend and renderer are implemented and tested offline.
+Decisions are recorded in [ADRs](docs/adr/README.md); what the code actually does per ADR is in
+the [audit table](docs/research/2026-12-17-adr-code-audit.md); open concerns are in
+[docs/research/README.md](docs/research/README.md).
 
-This repository is initially a living specification and research ledger. See [AGENTS.md](AGENTS.md), [product specification](docs/product-spec.md), [architecture](docs/architecture.md), [teaching philosophy](docs/teaching-philosophy.md), [visual language](docs/visual-language.md), [research backlog](docs/research/README.md), and [architecture decision records](docs/adr/README.md). Application implementation follows validation of the identified technical risks.
+## Requirements
 
-The owner manages Kubernetes/Tailnet deployment; the application will provide reproducible Docker images published to GHCR.
+- Python 3.13 + [uv](https://docs.astral.sh/uv/), Node 26 + pnpm, PostgreSQL 18, ffmpeg.
+- Rendering additionally needs `bwrap` (bubblewrap) and Chromium (Playwright's, in
+  `~/.cache/ms-playwright`).
+- An OpenAI-compatible inference endpoint for live model work
+  (`STUDIO_INFERENCE_BASE_URL` and an API key env var; see
+  [backend/src/studio/config.py](backend/src/studio/config.py)). Without it, only scripted/test
+  flows run.
+
+## Run locally
+
+Commands below were run on 2026-12-17 on other ports; the defaults are shown. For Docker see
+[docs/deployment.md](docs/deployment.md).
+
+1. Install backend dependencies:
+   `cd backend && uv sync --frozen`
+2. Apply database migrations (needs PostgreSQL; default URL in
+   [backend/src/studio/config.py](backend/src/studio/config.py), override with
+   `STUDIO_DATABASE_URL`):
+   `uv run alembic upgrade head`
+3. Start the API (and by default the director worker) on 127.0.0.1:8000:
+   `uv run studio serve`
+4. Check it: `curl -s http://127.0.0.1:8000/healthz` → `{"status":"ok"}`
+5. Install frontend dependencies:
+   `cd frontend && pnpm install --frozen-lockfile`
+6. Start the dev server (proxies `/api` and `/healthz` to the backend; set
+   `VITE_BACKEND_URL` if the backend is not on :8000): `pnpm dev`
+7. Check the app shell and proxy:
+   `curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:5173/` → `200`, and
+   `curl -s http://127.0.0.1:5173/healthz` → `{"status":"ok"}`
+8. Build the renderer (optional; rendering also needs `bwrap`, ffmpeg and Chromium):
+   `cd renderer && pnpm install --frozen-lockfile && pnpm build`
+
+The background work can also run without the web server: `uv run studio worker` (then start the
+server with `STUDIO_ROLES=api`).
+
+## Where things are
+
+- [backend/](backend/) — Python package `studio`: FastAPI app, DBOS director
+  (`src/studio/director/`), research, capture, voice, publishing (`src/studio/publish/`),
+  migrations under `backend/migrations/`.
+- [frontend/](frontend/) — React + Vite + TypeScript SPA; screens under `frontend/src/screens/`.
+- [renderer/](renderer/) — Node service: Three.js scene kit, frame-driven deterministic
+  rendering, one bubblewrap sandbox per job (`src/sandbox.ts`, `src/worker.ts`).
+- [spikes/](spikes/) — merged investigation spikes (durable director, render, sandbox).
+- [docs/adr/](docs/adr/README.md) — decision records; [docs/contracts/](docs/contracts) —
+  versioned contracts (app API, renderer, publishing); [docs/research/](docs/research/README.md)
+  — backlog and open concerns; [docs/overnight-log.md](docs/overnight-log.md) — build log.
+- [design/](design/) — design handoff briefs.
+- [Dockerfile](Dockerfile), [docker/](docker/), [compose.yaml](compose.yaml),
+  [.github/workflows/ci.yml](.github/workflows/ci.yml) — image builds and CI (GHCR, main only).
+
+## What is NOT tested
+
+- **Real phone capture.** The microphone is simulated in tests; iOS records MP4, not WebM.
+- **Real YouTube.** The publisher was tested only against a fake server; the Google API has
+  never been called. No publish has ever happened.
+- **Kubernetes / Tailnet.** The owner handles deployment; the renderer container needs
+  unprivileged user namespaces on the cluster, which is untested there. The app, director and database containers were run locally
+  with Docker Compose on 2026-12-17, with a spoken note and real models.
+- **Voices.** Nobody has listened to the default voice; pronunciation gaps are listed in
+  [docs/research/README.md](docs/research/README.md).
+
+See [AGENTS.md](AGENTS.md) for development rules, [docs/product-spec.md](docs/product-spec.md)
+for product requirements and [docs/architecture.md](docs/architecture.md) for the working
+architecture spec.

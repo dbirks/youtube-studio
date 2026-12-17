@@ -15,4 +15,6 @@ Live ASR-only captions are unreliable; alignment alone can align incorrect pronu
 ## Validation
 Technical fixture covers model names, acronyms, numbers and punctuation, verifies actual speech, exact display text, valid time ranges, caption render, and re-alignment after owner narration.
 
+Refined by: [0016](0016-narration-in-owners-voice.md) records owner-voice takes per line; [0017](0017-model-split.md) records the TTS/ASR/aligner model selection that was open here.
+
 See [architecture](../architecture.md), [product requirements](../product-spec.md), and [research ledger](../research/README.md) for related contracts and experiments.

@@ -15,4 +15,6 @@ Automatic publishing is convenient but undermines editorial control. A fully mul
 ## Validation
 Approve a candidate, change it, and confirm old approval cannot publish new bytes. Reconcile upload interruption without duplicate video; preview and confirm a bulk description change.
 
+Refined by: [0014](0014-one-upload-per-approval.md) records the built mechanism (claims table, database-clock leases, handover only on proof nothing was sent).
+
 See [architecture](../architecture.md), [product requirements](../product-spec.md), and [research ledger](../research/README.md) for related contracts and experiments.

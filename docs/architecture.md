@@ -53,4 +53,6 @@ Hard checks only for objective integrity, synchronization, evidence/artifact exi
 
 ## Verification approach
 
-First prove one end-to-end draft, then 4 candidates, long voice feedback with multi-context, restart/recovery, independent actual-media review, approval-checking publisher. Use mocked/test providers clearly labelled before live endpoints. Keep runtime code separate from development documentation and versioned editorial policy. No framework spike, live provider or rendering benchmark has been executed yet.
+First prove one end-to-end draft, then 4 candidates, long voice feedback with multi-context, restart/recovery, independent actual-media review, approval-checking publisher. Use mocked/test providers clearly labelled before live endpoints. Keep runtime code separate from development documentation and versioned editorial policy.
+
+Status update (2026-12-17): the earlier statement that no framework spike, live provider or rendering benchmark had been executed is no longer true — spikes were merged (`spikes/`), live provider runs are recorded in [docs/overnight-log.md](overnight-log.md), and renderer benchmarks were measured. What each ADR's code actually does is in the [ADR-to-code audit](research/2026-12-17-adr-code-audit.md); open concerns are in [docs/research/README.md](research/README.md). This document remains a working specification; where it and the code differ, the audit table records the difference.

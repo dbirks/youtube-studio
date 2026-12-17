@@ -2,6 +2,8 @@
 
 Status: living working specification; owner discussion through 2026-12-16. Accepted product direction is recorded in [ADRs](adr/README.md). Technical contracts remain subject to spikes.
 
+Status note (2026-12-17, documentation pass only — requirements below are unchanged): an implementation now exists in `backend/`, `frontend/` and `renderer/`. What runs locally and what is not tested is in [README.md](../README.md); per-ADR code evidence is in the [audit table](research/2026-12-17-adr-code-audit.md); open concerns are in [docs/research/README.md](research/README.md).
+
 ## Objective and scope
 
 A personal learning studio that publishes original educational Shorts to YouTube. The primary outcome is a better mental model for David and the viewer. Initially target people who understand basic LLM concepts; adapt prerequisites and depth to the topic. Not hype-driven, not a mass-content farm, and not a general-purpose timeline editor. No requirement to monetize or maximize posting frequency. Length follows the idea (often 30–90 seconds; allow eligible Shorts up to 3 minutes). Single owner, private repo, one YouTube channel initially, multiple playlists; leave room for later topics and channel connections without building a multi-tenant platform. No Kubernetes work in this repository.
