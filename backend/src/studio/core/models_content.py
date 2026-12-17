@@ -352,6 +352,29 @@ class PublishOperation(Base):
     version: Mapped[int] = mapped_column(BigInteger, default=0, server_default=text("0"))
     #: The resumable publisher state document (OperationState.to_dict()).
     state_doc: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    #: The owner asked to continue a halted upload (migration 0006).
+    resume_requested: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    #: No runner takes the row before this time: claim guard and retry pause.
+    not_before: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+
+
+class PublishDraft(Base):
+    """The publish fields the owner last saved, one row per revision (migration 0006)."""
+
+    __tablename__ = "publish_draft"
+
+    revision_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("revision.id", ondelete="CASCADE", name="fk_publish_draft_revision"),
+        primary_key=True,
+    )
+    fields: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, server_default=text("now()")
+    )
 
 
 class PublishClaim(Base):

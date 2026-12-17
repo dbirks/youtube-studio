@@ -97,11 +97,14 @@ async def test_not_found_and_publish_501(core_client):
         assert resp.status_code == 404
         assert resp.json()["error"]["code"] == "not_found"
 
-    assert (await core_client.get(f"/api/revisions/{missing}/publish")).status_code == 501
-    assert (await core_client.put(f"/api/revisions/{missing}/publish", json={})).status_code == 501
+    # The publish endpoints exist now: a missing revision is a plain 404.
+    assert (await core_client.get(f"/api/revisions/{missing}/publish")).status_code == 404
+    assert (
+        await core_client.put(f"/api/revisions/{missing}/publish", json={"fields": {}})
+    ).status_code == 404
     assert (
         await core_client.post(f"/api/revisions/{missing}/approve", json={"intent_digest": "x"})
-    ).status_code == 501
+    ).status_code == 404
 
 
 async def test_messages_pagination_create_and_more_tasks(core_client, db_session):

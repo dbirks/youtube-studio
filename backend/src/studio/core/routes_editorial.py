@@ -1,10 +1,12 @@
-"""HTTP routes for library, media, settings, guidance, events, and publish stubs."""
+"""HTTP routes for library, media, settings, guidance, and events.
+
+(The publishing endpoints moved to ``routes_publish.py``.)"""
 
 import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Query, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -138,21 +140,6 @@ async def project_only_guidance_proposal(
         except ValueError:
             raise ApiError(422, "validation_error", "project_id must be a UUID") from None
     return await guidance.project_only_proposal(session, proposal_id, project_id=pid)
-
-
-@router.get("/revisions/{revision_id}/publish")
-async def get_publish_stub(revision_id: uuid.UUID) -> Response:
-    raise ApiError(501, "not_implemented", "publishing endpoints are not implemented yet")
-
-
-@router.put("/revisions/{revision_id}/publish")
-async def put_publish_stub(revision_id: uuid.UUID) -> Response:
-    raise ApiError(501, "not_implemented", "publishing endpoints are not implemented yet")
-
-
-@router.post("/revisions/{revision_id}/approve")
-async def approve_publish_stub(revision_id: uuid.UUID) -> Response:
-    raise ApiError(501, "not_implemented", "publishing endpoints are not implemented yet")
 
 
 @router.get("/events")

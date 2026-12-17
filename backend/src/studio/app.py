@@ -15,6 +15,7 @@ from studio.capture.routes import router as capture_router
 from studio.capture.runner import FinalizeRunner
 from studio.capture.storage import ChunkStorage
 from studio.config import Settings
+from studio.core.publish_runner import PublishRunner
 from studio.core.routes import include_core_routes
 from studio.core.services.narration import NarrationCheckRunner
 from studio.db import make_engine, make_session_factory
@@ -59,6 +60,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await app.state.storage.cleanup_stale()
     await app.state.finalize_runner.start()
     await app.state.narration_runner.start()
+    await app.state.publish_runner.start()
     if app.state.director_worker is not None:
         await app.state.director_worker.start()
     try:
@@ -66,6 +68,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         if app.state.director_worker is not None:
             await app.state.director_worker.stop(destroy_dbos=True)
+        await app.state.publish_runner.stop()
         await app.state.narration_runner.stop()
         await app.state.finalize_runner.stop()
         await app.state.engine.dispose()
@@ -88,6 +91,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.narration_runner = NarrationCheckRunner(
         app.state.engine, app.state.session_factory, settings, app.state.storage
+    )
+    # Without an upload address (the default) nothing is ever sent.
+    app.state.publish_runner = PublishRunner(
+        app.state.engine,
+        app.state.session_factory,
+        settings,
+        youtube_base_url=settings.youtube_base_url,
     )
 
     @app.middleware("http")
