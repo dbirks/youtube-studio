@@ -47,3 +47,6 @@ Decisions made while building without David present, and what was observed. Newe
   returned every sentence. Still untested: a real phone, iOS audio.
 - **Sandbox spike merged:** 39 of 39 checks on my rerun; frames identical inside and outside. Corrected one claim: bubblewrap can cap disk use with `--size`. Decision in ADR 0013.
   **For David:** the renderer container needs unprivileged user namespaces on the cluster; untested there.
+- **First-topic research merged (DeepSeek), agrees with Hydrogen's independent note.** I checked the hashing code, table sizes and main benchmark numbers at the source and
+  corrected three mistakes. Qwen's config says "PLE" for a hashed n-gram table; Gemma's PLE is a different mechanism. The labs disagree on the benefit at equal size.
+  A separate Qwen4 fact-check of every claim is queued.
