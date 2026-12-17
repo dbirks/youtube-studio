@@ -25,9 +25,11 @@ from pydantic_ai.usage import RunUsage
 from sqlalchemy import text
 
 from studio.director.agents import (
+    ModelConnectionStalled,
     ModelRepairFailed,
     extract_usage,
     log_and_record_model_failure,
+    read_model_stream,
     run_agent_timed,
 )
 from studio.director.claims import _format_locator, verify_quote_in_sources
@@ -424,16 +426,17 @@ async def run_child_task_agent(
                                 budget_warned = True
                                 _inject_budget_warning(agent_run.ctx.state.message_history, rem)
                             if isinstance(agent.model, OpenAIChatModel):
-                                async with node.stream(agent_run.ctx) as stream:
-                                    async for _ev in stream:
-                                        pass
+                                await read_model_stream(node, agent_run.ctx)
                 res = agent_run.result
                 break
             except Exception as exc:
-                if _is_capacity_429(exc) and attempt < 3 and not deps.notes:
+                again = _is_capacity_429(exc) or (
+                    isinstance(exc, ModelConnectionStalled) and not deps.fetched_sources
+                )
+                if again and attempt < 3 and not deps.notes:
                     delay_s = (5.0 * (attempt + 1)) + random.uniform(0.5, 3.0)
                     logger.warning(
-                        "Rate limit/capacity 429 on %s (%s); retrying in %.1fs (attempt %d/3)",
+                        "Model busy or silent on %s (%s); retrying in %.1fs (attempt %d/3)",
                         step_name,
                         model_name,
                         delay_s,
@@ -452,13 +455,16 @@ async def run_child_task_agent(
             elapsed_s,
         )
         raise
-    except UsageLimitExceeded:
+    except (UsageLimitExceeded, ModelConnectionStalled) as limit_exc:
+        # Either way the task stops here and writes up what it has already read.
+        stalled = isinstance(limit_exc, ModelConnectionStalled)
         elapsed_s = time.monotonic() - t0
         in_tok = int(run_usage.input_tokens or 0)
         out_tok = int(run_usage.output_tokens or 0)
         reqs = int(run_usage.requests or deps.request_limit)
         logger.warning(
-            "Child task reached request limit: step=%s model=%s elapsed=%.2fs in=%d out=%d",
+            "Child task %s: step=%s model=%s elapsed=%.2fs in=%d out=%d",
+            "got no more answer" if stalled else "reached request limit",
             step_name,
             model_name,
             elapsed_s,
@@ -499,12 +505,18 @@ async def run_child_task_agent(
         if deps.notes:
             deps.final_status = "partial"
             deps.final_reason = (
-                "Reached tool-step budget before finishing all sources; kept saved notes."
+                "The model stopped answering before all sources were read; kept saved notes."
+                if stalled
+                else "Reached tool-step budget before finishing all sources; kept saved notes."
             )
             summary = " ".join(f"{n.get('title')}: {n.get('summary')}" for n in deps.notes)
         else:
             deps.final_status = "failed"
-            deps.final_reason = "Reached tool-step budget before recording findings."
+            deps.final_reason = (
+                "The model stopped answering before anything was recorded."
+                if stalled
+                else "Reached tool-step budget before recording findings."
+            )
             summary = deps.final_reason
         return summary, {
             "step": step_name,

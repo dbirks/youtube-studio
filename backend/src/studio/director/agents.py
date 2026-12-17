@@ -131,6 +131,33 @@ async def log_and_record_model_failure(
         )
 
 
+#: A model answer that brings nothing new for this long is given up.
+STREAM_SILENCE_S = 300.0
+
+
+class ModelConnectionStalled(ConnectionError):
+    """The answer stopped in the middle and nothing more came."""
+
+
+async def read_model_stream(node: Any, run_ctx: Any) -> None:
+    """Read one model answer to its end, and never wait for ever.
+
+    Seen on 2026-12-17: the connection was gone while the library still waited for the rest of
+    the answer. Its own time limit did not apply, and the project stayed "researching".
+    """
+    try:
+        async with asyncio.timeout(STREAM_SILENCE_S) as limit:
+            async with node.stream(run_ctx) as stream:
+                async for _ev in stream:
+                    limit.reschedule(asyncio.get_running_loop().time() + STREAM_SILENCE_S)
+    except TimeoutError as exc:
+        if not limit.expired():
+            raise
+        raise ModelConnectionStalled(
+            f"connection error: the model sent nothing for {STREAM_SILENCE_S:.0f} s"
+        ) from exc
+
+
 async def run_agent_execute(
     agent: Agent[Any, Any],
     prompt: str,
@@ -143,9 +170,7 @@ async def run_agent_execute(
         async with agent.iter(prompt, usage=usage, **run_kwargs) as agent_run:
             async for node in agent_run:
                 if Agent.is_model_request_node(node):
-                    async with node.stream(agent_run.ctx) as stream:
-                        async for _ev in stream:
-                            pass
+                    await read_model_stream(node, agent_run.ctx)
         return agent_run.result
     return await agent.run(prompt, usage=usage, **run_kwargs)
 
