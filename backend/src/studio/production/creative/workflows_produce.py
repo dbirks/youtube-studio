@@ -1,17 +1,21 @@
+# ruff: noqa: E501
 """Durable produce workflow: one revision from script to stored ready video.
 
-Stages: script (write + second-reader critique + one rewrite), narrate, time,
-scene code (compile/preview errors with line numbers up to 5 fix rounds, visual
-review up to 4 rounds keeping the best version), one final render, checks,
-store. Every model/render step is a DBOS step with an idempotent checkpoint so
-SIGKILL restarts and retry_revision continue from saved work.
+Stages: script, narrate, time, scene method (three different candidate scenes
+written at once from one example; compile errors sent back at most three times;
+one sheet per candidate with a frame at the middle of every spoken sentence and
+the sentence under it; a vision judge answers per sentence, picks the best and
+writes five changes; the writer makes them and the judge compares old and new
+sheets up to two rounds), one final render, checks, store. Every model/render
+step is a DBOS step with an idempotent checkpoint so SIGKILL restarts and
+retry_revision continue from saved work.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import time
+import os
 import uuid
 from pathlib import Path
 from typing import Any
@@ -22,12 +26,6 @@ from sqlalchemy import text
 from studio.director.db import get_sync_engine
 from studio.director.policy import plain_style
 from studio.production.creative import hooks
-from studio.production.creative.agents import (
-    run_script_agent,
-    run_script_critique,
-    run_script_rewrite,
-)
-from studio.production.creative.claims import ledger_prompt
 from studio.production.creative.common_steps import (
     close_client,
     database_url,
@@ -40,14 +38,15 @@ from studio.production.creative.common_steps import (
     step_mark_failed,
     step_pick_first,
     step_render_final,
-    step_render_preview,
     step_store_revision,
     workdir_for,
 )
 from studio.production.creative.config import (
-    MAX_SCENE_FIX_ROUNDS,
-    MAX_VISUAL_ROUNDS,
     creative_settings,
+    preview_deadline_s,
+    render_poll_interval_s,
+    renderer_spool,
+    script_model_name,
 )
 from studio.production.creative.db import (
     save_creative_artifact,
@@ -55,14 +54,48 @@ from studio.production.creative.db import (
     save_scene_source_artifact,
     transition_revision,
 )
-from studio.production.creative.prompts import build_script_user_prompt
-from studio.production.creative.scene import scene_context_prompt
+from studio.production.creative.scene import (
+    SCENE_COMPILE_FIX_ATTEMPTS,
+    SceneJudge,
+    compose_sheet,
+    during_problems,
+    empty_speech_moments,
+    first_good_lines,
+    layout_fact_lines,
+    measure_width_fill,
+    measured_size_lines,
+    pick_corrected,
+    pick_preferred_scene,
+    sentence_frames,
+    sheet_frames,
+    speech_prompt,
+    spoken_words_not_shown,
+    word_facts_of,
+)
 from studio.production.creative.scene_agents import (
-    run_scene_fix_error,
-    run_scene_fix_review,
-    run_scene_initial,
+    run_plan_critic,
+    run_plan_initial,
+    run_plan_rewrite,
+    run_scene_code_from_plan,
+    run_scene_compile_fix,
+    run_scene_during_fix,
+    run_scene_edit,
+    scene_candidate_angles,
 )
 from studio.production.creative.schemas import ScreenScript
+from studio.production.creative.screen_words import run_screen_words_check
+from studio.production.creative.scripting import (
+    apply_candidate_titles,
+    divide_project,
+    load_candidate_index,
+    load_division,
+    load_owner_words,
+    load_project_angles,
+    load_sibling_videos,
+    marks_comparison,
+    save_division,
+    write_script,
+)
 from studio.production.creative.state import (
     load_checkpoint,
     save_checkpoint,
@@ -71,9 +104,10 @@ from studio.production.creative.state import (
     serialize_timing,
     voice_from_script,
 )
-from studio.production.creative.vision_agents import run_visual_review
+from studio.production.creative.vision_agents import run_scene_judge
 from studio.production.media import narrate
 from studio.production.media.narration import NarrationResult
+from studio.production.media.render import RenderJob, render
 from studio.production.media.script import CheckRow
 from studio.production.media.timing import time as time_stage
 from studio.voice.glossary import load_default_glossary
@@ -86,6 +120,15 @@ def _json(data: Any) -> str:
 def _error_text(exc: BaseException) -> str:
     message = str(exc).strip() or "the stage failed"
     return plain_style(message, max_len=500)
+
+
+def _render_error_text(data: dict[str, Any]) -> str:
+    error = data.get("error") or {}
+    code = error.get("code") or "render_failed"
+    scene_line = error.get("scene_line") or ""
+    message = str(error.get("message") or data.get("state") or "render failed")
+    prefix = f"{code} ({scene_line})" if scene_line else str(code)
+    return f"{prefix}: {message}"
 
 
 def _combine_payload(input_data: dict[str, Any], media_dir: Path) -> dict[str, Any] | None:
@@ -292,32 +335,95 @@ async def step_script_write(
     input_data = start["input"]
     models_cfg = models_config()
     ledger = input_data["claims"]
-    prompt = build_script_user_prompt(
+    owner_words = await asyncio.to_thread(
+        load_owner_words,
+        database_url(),
+        uuid.UUID(input_data["project_id"]),
+        str(input_data.get("project_goal", "")),
+    )
+    candidate_id = input_data.get("candidate_id")
+    project_id = uuid.UUID(input_data["project_id"])
+    sibling_videos = (
+        await asyncio.to_thread(
+            load_sibling_videos,
+            database_url(),
+            project_id,
+            uuid.UUID(str(candidate_id)),
+        )
+        if candidate_id
+        else []
+    )
+    # One video is one idea (11:52): divide the project once, store it, and
+    # give this video its idea and only its facts. A video made alone or later
+    # reads the stored division or makes one for itself.
+    angles = await asyncio.to_thread(load_project_angles, database_url(), project_id)
+    division = await asyncio.to_thread(load_division, database_url(), project_id)
+    if division is None and len(angles) > 1:
+        fact_pairs = [(claim_id, str(claim.get("text", ""))) for claim_id, claim in ledger.items()]
+        plan, _divide_usage = await divide_project(
+            owner_words=owner_words,
+            facts=fact_pairs,
+            angles=angles,
+            models_cfg=models_cfg,
+            model_name=script_model_name(models_cfg),
+        )
+        division = await asyncio.to_thread(
+            save_division, database_url(), project_id, plan.model_dump()
+        )
+    # The division's titles are stored where the app reads a candidate's title.
+    if division:
+        await asyncio.to_thread(apply_candidate_titles, database_url(), project_id, division)
+    idea: str | None = None
+    fact_ids: list[str] | None = None
+    other_ideas: list[str] | None = None
+    other_fact_ids: list[str] | None = None
+    comparison = False
+    if candidate_id and division:
+        index = await asyncio.to_thread(
+            load_candidate_index,
+            database_url(),
+            project_id,
+            uuid.UUID(str(candidate_id)),
+        )
+        items = (division or {}).get("items") or []
+        if index is not None and index < len(items):
+            item = items[index]
+            idea = item.get("idea")
+            fact_ids = item.get("claim_ids") or None
+            # 13:42 point 3: "told elsewhere" are the IDEAS OF THE OTHER ITEMS
+            # OF THE DIVISION (not the old angles), and the writer's "also
+            # true" block leaves out the facts of the other videos.
+            other_ideas = [
+                other["idea"] for i, other in enumerate(items) if i != index and other.get("idea")
+            ]
+            other_fact_ids = [
+                cid
+                for i, other in enumerate(items)
+                if i != index
+                for cid in (other.get("claim_ids") or [])
+            ] or None
+            # 14:15 point 3: when the division maps a comparison question to
+            # this video, the writer's note says how to tell the comparison.
+            comparison = marks_comparison((division or {}).get("questions") or [], index)
+    written = await write_script(
         title=input_data["project_title"],
         goal=input_data["project_goal"],
         mental_object=input_data["mental_object"],
         treatment=input_data["treatment"],
-        ledger_text=ledger_prompt(ledger),
+        ledger=ledger,
+        models_cfg=models_cfg,
+        owner_words=owner_words,
+        sibling_videos=None if idea else sibling_videos,
+        idea=idea,
+        fact_ids=fact_ids,
+        other_ideas=other_ideas,
+        other_fact_ids=other_fact_ids,
+        comparison=comparison,
     )
-    usage: list[dict[str, Any]] = []
-    screen, write_usage = await run_script_agent(prompt, ledger, models_cfg)
-    usage.append(write_usage.model_dump())
-    critique, crit_usage = await run_script_critique(screen, models_cfg)
-    usage.append(crit_usage.model_dump())
-    context_prompt = build_script_user_prompt(
-        title=input_data["project_title"],
-        goal=input_data["project_goal"],
-        mental_object=input_data["mental_object"],
-        treatment=input_data["treatment"],
-        ledger_text=ledger_prompt(ledger),
-    )
-    rewritten, rew_usage = await run_script_rewrite(
-        screen, critique, context_prompt, ledger, models_cfg
-    )
-    usage.append(rew_usage.model_dump())
+    usage: list[dict[str, Any]] = written["usages"]
     payload = {
-        "screen": rewritten.model_dump(mode="json"),
-        "critique": critique.model_dump(),
+        "screen": written["screen"],
+        "critique": written["critique"],
         "usages": usage,
     }
     save_checkpoint(workdir, "script", payload)
@@ -466,168 +572,743 @@ async def step_scene_existing_best(revision_id_str: str) -> str:
     return _json(cached) if cached is not None else "null"
 
 
-@DBOS.step(name="creative.scene.initial", preemptible=True)
-async def step_scene_initial(
-    revision_id_str: str,
-    start_json: str,
-    timing_json: str,
-    script_out_json: str,
-) -> str:
-    workdir = workdir_for(revision_id_str)
-    cached = load_checkpoint(workdir, "scene_initial")
+def _screen_json(script_out_json: str) -> str:
+    return _json(json.loads(script_out_json)["screen"])
+
+
+async def _scene_plan(
+    workdir: Path, line_key: str, start_json: str, timing_json: str, script_out_json: str
+) -> dict[str, Any]:
+    name = f"scene_line_{line_key}_plan"
+    cached = load_checkpoint(workdir, name)
     if cached is not None:
-        return _json(cached)
-    hooks.record_marker("produce.scene_initial", {"revision_id": revision_id_str})
-    hooks.maybe_pause("produce.scene_initial")
+        return cached
+    hooks.record_marker("produce.scene_plan", {"line": line_key})
+    hooks.maybe_pause("produce.scene_plan")
     start = json.loads(start_json)
-    if start.get("combine"):
-        code = str(start["combine"]["scene_code"])
-        payload = {
-            "code": code,
-            "usage": {
-                "step": "combine",
-                "model": "visuals",
-                "requests": 0,
-                "input_tokens": 0,
-                "output_tokens": 0,
-            },
-        }
-        save_checkpoint(workdir, "scene_initial", payload)
-        return _json(payload)
     input_data = start["input"]
     timing = json.loads(timing_json)
     screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
-    context = scene_context_prompt(
-        timing=timing,
-        screen=screen,
-        treatment=input_data["treatment"],
-        mental_object=input_data["mental_object"],
-        title=input_data["candidate_title"],
+    angles = scene_candidate_angles(input_data["treatment"], 4)
+    index = int(line_key[4:]) - 1
+    angle = angles[index % len(angles)]
+    plan, usage = await run_plan_initial(
+        speech=speech_prompt(timing, screen), angle=angle, models_cfg=models_config()
     )
-    code, usage = await run_scene_initial(context, models_config())
+    payload = {
+        "line": line_key,
+        "key": str(index),
+        "angle": angle,
+        "plan": plan,
+        "usage": usage.model_dump(),
+    }
+    save_checkpoint(workdir, name, payload)
+    return payload
+
+
+async def _scene_critic(workdir: Path, line_key: str, initial_plan: str) -> dict[str, Any]:
+    name = f"scene_line_{line_key}_critic"
+    cached = load_checkpoint(workdir, name)
+    if cached is not None:
+        return cached
+    hooks.record_marker("produce.scene_critic", {"line": line_key})
+    hooks.maybe_pause("produce.scene_critic")
+    critic, usage = await run_plan_critic(plan=initial_plan, models_cfg=models_config())
+    payload = {"line": line_key, "critic": critic, "usage": usage.model_dump()}
+    save_checkpoint(workdir, name, payload)
+    return payload
+
+
+async def _scene_rewrite(
+    workdir: Path,
+    line_key: str,
+    start_json: str,
+    timing_json: str,
+    script_out_json: str,
+    initial_plan: str,
+    critic: str,
+) -> dict[str, Any]:
+    name = f"scene_line_{line_key}_rewrite"
+    cached = load_checkpoint(workdir, name)
+    if cached is not None:
+        return cached
+    hooks.record_marker("produce.scene_rewrite", {"line": line_key})
+    hooks.maybe_pause("produce.scene_rewrite")
+    timing = json.loads(timing_json)
+    screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
+    meta = load_checkpoint(workdir, f"scene_line_{line_key}_plan") or {}
+    angle = str(meta.get("angle") or f"angle {line_key}")
+    plan, usage = await run_plan_rewrite(
+        speech=speech_prompt(timing, screen),
+        angle=angle,
+        initial_plan=initial_plan,
+        critic=critic,
+        models_cfg=models_config(),
+    )
+    payload = {"line": line_key, "plan": plan, "usage": usage.model_dump()}
+    save_checkpoint(workdir, name, payload)
+    return payload
+
+
+async def _scene_code(
+    workdir: Path, line_key: str, start_json: str, timing_json: str, script_out_json: str, plan: str
+) -> dict[str, Any]:
+    name = f"scene_line_{line_key}_code"
+    cached = load_checkpoint(workdir, name)
+    if cached is not None:
+        return cached
+    hooks.record_marker("produce.scene_code", {"line": line_key})
+    hooks.maybe_pause("produce.scene_code")
+    timing = json.loads(timing_json)
+    screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
+    meta = load_checkpoint(workdir, f"scene_line_{line_key}_plan") or {}
+    angle = str(meta.get("angle") or f"angle {line_key}")
+    code, usage = await run_scene_code_from_plan(
+        speech=speech_prompt(timing, screen), angle=angle, plan=plan, models_cfg=models_config()
+    )
+    payload = {
+        "line": line_key,
+        "angle": angle,
+        "plan": plan,
+        "code": code,
+        "usage": usage.model_dump(),
+    }
+    save_checkpoint(workdir, name, payload)
+    return payload
+
+
+async def _scene_during_fix(
+    workdir: Path,
+    name: str,
+    timing_json: str,
+    script_out_json: str,
+    code: str,
+    missing: list[str],
+    plan: str,
+) -> dict[str, Any]:
+    cached = load_checkpoint(workdir, name)
+    if cached is not None:
+        return cached
+    hooks.record_marker("produce.scene_during_fix", {"name": name})
+    hooks.maybe_pause("produce.scene_during_fix")
+    timing = json.loads(timing_json)
+    screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
+    code, usage = await run_scene_during_fix(
+        scene_ts=code,
+        missing=missing,
+        plan=plan,
+        speech=speech_prompt(timing, screen),
+        models_cfg=models_config(),
+    )
     payload = {"code": code, "usage": usage.model_dump()}
-    save_checkpoint(workdir, "scene_initial", payload)
-    return _json(payload)
+    save_checkpoint(workdir, name, payload)
+    return payload
 
 
-@DBOS.step(name="creative.scene.fix_error", preemptible=True)
-async def step_scene_fix_error_step(
-    revision_id_str: str,
-    start_json: str,
-    timing_json: str,
-    script_out_json: str,
-    scene_code: str,
-    error_text: str,
-    fix_index: int,
-) -> str:
-    workdir = workdir_for(revision_id_str)
-    checkpoint_name = f"scene_fix_error_{fix_index}"
-    cached = load_checkpoint(workdir, checkpoint_name)
+async def _scene_compile_fix(
+    workdir: Path, name: str, timing_json: str, script_out_json: str, code: str, error_text: str
+) -> dict[str, Any]:
+    cached = load_checkpoint(workdir, name)
     if cached is not None:
-        return _json(cached)
-    hooks.record_marker("produce.scene_fix_error", {"index": fix_index})
-    hooks.maybe_pause("produce.scene_fix_error")
-    start = json.loads(start_json)
-    input_data = start["input"]
+        return cached
+    hooks.record_marker("produce.scene_compile_fix", {"name": name})
+    hooks.maybe_pause("produce.scene_compile_fix")
     timing = json.loads(timing_json)
     screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
-    context = scene_context_prompt(
-        timing=timing,
-        screen=screen,
-        treatment=input_data["treatment"],
-        mental_object=input_data["mental_object"],
-        title=input_data["candidate_title"],
-    )
-    code, usage = await run_scene_fix_error(
-        scene_ts=scene_code,
+    code, usage = await run_scene_compile_fix(
+        scene_ts=code,
         error_text=error_text,
-        context_prompt=context,
+        speech=speech_prompt(timing, screen),
         models_cfg=models_config(),
     )
     payload = {"code": code, "usage": usage.model_dump()}
-    save_checkpoint(workdir, checkpoint_name, payload)
-    return _json(payload)
+    save_checkpoint(workdir, name, payload)
+    return payload
 
 
-@DBOS.step(name="creative.scene.fix_review", preemptible=True)
-async def step_scene_fix_review_step(
+async def _scene_screen_words(
+    workdir: Path, name: str, report: dict[str, Any], sentences: list[dict[str, Any]]
+) -> dict[str, Any]:
+    cached = load_checkpoint(workdir, name)
+    if cached is not None:
+        return cached
+    hooks.record_marker("produce.screen_words", {"name": name})
+    hooks.maybe_pause("produce.screen_words")
+    try:
+        lines, usages = await run_screen_words_check(
+            report, sentences, models_cfg=models_config(), model=script_model_name(models_config())
+        )
+        payload = {"lines": lines, "usages": [usage.model_dump() for usage in usages]}
+    except Exception as exc:  # noqa: BLE001
+        print(f"[screen words] check failed for {name}: {str(exc)[:200]}", flush=True)
+        payload = {"lines": [], "usages": []}
+    save_checkpoint(workdir, name, payload)
+    return payload
+
+
+async def _scene_preview(
+    workdir: Path, name: str, timing_json: str, script_out_json: str, code: str
+) -> dict[str, Any]:
+    cached = load_checkpoint(workdir, name)
+    if cached is not None:
+        return cached
+    hooks.record_marker("produce.preview", {"name": name})
+    hooks.maybe_pause("produce.preview")
+    timing = json.loads(timing_json)
+    screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
+    job = job_from_timing(timing, screen)
+    outcome = await render(
+        job,
+        "preview",
+        scene_code=code,
+        narration_path=timing["narration_path"],
+        spool=renderer_spool(),
+        deadline_s=preview_deadline_s(),
+        poll_interval_s=render_poll_interval_s(),
+    )
+    result = outcome.result
+    frames: list[dict[str, Any]] = []
+    for rel, at_ms in zip(result.outputs.get("frames") or [], job.frames_ms or [], strict=False):
+        frames.append(
+            {"rel": str(rel), "at_ms": int(at_ms), "full_path": str(outcome.out_dir / str(rel))}
+        )
+    data = {
+        "state": result.state,
+        "error": result.error,
+        "layout_problems": result.layout_problems,
+        "layout_summary": result.layout_summary,
+        "out_dir": str(outcome.out_dir),
+        "preview_frames": frames,
+    }
+    report_path = outcome.out_dir / "report.json"
+    data["report"] = json.loads(report_path.read_text()) if report_path.is_file() else {}
+    save_checkpoint(workdir, name, data)
+    return data
+
+
+def job_from_timing(timing: dict[str, Any], screen: ScreenScript) -> RenderJob:
+    from studio.production.creative.scene import build_render_job
+
+    return build_render_job(timing, screen, mode="preview")
+
+
+async def _scene_judge(workdir: Path, name: str, sheets: list[dict[str, Any]]) -> dict[str, Any]:
+    cached = load_checkpoint(workdir, name)
+    if cached is not None:
+        return cached
+    hooks.record_marker("produce.scene_judge", {"name": name})
+    hooks.maybe_pause("produce.scene_judge")
+    judgement, usage = await run_scene_judge(sheets, models_config())
+    payload = {"judgement": judgement.model_dump(), "usage": usage.model_dump()}
+    save_checkpoint(workdir, name, payload)
+    return payload
+
+
+async def _scene_edit(
+    workdir: Path,
+    name: str,
+    timing_json: str,
+    script_out_json: str,
+    scene_code: str,
+    plan: str,
+    misses: list[dict[str, Any]],
+    word_facts: list[str],
+    silence_facts: list[str],
+    during: list[str],
+    layout: list[str],
+    size: list[str],
+) -> dict[str, Any]:
+    cached = load_checkpoint(workdir, name)
+    if cached is not None:
+        return cached
+    hooks.record_marker("produce.scene_edit", {"name": name})
+    hooks.maybe_pause("produce.scene_edit")
+    timing = json.loads(timing_json)
+    screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
+    code, usage = await run_scene_edit(
+        scene_ts=scene_code,
+        plan=plan,
+        misses=misses,
+        word_facts=word_facts,
+        silence_facts=silence_facts,
+        during_problems=during,
+        sentences=sentence_frames(timing, screen),
+        layout_facts=layout,
+        size_facts=size,
+        speech=speech_prompt(timing, screen),
+        models_cfg=models_config(),
+    )
+    payload = {"code": code, "usage": usage.model_dump()}
+    save_checkpoint(workdir, name, payload)
+    return payload
+
+
+async def _preview_and_sheet(
+    *,
+    revision_id_str: str,
+    workdir: Path,
+    timing_json: str,
+    script_out_json: str,
+    screen_json: str,
+    key: str,
+    code: str,
+    sheet_dir: Path,
+) -> dict[str, Any]:
+    preview = await _scene_preview(workdir, key, timing_json, script_out_json, code)
+    if preview.get("state") != "done":
+        return {"valid": False, "preview": preview}
+    timing = json.loads(timing_json)
+    screen = ScreenScript.model_validate(json.loads(screen_json))
+    frames_meta = sheet_frames(timing, screen)
+    by_at = {
+        int(frame["at_ms"]): Path(str(frame["full_path"]))
+        for frame in preview.get("preview_frames") or []
+    }
+    entries: list[dict[str, Any]] = []
+    for item in frames_meta:
+        at_ms = int(item["at_ms"])
+        path = by_at.get(at_ms)
+        if path is None and by_at:
+            nearest = min(by_at, key=lambda value: abs(value - at_ms))
+            path = by_at[nearest]
+        if path is None:
+            continue
+        entries.append({**item, "path": str(path)})
+    if not entries:
+        raise RuntimeError(f"preview for {key} returned no sentence frames")
+    sheet_path = sheet_dir / f"{key}.png"
+    await asyncio.to_thread(compose_sheet, entries, sheet_path)
+    measured = await asyncio.to_thread(measure_width_fill, entries)
+    report = preview.get("report") or {}
+    return {
+        "valid": True,
+        "preview": preview,
+        "report": report,
+        "sheet_path": str(sheet_path),
+        "sentences": sentence_frames(timing, screen),
+        "sheet_entries": entries,
+        "measured": measured,
+        "silence_facts": empty_speech_moments(entries, measured, timing),
+        "layout_facts": layout_fact_lines(preview),
+        "size_facts": measured_size_lines(measured),
+    }
+
+
+async def _compile_candidate_preview(
+    *,
+    revision_id_str: str,
+    workdir: Path,
+    timing_json: str,
+    script_out_json: str,
+    candidate_key: str,
+    code: str,
+    plan: str,
+    sheet_dir: Path,
+    usages: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compile/preview a scene; compile and during repairs are bounded, never stops."""
+    screen_json = _screen_json(script_out_json)
+    screen = ScreenScript.model_validate(json.loads(screen_json))
+    timing = json.loads(timing_json)
+    screen_texts = [line.text for line in screen.lines]
+    fixes = 0
+    during_fixes = 0
+    during_report = during_problems(code, plan)
+    while during_report and during_fixes < 2:
+        during_fixes += 1
+        fixed = await _scene_during_fix(
+            workdir,
+            f"scene_during_fix_{candidate_key}_{during_fixes}",
+            timing_json,
+            script_out_json,
+            code,
+            during_report,
+            plan,
+        )
+        usages.append(fixed["usage"])
+        code = str(fixed["code"])
+        during_report = during_problems(code, plan)
+    screen_json = _screen_json(script_out_json)
+    fixes = 0
+    while True:
+        outcome = await _preview_and_sheet(
+            revision_id_str=revision_id_str,
+            workdir=workdir,
+            timing_json=timing_json,
+            script_out_json=script_out_json,
+            screen_json=screen_json,
+            key=f"{candidate_key}_try{fixes}",
+            code=code,
+            sheet_dir=sheet_dir,
+        )
+        if outcome["valid"]:
+            sentences = sentence_frames(timing, screen)
+            words_out = await _scene_screen_words(
+                workdir,
+                f"scene_screen_words_{candidate_key}_try{fixes}",
+                outcome.get("report") or {},
+                sentences,
+            )
+            usages.extend(words_out.get("usages") or [])
+            word_facts = spoken_words_not_shown(code, screen_texts) + list(
+                words_out.get("lines") or []
+            )
+            return {
+                **outcome,
+                "code": code,
+                "compile_fix_count": fixes,
+                "during_problems": during_report,
+                "word_facts": word_facts,
+            }
+        error_text = _render_error_text(outcome["preview"])
+        if fixes >= SCENE_COMPILE_FIX_ATTEMPTS:
+            return {
+                "valid": False,
+                "preview": outcome["preview"],
+                "error": (
+                    f"still fails after {SCENE_COMPILE_FIX_ATTEMPTS} compile fixes: {error_text}"
+                ),
+                "compile_fix_count": fixes,
+                "during_problems": during_report,
+                "word_facts": [],
+            }
+        fixes += 1
+        fixed = await _scene_compile_fix(
+            workdir,
+            f"scene_compile_fix_{candidate_key}_{fixes}",
+            timing_json,
+            script_out_json,
+            code,
+            error_text,
+        )
+        usages.append(fixed["usage"])
+        code = str(fixed["code"])
+
+
+def _judge_sheets(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": str(record["id"]),
+            "path": str(record["sheet_path"]),
+            "sentences": [
+                {"line_id": str(item["line_id"]), "text": str(item["text"])}
+                for item in record["sentences"]
+            ],
+        }
+        for record in records
+    ]
+
+
+async def _run_sheet_judge(
+    revision_id_str: str,
+    judge_key: str,
+    records: list[dict[str, Any]],
+    usages: list[dict[str, Any]],
+) -> SceneJudge:
+    payload = await _scene_judge(
+        workdir_for(revision_id_str), f"scene_judge_{judge_key}", _judge_sheets(records)
+    )
+    usages.append(payload["usage"])
+    return SceneJudge.model_validate(payload["judgement"])
+
+
+def _findings_from_judgement(judgement: SceneJudge, record: dict[str, Any]) -> list[dict[str, Any]]:
+    at_by_line = {str(item["line_id"]): int(item["at_ms"]) for item in record["sentences"]}
+    return [
+        {
+            "line_id": item.line_id,
+            "at_ms": at_by_line.get(item.line_id, 0),
+            "severity": "low",
+            "kind": "other",
+            "problem": item.why,
+            "concrete_change": "fix this sentence so the picture shows what it says",
+        }
+        for item in judgement.misses
+    ]
+
+
+def _make_best(
+    record: dict[str, Any],
+    judgement: SceneJudge,
+    sheet_paths: list[str],
+) -> dict[str, Any]:
+    preview = record["preview"].get("layout_summary") or {}
+    return {
+        "code": str(record["code"]),
+        "candidate": int(record["candidate"]),
+        "plan_id": str(record.get("plan_id", "")),
+        "plan": str(record.get("plan", "")),
+        "angle": str(record.get("angle", "")),
+        "judge": judgement.model_dump(),
+        "findings": _findings_from_judgement(judgement, record),
+        "silence_facts": list(record.get("silence_facts") or []),
+        "sheet_path": str(record["sheet_path"]),
+        "sheet_paths": sheet_paths,
+        "sentences": record["sentences"],
+        "measured": record["measured"],
+        "during_problems": list(record.get("during_problems") or []),
+        "word_facts": list(record.get("word_facts") or []),
+        "layout_facts": record["layout_facts"],
+        "size_facts": record["size_facts"],
+        "layout_problems": list(record["preview"].get("layout_problems") or []),
+        "layout_summary": preview,
+        "preview_out_dir": str(record["preview"].get("out_dir") or ""),
+    }
+
+
+async def _build_scene_method(
+    *,
     revision_id_str: str,
     start_json: str,
     timing_json: str,
     script_out_json: str,
-    scene_code: str,
-    findings_json: str,
-    layout_json: str,
-    round_index: int,
-) -> str:
+    usages: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Four independent plan/critic/rewrite/code/preview lines; judge; one correction."""
     workdir = workdir_for(revision_id_str)
-    checkpoint_name = f"scene_fix_review_{round_index}"
-    cached = load_checkpoint(workdir, checkpoint_name)
-    if cached is not None:
-        return _json(cached)
-    hooks.record_marker("produce.scene_fix_review", {"round": round_index})
-    hooks.maybe_pause("produce.scene_fix_review")
+    sheet_dir = workdir / "sheets"
+    sheet_dir.mkdir(parents=True, exist_ok=True)
     start = json.loads(start_json)
-    input_data = start["input"]
-    timing = json.loads(timing_json)
-    screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
-    context = scene_context_prompt(
-        timing=timing,
-        screen=screen,
-        treatment=input_data["treatment"],
-        mental_object=input_data["mental_object"],
-        title=input_data["candidate_title"],
-    )
-    code, usage = await run_scene_fix_review(
-        scene_ts=scene_code,
-        findings_json=findings_json,
-        layout_problems_json=layout_json,
-        context_prompt=context,
-        models_cfg=models_config(),
-    )
-    payload = {"code": code, "usage": usage.model_dump()}
-    save_checkpoint(workdir, checkpoint_name, payload)
-    return _json(payload)
-
-
-@DBOS.step(name="creative.scene.review", preemptible=True)
-async def step_visual_review_step(
-    revision_id_str: str,
-    timing_json: str,
-    script_out_json: str,
-    preview_json: str,
-) -> str:
-    hooks.record_marker("produce.visual_review", {"revision_id": revision_id_str})
-    hooks.maybe_pause("produce.visual_review")
-    timing = json.loads(timing_json)
-    screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
-    preview = json.loads(preview_json)
-    entries: list[dict[str, Any]] = []
-    for frame in preview.get("preview_frames") or []:
-        full_path = Path(frame["full_path"])
-        filename = full_path.name
-        at_ms = int(frame["at_ms"])
-        from studio.production.creative.scene import spoken_line_at
-
-        entries.append(
-            {
-                "filename": filename,
-                "at_ms": at_ms,
-                "full_path": str(full_path),
-                "phone_path": str(full_path.parent / "phone" / filename),
-                "spoken_line": spoken_line_at(timing, screen, at_ms),
-                "scene_title": next(
-                    (
-                        str(scene["title"])
-                        for scene in timing["scenes"]
-                        if int(scene["start_ms"]) <= at_ms < int(scene["end_ms"])
-                    ),
-                    "",
-                ),
-            }
+    attempts: list[dict[str, Any]] = []
+    if start.get("combine") is not None:
+        code = str(start["combine"].get("scene_code") or "")
+        record = {
+            "id": "1",
+            "candidate": 1,
+            "line": "combine",
+            "angle": "combined",
+            "plan": "",
+            "code": code,
+        }
+        compiled = await _compile_candidate_preview(
+            revision_id_str=revision_id_str,
+            workdir=workdir,
+            timing_json=timing_json,
+            script_out_json=script_out_json,
+            candidate_key="combine",
+            code=code,
+            plan="",
+            sheet_dir=sheet_dir,
+            usages=usages,
         )
-    review, usage = await run_visual_review(entries, models_config())
-    return _json({"review": review.model_dump(), "usage": usage.model_dump()})
+        if not compiled.get("valid"):
+            raise RuntimeError("Combined parent scene failed: " + str(compiled.get("error")))
+        records = [{**record, **compiled}]
+        attempts.append({"candidate": 1, "valid": True})
+    else:
+
+        async def one_line(index: int) -> dict[str, Any]:
+            line_key = f"line{index}"
+            try:
+                plan_payload = await _scene_plan(
+                    workdir, line_key, start_json, timing_json, script_out_json
+                )
+                usages.append(plan_payload["usage"])
+                critic_payload = await _scene_critic(workdir, line_key, plan_payload["plan"])
+                usages.append(critic_payload["usage"])
+                rewrite_payload = await _scene_rewrite(
+                    workdir,
+                    line_key,
+                    start_json,
+                    timing_json,
+                    script_out_json,
+                    plan_payload["plan"],
+                    critic_payload["critic"],
+                )
+                usages.append(rewrite_payload["usage"])
+                code_payload = await _scene_code(
+                    workdir,
+                    line_key,
+                    start_json,
+                    timing_json,
+                    script_out_json,
+                    rewrite_payload["plan"],
+                )
+                usages.append(code_payload["usage"])
+            except Exception as exc:  # noqa: BLE001 - a failed line drops out
+                return {"candidate": index, "valid": False, "error": str(exc)[:400]}
+            compiled = await _compile_candidate_preview(
+                revision_id_str=revision_id_str,
+                workdir=workdir,
+                timing_json=timing_json,
+                script_out_json=script_out_json,
+                candidate_key=line_key,
+                code=str(code_payload["code"]),
+                plan=str(code_payload["plan"]),
+                sheet_dir=sheet_dir,
+                usages=usages,
+            )
+            if not compiled.get("valid"):
+                return {
+                    "candidate": index,
+                    "valid": False,
+                    "compile_fix_count": compiled.get("compile_fix_count"),
+                    "error": compiled.get("error"),
+                }
+            return {
+                "candidate": index,
+                "valid": True,
+                "compile_fix_count": compiled.get("compile_fix_count"),
+                "line": line_key,
+                **code_payload,
+                **compiled,
+            }
+
+        stopped = list((load_checkpoint(workdir, "scene_lines_stopped") or {}).get("stopped") or [])
+        items = [
+            (f"line{index}", one_line(index))
+            for index in range(1, 5)
+            if f"line{index}" not in stopped
+        ]
+
+        def record_stopped(remaining: list[str]) -> None:
+            save_checkpoint(
+                workdir, "scene_lines_stopped", {"stopped": sorted(set(stopped) | set(remaining))}
+            )
+
+        results = await first_good_lines(
+            items,
+            needed=2,
+            grace_s=float(os.environ.get("STUDIO_CREATIVE_LINE_GRACE_S", "90")),
+            on_stop=record_stopped,
+        )
+        records = [
+            {
+                "id": str(result["candidate"]),
+                "angle": result["angle"],
+                "plan": result["plan"],
+                "code": result["code"],
+                **result,
+            }
+            for result in results
+            if result.get("valid")
+        ]
+        attempts = [
+            {
+                "candidate": result["candidate"],
+                "valid": bool(result.get("valid")),
+                "compile_fix_count": result.get("compile_fix_count"),
+                "layout_problem_count": None,
+                "error": result.get("error"),
+            }
+            for result in results
+        ]
+        if not records:
+            details = "; ".join(
+                f"line {item['candidate']}: {item.get('error')}" for item in attempts
+            )
+            raise RuntimeError(f"No scene line compiled: {details[:900]}")
+
+    judgement = await _run_sheet_judge(revision_id_str, "initial", records, usages)
+    chosen = next(item for item in records if item["id"] == judgement.best)
+    chosen = pick_preferred_scene(chosen, records)
+    best = _make_best(chosen, judgement, [chosen["sheet_path"]])
+    best["line"] = chosen.get("line", "")
+    rounds: list[dict[str, Any]] = []
+    misses = [item.model_dump() for item in judgement.misses]
+    word_facts = word_facts_of(best)
+    silence_facts = list(best.get("silence_facts") or [])
+    during = list(best.get("during_problems") or [])
+    if misses or word_facts or silence_facts or during:
+        edited = await _scene_edit(
+            workdir,
+            "scene_edit_correction1",
+            timing_json,
+            script_out_json,
+            str(best["code"]),
+            str(best["plan"]),
+            misses,
+            word_facts,
+            silence_facts,
+            during,
+            list(best["layout_facts"]),
+            list(best["size_facts"]),
+        )
+        usages.append(edited["usage"])
+        compiled = await _compile_candidate_preview(
+            revision_id_str=revision_id_str,
+            workdir=workdir,
+            timing_json=timing_json,
+            script_out_json=script_out_json,
+            candidate_key="correction1",
+            code=str(edited["code"]),
+            plan=str(best["plan"]),
+            sheet_dir=sheet_dir,
+            usages=usages,
+        )
+        if not compiled.get("valid"):
+            rounds.append(
+                {
+                    "round": 1,
+                    "kept": "old",
+                    "reason": compiled.get("error") or "the correction did not compile",
+                }
+            )
+        else:
+            old_record = {
+                "id": "old",
+                "candidate": best["candidate"],
+                "sheet_path": best["sheet_path"],
+                "sentences": best["sentences"],
+                "measured": best["measured"],
+                "layout_facts": best["layout_facts"],
+                "size_facts": best["size_facts"],
+                "preview": {
+                    "state": "done",
+                    "layout_problems": best["layout_problems"],
+                    "layout_summary": best["layout_summary"],
+                },
+            }
+            new_record = {
+                "id": "new",
+                "candidate": best["candidate"],
+                "plan_id": best["plan_id"],
+                "plan": best["plan"],
+                "angle": best["angle"],
+                **compiled,
+            }
+            compare = await _run_sheet_judge(
+                revision_id_str, "correction_compare", [old_record, new_record], usages
+            )
+            picked_new = pick_corrected(compare.best == "new", old_record, new_record)
+            if picked_new:
+                best = _make_best(new_record, compare, [new_record["sheet_path"]])
+                best["line"] = chosen.get("line", "")
+                kept = "new"
+            else:
+                kept = "old"
+            rounds.append(
+                {
+                    "round": 1,
+                    "kept": kept,
+                    "misses": len(compare.misses),
+                    "layout_problem_count": len(compiled["preview"].get("layout_problems") or []),
+                }
+            )
+    best["rounds"] = rounds
+    best["attempts"] = attempts
+    return best
+
+
+@DBOS.step(name="creative.scene.build", preemptible=True)
+async def step_build_scene(
+    revision_id_str: str, start_json: str, timing_json: str, script_out_json: str
+) -> str:
+    """The whole scene in one durable step, so that Stop ends it at once.
+
+    Its parts run at the same time, which DBOS cannot replay as single steps. Every model call and
+    preview is saved in the work folder instead: after a crash the step starts again and goes on
+    from those.
+    """
+    usages: list[dict[str, Any]] = []
+    best = await _build_scene_method(
+        revision_id_str=revision_id_str,
+        start_json=start_json,
+        timing_json=timing_json,
+        script_out_json=script_out_json,
+        usages=usages,
+    )
+    return _json({"best": best, "usages": usages})
 
 
 @DBOS.step(name="creative.scene.save_best", preemptible=True)
@@ -650,8 +1331,17 @@ async def step_scene_save_best(
         scene_ts=str(best["code"]),
         extra={
             "findings": best.get("findings") or [],
+            "judge": best.get("judge"),
+            "plan": best.get("plan", ""),
+            "plan_id": best.get("plan_id", ""),
+            "word_facts": best.get("word_facts") or [],
+            "sheets": best.get("sheet_paths") or [],
             "attempts": best.get("attempts") or [],
-            "visual_review_rounds": best.get("visual_rounds", 0),
+            "rounds": best.get("rounds") or [],
+            "visual_review_rounds": len(best.get("rounds") or []),
+            "candidate_attempts": best.get("candidate_attempts") or [],
+            "composition_problems": best.get("layout_problems") or [],
+            "measured_size": best.get("size_facts") or [],
         },
     )
     await asyncio.to_thread(
@@ -665,65 +1355,44 @@ async def step_scene_save_best(
     return _json(best)
 
 
-_SEVERITY_WEIGHT = {"high": 5.0, "medium": 2.0, "low": 0.5}
-
-
-def _unique_layout_problems(problems: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    unique: list[dict[str, Any]] = []
-    seen: set[tuple[str, str, str]] = set()
-    for problem in problems:
-        message = str(problem.get("message", ""))
-        head = message.split("{")[0].strip()
-        key = (
-            str(problem.get("code", "")),
-            str(problem.get("item", "")),
-            head,
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        unique.append(problem)
-    return unique
-
-
-def _visual_score(findings: list[dict[str, Any]], layout_problems: list[dict[str, Any]]) -> float:
-    score = sum(_SEVERITY_WEIGHT.get(str(item.get("severity")), 1.0) for item in findings)
-    score += 2.0 * len(_unique_layout_problems(layout_problems))
-    return score
-
-
-def _render_error_text(data: dict[str, Any]) -> str:
-    error = data.get("error") or {}
-    code = error.get("code") or "render_failed"
-    scene_line = error.get("scene_line") or ""
-    message = str(error.get("message") or data.get("state") or "render failed")
-    prefix = f"{code} ({scene_line})" if scene_line else str(code)
-    return f"{prefix}: {message}"
-
-
-def _at_clock(ms: int) -> str:
-    return f"{ms // 60000}:{(ms // 1000) % 60:02d}"
-
-
-def _visual_warning_check(findings: list[dict[str, Any]]) -> dict[str, Any]:
+def _scene_judge_warning_check(best: dict[str, Any]) -> dict[str, Any]:
+    findings = list(best.get("findings") or [])
     if not findings:
         return {
-            "code": "visual_review",
-            "label": "Visual review warnings",
+            "code": "scene_sheets",
+            "label": "Scene sheet judge",
             "status": "pass",
-            "detail": "No remaining visual review findings.",
+            "detail": "Every sentence on the best scene sheet showed what was said.",
         }
     parts = [
-        f"At {_at_clock(int(item['at_ms']))}: {item['problem']} (change: {item['concrete_change']})"
+        f"at {int(item.get('at_ms', 0)) // 1000} s line {item.get('line_id', '')}: "
+        f"{item.get('problem', '')}"
         for item in findings[:10]
     ]
     if len(findings) > 10:
         parts.append(f"and {len(findings) - 10} more")
     return {
-        "code": "visual_review",
-        "label": "Visual review warnings",
+        "code": "scene_sheets",
+        "label": "Scene sheet judge",
         "status": "warn",
-        "detail": f"{len(findings)} remaining finding(s): " + "; ".join(parts),
+        "detail": f"{len(findings)} remaining sentence warning(s): " + "; ".join(parts)[:500],
+    }
+
+
+def _word_warning_check(best: dict[str, Any]) -> dict[str, Any]:
+    facts = list(best.get("word_facts") or [])
+    if not facts:
+        return {
+            "code": "scene_words",
+            "label": "Words on screen",
+            "status": "pass",
+            "detail": "No sentence was flagged for wrong words on screen.",
+        }
+    return {
+        "code": "scene_words",
+        "label": "Words on screen",
+        "status": "warn",
+        "detail": "; ".join(facts)[:800],
     }
 
 
@@ -768,128 +1437,80 @@ async def _drive_produce(
     timing = json.loads(timing_json)
     screen_json = _json(json.loads(script_out_json)["screen"])
     scene_usages: list[dict[str, Any]] = []
-    pictures_started = time.monotonic()
+    project_id_str = str(start_data["input"]["project_id"])
     cached_best = json.loads(await step_scene_existing_best(revision_id_str))
+    final_json = ""
+    final_data: dict[str, Any] = {}
+    sanity_json = ""
+    sanity: dict[str, Any] = {}
+    best: dict[str, Any] = {}
+    best_code = ""
     if cached_best is not None:
-        best = cached_best
-    else:
-        initial = json.loads(
-            await step_scene_initial(revision_id_str, start_json, timing_json, script_out_json)
+        best = json.loads(
+            await step_scene_save_best(revision_id_str, start_json, _json(cached_best))
         )
-        scene_usages.append(initial["usage"])
-        code = str(initial["code"])
-        compile_fixes = 0
-        visual_rounds = 0
-        best: dict[str, Any] | None = None
-        best_score = float("inf")
-        attempts: list[dict[str, Any]] = []
-        while True:
-            preview_json = await step_render_preview(
-                revision_id_str,
-                timing_json,
-                screen_json,
-                code,
-                "produce.preview",
-            )
-            preview = json.loads(preview_json)
-            if preview["state"] != "done":
-                error_text = _render_error_text(preview)
-                if compile_fixes >= MAX_SCENE_FIX_ROUNDS:
-                    raise RuntimeError(
-                        f"The scene still fails after {MAX_SCENE_FIX_ROUNDS} error-fix "
-                        f"rounds: {error_text}"
-                    )
-                compile_fixes += 1
-                fixed = json.loads(
-                    await step_scene_fix_error_step(
-                        revision_id_str,
-                        start_json,
-                        timing_json,
-                        script_out_json,
-                        code,
-                        error_text,
-                        compile_fixes,
-                    )
-                )
-                scene_usages.append(fixed["usage"])
-                code = str(fixed["code"])
-                continue
-
-            visual_rounds += 1
-            review_out = json.loads(
-                await step_visual_review_step(
-                    revision_id_str, timing_json, script_out_json, preview_json
-                )
-            )
-            scene_usages.append(review_out["usage"])
-            findings = list(review_out["review"].get("findings") or [])
-            layout_problems = list(preview.get("layout_problems") or [])
-            unique_layout = _unique_layout_problems(layout_problems)
-            score = _visual_score(findings, layout_problems)
-            attempt = {
-                "round": visual_rounds,
-                "score": score,
-                "finding_count": len(findings),
-                "layout_problem_count": len(layout_problems),
+        best_code = str(best["code"])
+        final_json = await step_render_final(
+            revision_id_str,
+            timing_json,
+            screen_json,
+            best_code,
+            "final_render",
+            "produce.final_render",
+        )
+        final_data = json.loads(final_json)
+        if final_data.get("state") != "done":
+            raise RuntimeError("Final render failed: " + _render_error_text(final_data))
+        sanity_json = await step_final_sanity(
+            revision_id_str,
+            int(timing["duration_ms"]),
+            final_json,
+            "produce.final_sanity",
+        )
+        sanity = json.loads(sanity_json)
+    else:
+        built = json.loads(
+            await step_build_scene(revision_id_str, start_json, timing_json, script_out_json)
+        )
+        best = built["best"]
+        scene_usages.extend(built["usages"])
+        attempts = list(best.get("attempts") or [])
+        best["candidate_attempts"] = [
+            {
+                "candidate": item.get("candidate"),
+                "invalid": not bool(item.get("valid")),
+                "compile_fix_count": item.get("compile_fix_count"),
+                "layout_problem_count": item.get("layout_problem_count"),
+                "error": item.get("error"),
             }
-            attempts.append(attempt)
-            if best is None or score < best_score:
-                best = {
-                    "code": code,
-                    "findings": findings,
-                    "summary": str(review_out["review"].get("summary") or ""),
-                    "score": score,
-                    "visual_rounds": visual_rounds,
-                    "layout_problems": layout_problems,
-                    "preview_out_dir": preview["out_dir"],
-                    "preview_frames": preview.get("preview_frames") or [],
-                }
-                best_score = score
-            if not findings and not unique_layout:
-                break
-            if visual_rounds >= MAX_VISUAL_ROUNDS:
-                break
-            if time.monotonic() - pictures_started >= 720.0:
-                break  # 12 minute picture budget: take the best attempt so far
-            fixed_review = json.loads(
-                await step_scene_fix_review_step(
-                    revision_id_str,
-                    start_json,
-                    timing_json,
-                    script_out_json,
-                    code,
-                    _json(findings),
-                    _json(unique_layout),
-                    visual_rounds,
-                )
-            )
-            scene_usages.append(fixed_review["usage"])
-            code = str(fixed_review["code"])
-        assert best is not None
-        best["attempts"] = attempts
-    best_json = await step_scene_save_best(revision_id_str, start_json, _json(best))
-    best = json.loads(best_json)
-    best_code = str(best["code"])
-    final_json = await step_render_final(
-        revision_id_str,
-        timing_json,
-        screen_json,
-        best_code,
-        "final_render",
-        "produce.final_render",
-    )
-    final_data = json.loads(final_json)
-    if final_data["state"] != "done":
-        raise RuntimeError("Final render failed: " + _render_error_text(final_data))
-    sanity_json = await step_final_sanity(
-        revision_id_str,
-        int(timing["duration_ms"]),
-        final_json,
-        "produce.final_sanity",
-    )
-    sanity = json.loads(sanity_json)
+            for item in attempts
+        ]
+        best = json.loads(await step_scene_save_best(revision_id_str, start_json, _json(best)))
+        best_code = str(best["code"])
+        final_json = await step_render_final(
+            revision_id_str,
+            timing_json,
+            screen_json,
+            best_code,
+            "final_render",
+            "produce.final_render",
+        )
+        final_data = json.loads(final_json)
+        if final_data.get("state") != "done":
+            raise RuntimeError("Final render failed: " + _render_error_text(final_data))
+        sanity_json = await step_final_sanity(
+            revision_id_str,
+            int(timing["duration_ms"]),
+            final_json,
+            "produce.final_sanity",
+        )
+        sanity = json.loads(sanity_json)
     findings = list(best.get("findings") or [])
-    extra_checks = [_visual_warning_check(findings), sanity["check"]]
+    extra_checks = [
+        _scene_judge_warning_check(best),
+        _word_warning_check(best),
+        sanity["check"],
+    ]
     checks_json = await step_checks(
         revision_id_str,
         _json(start_data["input"]),
@@ -914,6 +1535,17 @@ async def _drive_produce(
         "usages": list(script_data.get("usages") or []) + scene_usages,
         "critique": script_data.get("critique"),
         "attempts": best.get("attempts") or [],
+        "candidate_attempts": best.get("candidate_attempts") or [],
+        "rounds": best.get("rounds") or [],
+        "judge": best.get("judge"),
+        "scene_plan": best.get("plan", ""),
+        "scene_plan_id": best.get("plan_id", ""),
+        "during_problems": best.get("during_problems") or [],
+        "silence_facts": best.get("silence_facts") or [],
+        "word_facts": best.get("word_facts") or [],
+        "sheets": best.get("sheet_paths") or [],
+        "measured_size": best.get("size_facts") or [],
+        "composition_problems": best.get("layout_problems") or [],
     }
     stored_json = await step_store_revision(
         revision_id_str,

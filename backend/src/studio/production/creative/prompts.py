@@ -1,3 +1,4 @@
+# ruff: noqa: E501 (prompt text lines stay as written)
 """Prompts for the creative production agents.
 
 The scene prompts receive the kit reference extracted from
@@ -20,23 +21,58 @@ PLAIN_STYLE = (
 )
 
 
+def _example_scene_path():
+    import os
+    from pathlib import Path
+
+    from studio.production.creative.config import repo_root
+
+    override = os.environ.get("STUDIO_CREATIVE_DEMO_SCENE", "").strip()
+    candidate = (
+        Path(override)
+        if override
+        else repo_root() / "renderer" / "demos" / "find-one-row" / "scene.ts"
+    )
+    if candidate.is_file():
+        return candidate
+    return demo_scene_path()
+
+
+def _kit_types_text() -> str:
+    import os
+    from pathlib import Path
+
+    from studio.production.creative.config import repo_root
+
+    override = os.environ.get("STUDIO_CREATIVE_KIT_TYPES", "").strip()
+    candidates = [Path(override)] if override else []
+    candidates.append(repo_root() / "renderer" / "src" / "kit" / "types.ts")
+    for path in candidates:
+        if path.is_file():
+            return (
+                "The toolkit is passed into the scene as k: call k.box({...}), k.card({...}), k.words({...}), "
+                "k.rows({...}), k.cells({...}), k.arrow(...), k.fitCamera(...), k.marker(...).\n"
+                + path.read_text(encoding="utf-8")
+            )
+    # Deployment fallback: the renderer contract carries the same API reference.
+    contract = renderer_contract_path().read_text(encoding="utf-8")
+    start = contract.find("## Scene API for agent-written scene.ts")
+    end = contract.find("## Layout report (automatic fixing input)")
+    if start != -1:
+        return contract[start : end if end != -1 and end > start else len(contract)].strip()
+    return contract.strip()
+
+
 def kit_reference() -> str:
-    """Extract the scene API/toolkit/layout reference from the renderer contract."""
-    contract = renderer_contract_path()
-    text = contract.read_text(encoding="utf-8")
-    start = text.find("## Scene API for agent-written scene.ts")
-    end = text.find("## Layout report (automatic fixing input)")
-    if start == -1:
-        start = 0
-    extracted = text[start:end] if end != -1 and end > start else text[start:]
-    return extracted.strip()
+    """The toolkit types that the scene writer reads."""
+    return _kit_types_text()
 
 
 def demo_api_example() -> str:
-    """One demo scene, explicitly only as an API example (never as the look)."""
-    path = demo_scene_path()
+    """One example scene, read for its thinking and craft (never for the look or objects)."""
+    path = _example_scene_path()
     if not path.is_file():
-        return "(demo scene unavailable)"
+        return "(example scene unavailable)"
     return path.read_text(encoding="utf-8")
 
 
@@ -115,77 +151,89 @@ complete rewritten ScreenScript.
 {PLAIN_STYLE}"""
 
 
-def scene_initial_prompt() -> str:
-    return """You write scene.ts for the portrait 1080x1920 explainer described below.
-Use the SceneKit API reference and the demo source supplied as an API example
-only: do not copy the demo's bars, labels, layout, or look. Build an original
-composition that shows this treatment's mental model.
-
-Hard rules:
-- Export exactly one `export default defineScene((k) => { ... });`; imports only
-  from `three` and `@studio/kit` (or omit the import; defineScene is a global).
-- No wall clock, unseeded random, timers, network, DOM, workers, or process access.
-- Every label and value size must be at least 34 px; sans/mono are bundled; use ASCII
-  punctuation (`->`, `x`, `|`, `-`), not arrow or emoji glyphs.
-- Use the whole portrait frame sensibly (safe text area x 90..990, y 120..1540, plus
-  the caption band near y 1470 which the harness draws). Keep every label beside the
-  object it names; do not cover, cut off, or let a label drift toward another object.
-- Keep overlays restrained and readable: a few short labels (size 36 or larger,
-  color "text") anchored to their own objects, placed in clear background space
-  near them; avoid redundant headings and labels on every rung. Leave the lower
-  caption band (below y about 1320) visually clear and fit the camera to all
-  primary objects with enough padding (e.g. 0.2, dynamic: false).
-- Animate visibly between markers: the model is a mechanism, so objects move, reveal
-  or transform at the marker times supplied. Avoid more than 6 seconds with no
-  visible motion; key motion to line/scene markers too.
-- Do not add redundant headings, scene numbers, badges, or decorative filler text.
-- Facts, units, and label text must come from the timed script and claims; no invented
-  numbers. Show what the spoken line says at that moment.
-- Keep the scene efficient: modest geometry, at most about 120 Three.js objects
-  or primitives, no thousands of animated cells, so the final render finishes
-  reliably; do not use k.cells for a decorative table.
-- Follow the SceneKit API examples and rules in the reference above exactly;
-  re-check every call before returning.
-
-Return SceneCodeOut with the complete scene.ts source."""
+SCENE_EXAMPLE_SPEECH = (
+    '0 ms "You ask for one email address." / scan 2600 "Without help, the database '
+    'reads all ten million rows." / silly 8200 "Silly: the answer never moves." / '
+    'list 11400 "So it keeps a smaller list, in order." / middle 15400 "It opens the '
+    'list in the middle." / back 18000 "Too far? Back half the way." / note 21000 '
+    '"Soon it has the note, and reads exactly one row."'
+)
 
 
-def scene_fix_prompt() -> str:
-    return """Fix the scene.ts reported below. The renderer rejected it; the error text
-includes `scene.ts:line:column` positions and messages. Correct every reported problem
-with the smallest coherent change, keep the composition and directed motion, and
-return the complete corrected scene.ts in SceneCodeOut. The API reference and demo
-example are supplied again; the demo is only an API example, not the look."""
+def scene_system_prompt() -> str:
+    """The short scene prompt: one good example with its speech and the toolkit types."""
+    ex = demo_api_example()
+    kit = kit_reference()
+    return f"""You direct and write one animated scene (scene.ts) for a spoken explanation in portrait format, 1080x1920. With the sound off, a viewer must still understand the mechanism from what they see HAPPEN.
+
+Think like this before you write:
+- What is the one thing the viewer should follow with their eyes? Usually the words or the value the speaker talks about: a single word or value as a card (k.card), a sentence, a name or a row of pieces as one line (k.words) whose words you highlight with mark() or light up one by one with word(i). It travels through the whole story.
+- For each spoken sentence: what happens on screen that SHOWS it? Waste looks like work done again and again. Size looks like size. Choosing looks like the rest going dark. A reason is something you see happen, never a label.
+- Two or three objects are enough. The picture changes shape with the story; nothing is there just to be named.
+- If two things are compared, show them doing the same job, so that the difference is what stands out.
+- Words on screen: only the thing itself (a word, a value), or one that counts what is moving now. Never a heading, never a fact that belongs in the speech.
+
+Here is a scene that does this well. Learn the way of thinking and the craft, not the look or the objects: another story needs other objects and other movement.
+Its speech and markers (ms): {SCENE_EXAMPLE_SPEECH}
+```ts
+{ex}
+```
+
+The toolkit (types; import only from "@studio/kit" or "three"):
+```ts
+{kit}
+```
+Practical: the camera is isometric; screen right is world (+1,0,-1), screen left (-1,0,1), up is y. rows/box `at` is the centre of the footprint at floor level. The camera shows what the sentence is about, as large as it fits: k.shots, two to six of them; close on one thing first, back when its surroundings matter. A card that counts something stands beside the thing, not on it. A card needs about 1.5 world units on each side. Every object that is not there from the first to the last second gets its time with k.during, exactly as the plan's SEEN and GONE say. Captions stand below y 1330 px, keep that free. Text at least 40 px. Colours: "accent" (orange) for the one thing to follow, "lavender", "muted", "text", "ink", or hex. Something moves at least every 2 seconds. Only k.marker times, never a clock or Math.random.
+First write 6 to 10 short lines: for each marker what the viewer sees happen. Then the complete scene in one ```ts block."""
 
 
-def scene_review_fix_prompt() -> str:
-    return """Revise the scene.ts below to fix every visual review finding and every
-automatic layout problem. Each finding names a preview frame, its time, the problem
-and a concrete change; carry out the concrete change while preserving working parts
-of the scene. Return the complete corrected scene.ts in SceneCodeOut."""
+PLAN_INSTRUCTIONS = """The scene is built from simple things: cards with a word or value, stacks of layers or rows whose single slabs can light up, boxes, grids of cells, arrows; the camera can go close and back.
+You only plan now, no code. For every marker write: SEEN (at most 4 objects in one picture: every object that is there, where it stands: left, middle, right, above; the exact text of each card), HAPPENS (the one movement or change that shows this sentence), CAMERA (what fills the picture), GONE (what has left the picture). An object appears only at the sentence that needs it and leaves when it is not needed any more. For every card the plan writes the exact words it shows at each sentence. Example words on a card are written out in full and read as correct language; a word that describes a thing ("common") is not an example of it.
+End the plan with the object table: | object | from | until |. One row per object that appears or leaves before the end. Use the exact variable name you will use in code in the object column; from and until are the exact marker names supplied (or start / end). Every object in this table gets its time with k.during exactly as this table says."""
 
 
-def scene_review_prompt() -> str:
-    return """You are the independent visual reviewer of a portrait 1080x1920 explainer.
-You see preview frames at every semantic marker and at the middle of every scene,
-each attached twice: full preview size (540x960) and phone size (270x480), with the
-frame filename, time and the line spoken at that moment.
+def scene_plan_prompt() -> str:
+    """Planning prompt: the example and craft, WITHOUT the toolkit types."""
+    base = scene_system_prompt()
+    return base.split("The toolkit (types;")[0] + PLAN_INSTRUCTIONS
 
-For every frame check both sizes and ask:
-1. Does the picture actually show what the line says?
-2. Is every label beside the object it names, readable at phone size, not covered
-   by geometry, not cut off, and not pushed toward a different object?
-3. Does the frame use the portrait frame (not a cramped landscape strip), and is
-   anything empty, frozen, or misleading? Would a wrong idea be taken from it?
-4. Is the mechanism's motion/relationship visible at that moment, and does the
-   frame avoid redundant headings or filler?
 
-Report every concrete problem as a finding with the exact preview `frame` filename,
-`at_ms`, severity, kind, what is wrong, and a concrete change the scene author can
-make. Keep each finding concise: problem and concrete_change at most 160 characters
-each, and at most 8 findings total (merge repeated issues across frames into the
-clearest frame). If a frame is genuinely clean, do not invent issues. Return
-VisualReview with all findings. The checks are judgment, not a pass score."""
+def plan_viewer_prompt() -> str:
+    return """You are a careful viewer. You get the plan of an animated scene and watch it in your head WITHOUT SOUND and without knowing the subject. Go through it marker by marker: say in one sentence what you would believe is happening. Then list the places where you would lose the thread: a thing that is there without reason, a word that should be visible and is not, a change that could mean anything, two things in the same place, a label doing the work of a movement, a thing that should have left. At most 8 points, each with a concrete better idea that can be SEEN."""
+
+
+def scene_compile_fix_prompt() -> str:
+    return (
+        "Fix the scene.ts below so it compiles and runs. A compile error goes back at "
+        "most three times. Use the renderer error and the exact lines it names; change "
+        "only what it names, keeping the speech and animation. Return the complete "
+        "corrected scene.ts in SceneCodeOut."
+    )
+
+
+def scene_edit_prompt() -> str:
+    return (
+        "Fix ONLY the sentences named by the judge, the empty moments and the unshown quoted "
+        "words named by the code check below. Change nothing else and keep the rest working. "
+        "Each repair names the sentence or planned event it fixes. Return the complete scene.ts "
+        "in SceneCodeOut."
+    )
+
+
+def scene_judge_prompt() -> str:
+    return """You see one contact sheet per candidate animated scene (portrait 1080x1920, sound off). Each sheet has three pictures per spoken sentence, in order (shortly after the start, the middle, shortly before the end), with that sentence printed once in small text above its three pictures. The pictures must show what the sentences say happens.
+
+First, for every sheet in order, answer this one question: with the sound off, would you know what each thing is? Then pick ONE sheet id as best: with the sound off, which one lets a viewer understand what happens? Is the thing the sentence is about there as an object, not only as a word? Does something change in every sentence? Say briefly why. Also name at most three sentences of the winner that do not show what they say (line_id and a short why); return [] if every sentence shows.
+Return SceneJudge."""
+
+
+def scene_revision_prompt() -> str:
+    return (
+        "Edit the plan's sentence for the owner's remarked moment first, then the scene code "
+        "that sentence needs. The frame at that moment is attached. Change only what the "
+        "remark asks and keep the rest working. Return SceneRevisionOut with the revised "
+        "plan and the complete edited scene.ts."
+    )
 
 
 def revision_script_prompt() -> str:
@@ -204,15 +252,6 @@ Each request quotes the owner and gives the time and scene they remarked on. Rul
 
 The user message contains the previous script, source mental object and ledger,
 and the list of change requests with the owner's exact quotes."""
-
-
-def revision_scene_prompt() -> str:
-    return """Edit the previous scene.ts so the visuals satisfy the owner's change requests
-and match the new timed script below. Keep what already works; change only what the
-requests need, but update marker names and timing for edited lines. Use the SceneKit
-API reference and one demo only as an API example, not the look. Return the complete
-edited scene.ts in SceneCodeOut. Keep text >=34 px, labels beside their objects,
-portrait framing, visible motion, and modest geometry."""
 
 
 def revision_compare_prompt() -> str:

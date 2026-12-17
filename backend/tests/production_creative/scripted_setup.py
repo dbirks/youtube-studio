@@ -28,6 +28,7 @@ from studio.production.creative.config import (
     set_checks_override,
     set_compare_frame_override,
     set_final_sanity_override,
+    set_frame_extract_override,
     set_inference_client_factory,
 )
 
@@ -37,6 +38,8 @@ REQUEST_RE = re.compile(r"REQUEST id=(\S+) at (\d+) ms")
 QUOTE_RE = re.compile(r'the owner\'s quote: "([^"]*)"')
 PAIR_RE = re.compile(r"(BEFORE|AFTER) frame (\S+) for request (\S+)")
 REVISION_CANDIDATE_RE = re.compile(r"Candidate revision_id=(\S+):")
+EYE_FRAME_RE = re.compile(r"FRAME (\S+) at (\d+) ms")
+SCRIPT_LINE_RE = re.compile(r"^- (\S+) \(([^)]*)\) \[(\S+)\]: (.*)$", re.M)
 
 
 class CreativeFakeInference(FakeInference):
@@ -231,6 +234,159 @@ def scripted_screen(prompt: str, *, mutate: bool = False) -> dict[str, Any]:
     }
 
 
+SCENE_BLOCK_RE = re.compile(r'SCENE "([^"]+)" sheet:')
+SCENE_SENTENCE_RE = re.compile(r'^- (\w+): "(.*)"$', re.M)
+CANDIDATE_ANGLE_RE = re.compile(r"One way to look at it \(from the treatment\): (.+)")
+PLAN_ID_RE = re.compile(r"^PLAN id=(\w+)", re.M)
+
+
+def _judge_sheets(prompt: str) -> list[tuple[str, list[str]]]:
+    chunks = SCENE_BLOCK_RE.split(prompt)
+    out: list[tuple[str, list[str]]] = []
+    for index in range(1, len(chunks), 2):
+        scene_id = chunks[index]
+        body = chunks[index + 1].split("Answer every sentence on every sheet", 1)[0]
+        ids = [match.group(1) for match in SCENE_SENTENCE_RE.finditer(body)]
+        out.append((scene_id, ids))
+    return out
+
+
+def _has_binary_content(messages: list[ModelMessage]) -> bool:
+    for message in messages:
+        for part in getattr(message, "parts", []):
+            content = getattr(part, "content", None)
+            if isinstance(content, list):
+                for item in content:
+                    if not isinstance(item, str):
+                        return True
+            if not isinstance(content, str) and content is not None:
+                return True
+    return False
+
+
+def scripted_scene_judge(prompt: str, scenario: str, call: int) -> dict[str, Any]:
+    sheets = _judge_sheets(prompt)
+    ids = [scene_id for scene_id, _ in sheets]
+    if (
+        scenario
+        in (
+            "judge_keeps_old",
+            "judge_auto_reject",
+            "correction_reject",
+            "screen_words_warn",
+        )
+        and len(ids) == 2
+        and "old" in ids
+    ):
+        best = "old"
+    elif (
+        scenario
+        in (
+            "judge_accepts_new",
+            "correction_accept",
+            "judge_prefers_new",
+            "screen_words_bad",
+        )
+        and len(ids) == 2
+    ):
+        best = ids[1]
+    elif scenario == "judge_picks_second" and len(ids) >= 2:
+        best = ids[1]
+    else:
+        best = ids[0] if ids else "1"
+    miss_lines = next((line_ids for scene_id, line_ids in sheets if scene_id == best), [])
+    misses: list[dict[str, str]] = []
+    if scenario in (
+        "judge_names_misses",
+        "correction_accept",
+        "correction_reject",
+        "layout_facts",
+        "judge_keeps_old",
+    ):
+        for line_id in miss_lines[:3]:
+            misses.append({"line_id": line_id, "why": "does not show what it says"})
+    elif scenario == "judge_hides_one" and miss_lines:
+        misses.append({"line_id": miss_lines[0], "why": "does not show what it says"})
+    return {
+        "scene_answers": [
+            {
+                "scene": scene_id,
+                "would_know": True,
+                "why": "the things on screen read as objects.",
+            }
+            for scene_id, _ in sheets
+        ],
+        "best": best,
+        "why": "this scene lets a viewer understand what happens.",
+        "misses": misses,
+    }
+
+
+SCRIPTING_SPOKEN = (
+    "Why does one lookup read 24 rows from a large table held in host memory "
+    "beside the model? Each token hashes into a small group of columns with 8 "
+    "heads to address its row. The table lives beside the model layers and is "
+    "addressed directly by token hashes. A lookup retrieves those rows and "
+    "adds them to the residual stream of one layer. Every retrieved row is "
+    "exactly 264 bytes of stored values and scales. The table address is "
+    "computed early enough to prefetch the row ahead of need. Prefetch "
+    "overlaps the transfer with computation happening in the earlier layers. "
+    "The selected layer receives the retrieved values without replacing the "
+    "layer math. Changing the head count changes how many rows one lookup "
+    "reads on each token. So the table footprint scales with rows and width "
+    "rather than transformer depth. Each row holds learned values that the "
+    "layers can read at once. The host memory keeps the rows close enough to "
+    "prefetch them early."
+)
+
+
+def _scripting_claims(prompt: str) -> list[tuple[str, str]]:
+    return [(cid, body) for cid, _status, body in CLAIM_LINE_RE.findall(prompt)]
+
+
+def _best_claim_id(line_text: str, claims: list[tuple[str, str]]) -> str:
+    if not claims:
+        return "c1"
+    line_words = {w for w in re.findall(r"[a-z0-9]+", line_text.lower()) if len(w) > 2}
+    best_id, best_overlap = claims[0][0], -1
+    for claim_id, body in claims:
+        claim_words = {w for w in re.findall(r"[a-z0-9]+", body.lower()) if len(w) > 2}
+        overlap = len(line_words & claim_words)
+        if overlap > best_overlap:
+            best_id, best_overlap = claim_id, overlap
+    return best_id
+
+
+def _scripted_split_answer(prompt: str) -> dict[str, Any]:
+    numbered = [(int(num), text) for num, text in re.findall(r"^(\d+)\. (.*)$", prompt, re.M)]
+    claims = _scripting_claims(prompt)
+    total = len(numbered)
+    count = max(2, min(4, total // 4))
+    groups = [
+        numbered[index * total // count : (index + 1) * total // count] for index in range(count)
+    ]
+    scenes = [
+        {
+            "shown": "The one object on screen, changing across the scenes",
+            "simplifies": "The detail the abstraction hides",
+            "line_numbers": [num for num, _ in group],
+        }
+        for group in groups
+        if group
+    ]
+    return {
+        "scenes": scenes,
+        "line_claims": [
+            {
+                "line_number": num,
+                "claim_ids": [_best_claim_id(text, claims)],
+                "states_fact": False,
+            }
+            for num, text in numbered
+        ],
+    }
+
+
 def make_model_factory(scenario: str = "happy"):
     counts: dict[str, int] = {}
 
@@ -245,117 +401,150 @@ def make_model_factory(scenario: str = "happy"):
             call = bump(role_hint)
             model_log = os.environ.get("STUDIO_CREATIVE_MODEL_LOG", "").strip()
             if model_log:
+                entry: dict[str, Any] = {
+                    "role": role_hint,
+                    "call": call,
+                    "model": model_name,
+                }
+                if role_hint == "creative_scene_candidate":
+                    match = CANDIDATE_ANGLE_RE.search(prompt)
+                    entry["angle"] = match.group(1)[:80] if match else ""
+                    entry["has_plan"] = "The plan to build, exactly:" in prompt
+                if role_hint == "creative_scene_during_fix":
+                    entry["has_missing_names"] = (
+                        "no k.during call yet" in prompt
+                        or "not shown in any k.shots shot" in prompt
+                    )
+                    entry["has_table"] = "| object | from | until |" in prompt
+                if role_hint == "creative_scene_edit":
+                    entry["has_layout_fact"] = (
+                        "label-1 label overlaps geometry box-2 by 120.0px^2" in prompt
+                    )
+                    entry["has_size_fact"] = "visible objects cover" in prompt
+                    entry["has_plan"] = "The plan to build:" in prompt
+                    entry["has_named_misses"] = (
+                        "Sentences the judge named that do not show" in prompt
+                    )
+                    entry["has_word_facts"] = "Spoken words missing from screen:" in prompt
+                    entry["has_silence_facts"] = "Empty moments found by the code check:" in prompt
+                    entry["has_during_facts"] = (
+                        "Object-table problems found by the code check:" in prompt
+                    )
+                    entry["has_planned_repair_instruction"] = (
+                        "Each repair names the sentence or planned event" in prompt
+                    )
+                if role_hint == "creative_scene_judge":
+                    entry["sheet_ids"] = [scene_id for scene_id, _ in _judge_sheets(prompt)]
+                    entry["sentence_counts"] = [len(ids) for _, ids in _judge_sheets(prompt)]
+                    entry["has_three_moments"] = "three pictures per spoken sentence" in prompt
+                if role_hint == "creative_revision_scene":
+                    entry["has_remark_time"] = "at 20000 ms" in prompt
+                    entry["has_frame_image"] = _has_binary_content(messages)
+                    entry["has_previous_plan"] = "Current plan:" in prompt
                 with open(model_log, "a", encoding="utf-8") as handle:
-                    handle.write(json.dumps({"role": role_hint, "call": call}) + "\n")
+                    handle.write(json.dumps(entry) + "\n")
 
-            if role_hint == "creative_script":
-                if scenario == "script_invalid_once" and call == 1:
-                    bad = scripted_screen(prompt)
-                    bad["lines"][0]["text"] = "Why does one lookup read 999 rows?"
-                    return ModelResponse(parts=[ToolCallPart(tool_name, bad)])
-                if scenario == "script_greeting":
-                    bad = scripted_screen(prompt)
-                    bad["lines"][0]["text"] = "Hello and welcome to the table."
-                    bad["lines"][0]["claim_ids"] = [_id_with_number(_claim_ids(prompt), "24")]
-                    return ModelResponse(parts=[ToolCallPart(tool_name, bad)])
-                return ModelResponse(parts=[ToolCallPart(tool_name, scripted_screen(prompt))])
-            if role_hint == "creative_critique":
+            if role_hint == "creative_scene_plan":
+                match = CANDIDATE_ANGLE_RE.search(prompt)
+                angle = match.group(1) if match else "plan"
+                return ModelResponse(
+                    parts=[
+                        TextPart(f"## PLAN for {angle[:40]}\nSEEN: the object\nHAPPENS: it moves")
+                    ]
+                )
+            if role_hint == "creative_scene_plan_viewer":
+                return ModelResponse(
+                    parts=[TextPart("I would believe the object moves; one thread is lost at l1.")]
+                )
+            if role_hint == "creative_scene_plan_rewrite":
+                return ModelResponse(
+                    parts=[
+                        TextPart(
+                            "## PLAN REWRITTEN\nSEEN: hero and gate, at most 4 objects\n"
+                            "HAPPENS: it moves clearly\n\n"
+                            "| object | from | until |\n"
+                            "| --- | --- | --- |\n"
+                            "| hero | line_l1_start | line_l1_end |\n"
+                            "| gate | line_l2_start | end |"
+                        )
+                    ]
+                )
+            if role_hint == "creative_scene_plan_pick":
+                ids = PLAN_ID_RE.findall(prompt)
+                chosen = ids[:2] or ["1", "2"]
                 return ModelResponse(
                     parts=[
                         ToolCallPart(
                             tool_name,
-                            {
-                                "can_predict": "Table size scales with rows and width.",
-                                "unclear": "The link between head count and row count is terse.",
-                                "sounds_generic": "The opening sentence is specific, not generic.",
-                            },
+                            {"best_two": chosen, "why": "these two show the mechanism clearly."},
                         )
                     ]
                 )
-            if role_hint == "creative_rewrite":
-                screen = scripted_screen(prompt)
-                return ModelResponse(parts=[ToolCallPart(tool_name, screen)])
-            if role_hint == "creative_scene":
-                code = "export default defineScene((k) => { /* SCENE_V1 */ });\n"
-                if scenario == "scene_error_once":
+            if role_hint == "creative_scene_candidate":
+                code = (
+                    f"// SCENE_C{call}\nexport default defineScene((k) => "
+                    f"{{ /* SCENE_C{call} */ }});\n"
+                )
+                if scenario == "compile_error_once" and call == 1:
                     code = "// BROKEN_SCENE\n" + code
-                if scenario == "scene_error_forever":
+                if scenario == "compile_error_forever":
                     code = "// BROKEN_SCENE\n" + code
+                if scenario == "broken_candidate_1" and call == 1:
+                    code = "// BROKEN_SCENE_C1\n" + code
+                if scenario == "layout_facts":
+                    code = "// LAYOUT_PROBLEMS\n" + code
+                if scenario == "empty_frames":
+                    code = "// EMPTY_FRAMES\n" + code
+                if scenario in ("screen_words_bad", "screen_words_warn"):
+                    code = "// SCREEN_WORDS_BAD\n" + code
+                if scenario == "plan_first_code" and "PLAN REWRITTEN" not in prompt:
+                    code = "// NO_PLAN\n" + code
+                if scenario != "missing_during":
+                    code += "\nk.during(0, null, hero);\nk.during(0, null, gate);\n"
+                if scenario == "object_not_in_shot":
+                    code += "\nk.shots([{ at: 0, show: [hero] }]);\n"
+                else:
+                    code += "\nk.shots([{ at: 0, show: [hero, gate] }]);\n"
                 return ModelResponse(parts=[ToolCallPart(tool_name, {"scene_ts": code})])
             if role_hint == "creative_scene_fix":
-                code = (
-                    "// BROKEN_SCENE\n"
-                    if scenario == "scene_error_forever"
-                    else f"// SCENE_FIXED_ERROR_{call}\n"
-                )
-                return ModelResponse(
-                    parts=[
-                        ToolCallPart(
-                            tool_name,
-                            {"scene_ts": code + "export default defineScene((k)=>{/* ok */});\n"},
-                        )
-                    ]
-                )
-            if role_hint == "creative_scene_review_fix":
-                code = f"// SCENE_REVIEW_FIXED_{call}\n"
-                return ModelResponse(
-                    parts=[
-                        ToolCallPart(
-                            tool_name,
-                            {"scene_ts": code + "export default defineScene((k)=>{/* ok */});\n"},
-                        )
-                    ]
-                )
-            if role_hint == "creative_visual_review":
-                frames = FRAME_RE.findall(prompt)
-                frame, at_ms = frames[0] if frames else ("frame-0000.png", 0)
-                if scenario == "review_clean":
-                    findings: list[dict[str, Any]] = []
-                elif scenario == "review_best" and call == 1:
-                    findings = [
-                        {
-                            "frame": frame,
-                            "at_ms": int(at_ms),
-                            "severity": "low",
-                            "kind": "label_not_beside_object",
-                            "problem": "the row label sits slightly away from its row",
-                            "concrete_change": "anchor the row label to the row edge",
-                        }
-                    ]
-                elif scenario == "review_best":
-                    findings = [
-                        {
-                            "frame": frame,
-                            "at_ms": int(at_ms),
-                            "severity": "high",
-                            "kind": "wrong_idea",
-                            "problem": "the memory shelf implies every layer reads a full table",
-                            "concrete_change": "highlight one selected layer and dim the others",
-                        }
-                    ]
-                elif scenario == "review_fix_until_clean" and call == 1:
-                    findings = [
-                        {
-                            "frame": frame,
-                            "at_ms": int(at_ms),
-                            "severity": "medium",
-                            "kind": "covered_or_cut_off",
-                            "problem": "the bytes label is covered by the table shelf",
-                            "concrete_change": "move the label to the visible side face",
-                        }
-                    ]
+                broken = scenario == "compile_error_forever"
+                if scenario == "broken_candidate_1" and "BROKEN_SCENE" in prompt:
+                    broken = True
+                if broken:
+                    code = "// BROKEN_SCENE\nexport default defineScene((k)=>{/* ok */});\n"
                 else:
-                    findings = []
+                    code = (
+                        f"// SCENE_FIXED_ERROR_{call}\n"
+                        "export default defineScene((k)=>{/* ok */});\n"
+                    )
+                return ModelResponse(parts=[ToolCallPart(tool_name, {"scene_ts": code})])
+            if role_hint == "creative_scene_during_fix":
+                code = (
+                    f"// DURING_FIXED_{call}\nexport default defineScene((k)=>{{/* ok */}});\n"
+                    "k.during(0, null, hero);\nk.during(0, null, gate);\n"
+                    "k.shots([{ at: 0, show: [hero, gate] }]);\n"
+                )
+                return ModelResponse(parts=[ToolCallPart(tool_name, {"scene_ts": code})])
+            if role_hint == "creative_scene_edit":
+                code = f"// SCENE_EDIT_{call}\nexport default defineScene((k)=>{{/* ok */}});\n"
+                if "no object in the picture while the sentence is spoken" in prompt:
+                    code = "// FIXED_EMPTY_MOMENT\n" + code
+                if "does not show what it says" in prompt:
+                    code = "// FIXED_MISS_SENTENCE\n" + code
+                if "nowhere on screen" in prompt:
+                    code = "// FIXED_SPOKEN_WORDS\n" + code
+                if "the screen says" in prompt:
+                    code = "// FIXED_SCREEN_WORDS\n" + code
+                if scenario == "layout_facts":
+                    code = "// LAYOUT_PROBLEMS\n" + code
+                code += (
+                    "\nk.during(0, null, hero);\nk.during(0, null, gate);\n"
+                    "k.shots([{ at: 0, show: [hero, gate] }]);\n"
+                )
+                return ModelResponse(parts=[ToolCallPart(tool_name, {"scene_ts": code})])
+            if role_hint == "creative_scene_judge":
                 return ModelResponse(
-                    parts=[
-                        ToolCallPart(
-                            tool_name,
-                            {
-                                "findings": findings,
-                                "summary": "Reviewed every frame at both sizes.",
-                            },
-                        )
-                    ]
+                    parts=[ToolCallPart(tool_name, scripted_scene_judge(prompt, scenario, call))]
                 )
             if role_hint == "creative_revision_script":
                 previous = json.loads(
@@ -374,7 +563,17 @@ def make_model_factory(scenario: str = "happy"):
                 code = "export default defineScene((k) => { /* REVISED_SCENE */ });\n"
                 if scenario == "revise_scene_error_once":
                     code = "// BROKEN_SCENE\n" + code
-                return ModelResponse(parts=[ToolCallPart(tool_name, {"scene_ts": code})])
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            tool_name,
+                            {
+                                "plan": "REVISED PLAN: the remark at 20000 ms is shown.",
+                                "scene_ts": code,
+                            },
+                        )
+                    ]
+                )
             if role_hint == "creative_compare":
                 request_ids = REQUEST_RE.findall(prompt)
                 quotes = QUOTE_RE.findall(prompt)
@@ -428,6 +627,152 @@ def make_model_factory(scenario: str = "happy"):
                         )
                     ]
                 )
+            if role_hint.startswith("scripting_"):
+                # The script-quality writer (scripting/): text roles answer
+                # with spoken words, structured roles with valid typed output.
+                step = role_hint[len("scripting_") :]
+                claims = _scripting_claims(prompt)
+                first_id = claims[0][0] if claims else "c1"
+                if step == "pick":
+                    return ModelResponse(
+                        parts=[ToolCallPart(tool_name, {"choice": 1, "still_false": []})]
+                    )
+                if step == "divide":
+                    angles_part = prompt.split("The videos of this project, one angle each:", 1)[-1]
+                    count = len(
+                        re.findall(
+                            r"^- ", angles_part.split("First list every question", 1)[0], re.M
+                        )
+                    )
+                    fact_ids = re.findall(r"^- \[([^\]\s]+)\]", prompt, re.M)
+                    first_id = fact_ids[0] if fact_ids else "c1"
+                    return ModelResponse(
+                        parts=[
+                            ToolCallPart(
+                                tool_name,
+                                {
+                                    "questions": [
+                                        {"question": "What is inside the table?", "video": 1}
+                                    ],
+                                    "items": [
+                                        {
+                                            "title": f"Video {index + 1}",
+                                            "idea": "one idea in one sentence",
+                                            "claim_ids": [first_id],
+                                            "owner_question": "What is inside the table?",
+                                        }
+                                        for index in range(max(1, count))
+                                    ],
+                                },
+                            )
+                        ]
+                    )
+                if step == "divide_pick":
+                    return ModelResponse(
+                        parts=[
+                            ToolCallPart(tool_name, {"choice": 1, "reason": "clearest division"})
+                        ]
+                    )
+                if step == "replace_false":
+                    return ModelResponse(parts=[ToolCallPart(tool_name, {"replacements": []})])
+                if step == "screen_words":
+                    wrong = (
+                        [{"sentence": 1, "on_screen": "wrong words", "why": "the screen disagrees"}]
+                        if scenario in ("screen_words_bad", "screen_words_warn")
+                        else []
+                    )
+                    return ModelResponse(parts=[ToolCallPart(tool_name, {"wrong": wrong})])
+                if step == "revise_words":
+                    if scenario == "revise_words_untouched":
+                        return ModelResponse(parts=[ToolCallPart(tool_name, {"replacements": []})])
+                    return ModelResponse(
+                        parts=[
+                            ToolCallPart(
+                                tool_name,
+                                {
+                                    "replacements": [
+                                        {
+                                            "old_sentence": (
+                                                "Why does one lookup read 24 rows from a large "
+                                                "table held in host memory beside the model?"
+                                            ),
+                                            "new_sentence": (
+                                                "Why does one lookup read 24 rows clearly from a "
+                                                "large table held in host memory beside the model?"
+                                            ),
+                                        }
+                                    ]
+                                },
+                            )
+                        ]
+                    )
+                if step in ("check", "check_kind_a"):
+                    return ModelResponse(parts=[ToolCallPart(tool_name, {"faults": []})])
+                if step == "split":
+                    return ModelResponse(
+                        parts=[ToolCallPart(tool_name, _scripted_split_answer(prompt))]
+                    )
+                if step == "unseen_question":
+                    return ModelResponse(
+                        parts=[
+                            ToolCallPart(
+                                tool_name,
+                                {
+                                    "question": "What happens when two token groups "
+                                    "hash to the same row?",
+                                    "expected_answer": "A gate compares the row with "
+                                    "the context and can suppress it.",
+                                    "claim_ids": [first_id],
+                                },
+                            )
+                        ]
+                    )
+                if step == "cold_reader":
+                    return ModelResponse(
+                        parts=[
+                            ToolCallPart(
+                                tool_name,
+                                {
+                                    "what_is_it": "A table of learned rows that the "
+                                    "model reads by its last tokens.",
+                                    "why_it_exists": "It hands fixed recognitions "
+                                    "over at once instead of rebuilding them.",
+                                    "how_models_differ": "The two models place and "
+                                    "address their tables differently.",
+                                    "prediction_for_unseen_question": "A longer token "
+                                    "window reads more rows per lookup.",
+                                    "unknown_words": [],
+                                    "unfollowable_sentences": [],
+                                },
+                            )
+                        ]
+                    )
+                if step == "grading":
+                    return ModelResponse(
+                        parts=[
+                            ToolCallPart(
+                                tool_name,
+                                {
+                                    "parts": [
+                                        {
+                                            "part": part,
+                                            "verdict": "correct",
+                                            "claim_ids": [first_id],
+                                            "note": "matches the ledger",
+                                        }
+                                        for part in (
+                                            "what_is_it",
+                                            "why_it_exists",
+                                            "how_models_differ",
+                                            "prediction",
+                                        )
+                                    ],
+                                    "notes": "The answers match the ledger.",
+                                },
+                            )
+                        ]
+                    )
+                return ModelResponse(parts=[TextPart(SCRIPTING_SPOKEN)])
             return ModelResponse(parts=[TextPart("ok")])
 
         return FunctionModel(respond)
@@ -498,21 +843,36 @@ async def _noop_normalize(path) -> None:
     del path
 
 
+def _fake_eye_frames(video_path, times: list[int], out_dir) -> list[Path]:
+    del video_path
+    frames_dir = Path(out_dir)
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    paths: list[Path] = []
+    for index, at_ms in enumerate(times):
+        path = frames_dir / f"eye-{index:02d}-{int(at_ms):05d}ms.png"
+        path.write_bytes(solid_png(108, 192, (30 + index * 4 % 200, 80, 140)))
+        paths.append(path)
+    return paths
+
+
 def setup_subprocess_worker() -> None:
+    scenario = os.environ.get("STUDIO_CREATIVE_SCENARIO", "happy")
+    os.environ.setdefault("STUDIO_CREATIVE_SCENE_CANDIDATES", "3")
     import studio.production.media.timing as timing_mod
 
     timing_mod.normalize_loudness = (
         _noop_normalize  # offline stub: keeps timing identical, skip ffmpeg
     )
-    scenario = os.environ.get("STUDIO_CREATIVE_SCENARIO", "happy")
     set_model_override(make_model_factory(scenario))
     set_inference_client_factory(lambda models_cfg: CreativeFakeInference())
     set_checks_override(_fake_checks(scenario))
     set_final_sanity_override(_fake_final_sanity)
     set_compare_frame_override(_fake_compare_frame)
+    set_frame_extract_override(_fake_eye_frames)
 
 
 def wire_in_process(scenario: str = "happy") -> CreativeFakeInference:
+    os.environ.setdefault("STUDIO_CREATIVE_SCENE_CANDIDATES", "3")
     clear_creative_overrides()
     set_model_override(make_model_factory(scenario))
     fake = CreativeFakeInference()
@@ -520,4 +880,5 @@ def wire_in_process(scenario: str = "happy") -> CreativeFakeInference:
     set_checks_override(_fake_checks(scenario))
     set_final_sanity_override(_fake_final_sanity)
     set_compare_frame_override(_fake_compare_frame)
+    set_frame_extract_override(_fake_eye_frames)
     return fake

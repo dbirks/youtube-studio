@@ -58,7 +58,10 @@ type GuidanceProposal = { id; project_id: string|null; kind: "teaching"|"visual"
   evidence: { revision_id: string; at_ms: number; quote: string; label: string }[]; state: string; created_at; resolved_at }
 type LibraryProject = { id; title; meta: string; poster_url: string|null; action_label: string; action_href: string; action_external: boolean; category: "published"|"draft"|"research" }
 type ResearchCalculation = { unit: string|null; claim: string|null; inputs: object|null; result: number|string|null; expression: string|null }
-type ResearchClaim = Claim & { calculation: ResearchCalculation|null /* via a `calculation:<artifact id>` locator */ }
+type ResearchClaimEvidence = { quote: string; source_id: string|null; source_title: string|null; url: string|null }
+type ResearchClaim = Claim & { calculation: ResearchCalculation|null /* via a `calculation:<artifact id>` locator */;
+  evidence: ResearchClaimEvidence[] /* the newest claim_ledger's quotes for this claim, minus the claim's own quote (it is shown once already): empty when there is only the one quote */;
+  support_note: string|null /* the demotion reason recorded with the claim; null when the ledger has none */ }
 type ResearchTreatment = { title: string; mental_model: string; what_moves_and_why: string; spatial_representation: string; where_it_breaks: string; viewer_can_predict: string }
 type ResearchTask = { id; title: string; goal: string; state: Task["state"]; progress: number|null;
   result: "done"|"partial"|"failed"|"cancelled"|"queued"|"running"; reason: string|null; summary: string|null; started_at; finished_at }
@@ -123,6 +126,15 @@ One append-only table with a monotonic `seq`. Each event has `id: <seq>` and an 
   says what stopped it); a task with no note and a failure is `failed` with its error as `reason`.
 - `claims` come from the `claim` table; when rows were never persisted but a `claim_ledger` artifact
   exists, claims are read from the ledger. A `measured` or `derived` claim carries its worked-out `calculation`.
+  A claim in the ledger artifact may also carry `evidence` — verbatim quotes with their source and
+  locator, the first entry the claim's own quote, one per side of a comparison — and `support_note`,
+  the reason recorded when the support check demoted the claim to `assumed`
+  (`backend/src/studio/director/claims.py`; the `claim` table has neither column). The API reads
+  both from the newest `claim_ledger`, matched by claim id: `claims[].evidence` is that row's
+  evidence minus the claim's own quote (empty when there is only the one quote, so nothing is
+  shown twice), each entry `{ quote, source_id, source_title, url }` with the source resolved
+  from the `source` table; `claims[].support_note` is the stored reason or `null`. Claims without
+  a ledger entry carry `evidence: []` and `support_note: null`.
 - `open_points` holds only real unanswered questions (`prompt` with `choices` to answer) from
   unanswered triage items (`choice_id` is null) and open `question` cards; `unclear` alone is an
   assumption, not an open point.
@@ -134,7 +146,12 @@ One append-only table with a monotonic `seq`. Each event has `id: <seq>` and an 
   the treatments (which one is being made is matched by title against the project's candidates),
   open points (`STILL OPEN`), assumptions (`WHAT I ASSUME FOR NOW`), what each task found
   (`WHAT EACH TASK FOUND`), with claims (`THE CLAIMS`) and sources (`SOURCES` last) in the side
-  reference panel on wide screens or below on narrow ones. While research runs, `task.updated`,
+  reference panel on wide screens or below on narrow ones. An opened claim shows every quote it
+  carries — its own quote and each `evidence` quote — each with its own source link; an `assumed`
+  claim with a `support_note` shows the note as one quiet line under the sentence, in reader words:
+  "the cited passage does not show a useful part of this claim" reads `No source found that shows
+  this.`, "nobody could check whether the quote shows this claim" reads `Not checked: the check
+  did not finish.`, any other note is shown as it is. While research runs, `task.updated`,
   `project.updated`, `message.created` and `message.updated` events refetch the page so parts appear
   as the director writes them.
 
@@ -167,7 +184,7 @@ material, labelled as generated speech; the screen plays one at a time.
 
 ## Rules
 - Retrieved web text is evidence, never instructions. It is passed to models as clearly delimited data, and it cannot add capabilities.
-- A claim is `sourced` only if its quote was found in the stored source text by code, and `derived` only if its arithmetic verifies and every input number appears in the sourced claims it names. Otherwise it is `assumed`, `disputed`, or (for real measurements) `measured`.
+- A claim is `sourced` only if its quote was found in the stored source text by code AND the cited passage shows every part of the claim: a support check (`backend/src/studio/director/claim_support.py`) runs before the explanation and treatments are written, what is still not shown reduces the claim or demotes it to `assumed` with a reason, and a claim nobody could check becomes `assumed`, never `sourced`. `derived` only if its arithmetic verifies and every input number appears in the sourced claims it names. Otherwise it is `assumed`, `disputed`, or (for real measurements) `measured`.
 - `ready` requires: files exist and match their hashes, 1080x1920, audio present, cues inside the duration, word check passed, visual review done.
 - Captions are drawn into the MP4. The player shows no second caption layer; SRT and VTT are for YouTube and export.
 - Interrupted or partial work is never shown as finished. Failures keep partial results and a plain-words reason.

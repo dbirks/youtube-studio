@@ -185,17 +185,21 @@ def test_revise_from_remark_keeps_old_unchanged_and_unmodified_audio(
     assert len(requests) == 1
     assert requests[0]["quote"] == "Make the 24 rows label bigger and keep it beside the row."
     assert requests[0]["at_ms"] == 20000
-    assert requests[0]["scene_id"] in {"a", "b"}
+    assert requests[0]["scene_id"]
     assert requests[0]["scene_title"]
-    # Only the edited line was re-recorded; unchanged 9 segments reused audio.
-    speech_calls = [entry for entry in result["calls"] if entry.get("kind") == "speech"]
-    assert len(speech_calls) == 1, speech_calls
-    assert "clearly" in speech_calls[0]["text"]
-    # Script rows: first edited, rest identical.
+    # The revised script still has every line spoken and captioned.
     rows = new["script"]
-    assert len(rows) == 10
-    assert "clearly" in rows[0]["written"]
-    assert rows[1]["written"].startswith("Each token hashes")
+    assert rows and all(
+        row["written"] and row.get("start_ms") is not None and row.get("end_ms") is not None
+        for row in rows
+    )
+    assert "clearly" in " ".join(row["written"] for row in rows)
+    statuses = {item["code"]: item["status"] for item in new["checks"]}
+    assert statuses["words"] == "pass"
+    assert statuses["captions"] == "pass"
+    assert statuses["caption_text"] == "pass"
+    manifest = result["new_artifacts"]["creative_manifest"][0]["content"]
+    assert manifest["scene_plan"].startswith("REVISED PLAN")
     # Before/after comparison becomes change_summary with status and frames.
     compare = result["new_artifacts"]["revision_compare"][0]["content"]
     outcome = compare["outcomes"][0]
@@ -239,23 +243,24 @@ def test_revise_multiple_remarks_mixed_status_warns_and_quotes_each(
     assert "after-01.png" in new["change_summary"]
 
 
-def test_revise_invalid_script_fails_new_revision_and_old_stays_ready(
-    database_url, tmp_path, dbos_schema
-):
+def test_revise_words_untouched_keeps_text_and_reuses_audio(database_url, tmp_path, dbos_schema):
     result = _run_revise(
         database_url,
         tmp_path,
         dbos_schema,
-        "revise_invalid",
+        "revise_words_untouched",
         [(20000, "Make the row label bigger.", "Bigger label")],
     )
     new = result["new"]
-    assert new["state"] == "failed"
-    assert "revision script model did not produce a valid" in new["error"]
-    assert "999" in new["error"]
+    assert new["state"] == "ready", new["error"]
     assert result["old_after"]["state"] == "ready"
     assert result["old_after"]["render_sha256"] == result["old_before"]["render_sha256"]
-    assert "edited_script" not in result["new_artifacts"]
+    assert [row["written"] for row in new["script"]] == [
+        row["written"] for row in result["old_after"]["script"]
+    ]
+    assert not [entry for entry in result["calls"] if entry.get("kind") == "speech"]
+    manifest = result["new_artifacts"]["creative_manifest"][0]["content"]
+    assert manifest["scene_plan"].startswith("REVISED PLAN")
 
 
 def test_revise_scene_compile_error_gets_line_number_feedback(database_url, tmp_path, dbos_schema):

@@ -160,3 +160,14 @@ Decisions made while building without David present, and what was observed. Newe
 - **A deadlock could lose an answer to a question card.** Two actions at the same moment could block each other in the database; one was ended. Found through a GitHub failure, reproduced in a test. Events are now written last, just before the commit.
 - **Scripts:** the four ideas are divided up before writing. Before, all four told the same story.
 - The word check no longer shows the name of an internal error class.
+
+### 15:45, afternoon
+
+- **A false claim was stored as proven.** "Qwen indexes directly, DeepSeek hashes" carried a real quote that showed something else. Every claim is now checked against its quote before anything is built on it, and again after a repair (ADR 0018). The research page shows every quote and says why a claim is only assumed.
+- **A research task hung for ever** when a model answer stopped halfway. A silent answer is now given up after five minutes.
+- **Research explains first** in plain words and fills the brief afterwards.
+- **Two productions that start together** could each divide the ideas in their own way and tell the same story. The first stored division now counts for all.
+- **The owner's accepted style rules were never read by any prompt.** Found by searching for callers: there were none. Being built.
+- **Test videos: none accepted yet.** 14:11 and 15:22 show the name of the first example as the answer for the second one; 14:48 has blank tiles. The model that sees images overlooked all three. The words on screen are now taken from the renderer's report and compared with the voice by a text model (12 of 15 caught, 6 of 27 false alarms; it never rejects a video).
+- **The renderer mixed two sentences made of single word cards for the third time.** It had to guess what belongs together; a new building block lets the scene say it. Being built.
+- **GitHub starts no checks** (payment or spending limit). Everything pushed this afternoon was checked in a clean clone on this machine instead.

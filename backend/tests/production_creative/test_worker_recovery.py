@@ -156,14 +156,17 @@ def _run_produce_crash(
         ("produce.script", "happy"),
         ("produce.narrate", "happy"),
         ("produce.time", "happy"),
-        ("produce.scene_initial", "happy"),
+        ("produce.scene_plan", "happy"),
+        ("produce.scene_code", "happy"),
+        ("produce.screen_words", "happy"),
         ("produce.preview", "happy"),
-        ("produce.visual_review", "happy"),
+        ("produce.scene_judge", "happy"),
+        ("produce.scene_edit", "correction_accept"),
+        ("produce.scene_compile_fix", "compile_error_once"),
+        ("produce.save_scene", "happy"),
         ("produce.final_render", "happy"),
         ("produce.checks", "happy"),
         ("produce.store", "happy"),
-        ("produce.scene_fix_error", "scene_error_once"),
-        ("produce.scene_fix_review", "review_fix_until_clean"),
     ],
 )
 def test_sigkill_each_produce_step_restarts_and_completes_once(
@@ -171,7 +174,11 @@ def test_sigkill_each_produce_step_restarts_and_completes_once(
 ):
     row = _run_produce_crash(database_url, tmp_path, dbos_schema, step, scenario)
     assert row["state"] == "ready", row["error"]
-    assert len(row["script"]) == 10
+    assert row["script"]
+    assert all(
+        item["written"] and item.get("start_ms") is not None and item.get("end_ms") is not None
+        for item in row["script"]
+    )
     assert row["render_sha256"]
 
 
@@ -357,7 +364,16 @@ def test_retry_revision_continues_failed_revision_from_saved_work(
         new_roles = [
             json.loads(line)["role"] for line in model_log.read_text().splitlines() if line
         ]
-        assert not any(role in new_roles for role in ("creative_script", "creative_scene"))
+        assert not any(
+            role in new_roles
+            for role in (
+                "creative_scene_plan",
+                "creative_scene_candidate",
+                "creative_scene_edit",
+                "creative_scene_judge",
+                "creative_scene_plan_pick",
+            )
+        )
         assert len(roles_before) > 0
     finally:
         close_worker(worker2)

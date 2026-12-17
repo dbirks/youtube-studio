@@ -53,10 +53,17 @@ def test_scripted_produce_happy_ready(database_url: str, tmp_path: Path, dbos_sc
         wait_outbox_state(database_url, outbox, "done")
         assert row["duration_ms"] >= 45000
         assert row["render_sha256"]
-        assert len(row["script"]) == 10
-        assert len(row["scenes"]) == 2
+        assert row["script"], "the narration script has lines"
+        assert all(
+            item["written"] and item.get("start_ms") is not None and item.get("end_ms") is not None
+            for item in row["script"]
+        )
+        statuses = {c["code"]: c["status"] for c in row["checks"]}
+        assert statuses["words"] == "pass"
+        assert statuses["captions"] == "pass"
+        assert statuses["caption_text"] == "pass"
+        assert statuses["scene_sheets"] == "pass"
         assert len(row["checks"]) >= 9
-        assert any(c["code"] == "visual_review" for c in row["checks"])
         assert row["video_artifact_id"] is not None
     finally:
         close_worker(worker)

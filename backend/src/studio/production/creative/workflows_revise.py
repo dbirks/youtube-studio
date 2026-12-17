@@ -19,8 +19,6 @@ from studio.core.media import resolve_artifact_path
 from studio.director.db import get_sync_engine, utcnow
 from studio.director.policy import plain_style
 from studio.production.creative import hooks
-from studio.production.creative.agents import run_revision_script_agent
-from studio.production.creative.claims import ledger_prompt
 from studio.production.creative.common_steps import (
     close_client,
     database_url,
@@ -51,16 +49,13 @@ from studio.production.creative.db import (
     save_scene_source_artifact,
     transition_revision,
 )
-from studio.production.creative.prompts import (
-    build_revision_script_user_prompt,
-)
 from studio.production.creative.scene import extract_frame_at, scene_context_prompt
 from studio.production.creative.scene_agents import (
     run_revision_scene,
-    run_scene_fix_error,
-    run_scene_fix_review,
+    run_scene_compile_fix,
 )
 from studio.production.creative.schemas import ScreenScript
+from studio.production.creative.scripting import revise_script_words
 from studio.production.creative.selective_narration import selective_narrate
 from studio.production.creative.state import (
     load_checkpoint,
@@ -216,16 +211,16 @@ async def step_revise_script(revision_id_str: str, start_json: str) -> str:
         start = json.loads(start_json)
         input_data = start["input"]
         ledger = input_data["claims"]
-        prompt = build_revision_script_user_prompt(
-            previous_script=start["base_screen"],
-            mental_object=input_data["mental_object"],
-            ledger_text=ledger_prompt(ledger),
+        revised = await revise_script_words(
+            screen=ScreenScript.model_validate(start["base_screen"]),
             requests=start["requests"],
+            ledger=ledger,
+            models_cfg=models_config(),
+            title=str(input_data.get("project_title", "")),
         )
-        screen, usage = await run_revision_script_agent(prompt, ledger, models_config())
         cached = {
-            "screen": screen.model_dump(mode="json"),
-            "usages": [usage.model_dump()],
+            "screen": revised["screen"],
+            "usages": revised["usages"],
         }
         save_checkpoint(workdir, "revise_script", cached)
         save_creative_artifact(
@@ -370,13 +365,35 @@ async def step_revise_scene_initial(
         mental_object=input_data["mental_object"],
         title=input_data["candidate_title"],
     )
-    code, usage = await run_revision_scene(
+    frames_dir = workdir / "revise_remark_frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    frames = []
+    requests = list(start.get("requests") or [])
+    if requests and start.get("base_revision_id"):
+        base_video = _base_video_path(str(start["base_revision_id"]), media_dir())
+        base_duration = int((start.get("base_manifest") or {}).get("duration_ms") or 60000)
+        for index, request in enumerate(requests):
+            at_ms = int(request.get("at_ms", 0))
+            target = frames_dir / f"remark-{index:02d}-{at_ms}ms.png"
+            try:
+                await asyncio.to_thread(
+                    extract_frame_at, base_video, max(0, min(at_ms, base_duration - 100)), target
+                )
+            except Exception:  # offline fake video has no decodable frame
+                continue
+            frames.append(
+                {"request_id": str(request.get("id", "")), "at_ms": at_ms, "path": str(target)}
+            )
+    previous_plan = str((start.get("base_manifest") or {}).get("scene_plan") or "")
+    code, plan, usage = await run_revision_scene(
         previous_code=str(start.get("base_scene_code") or ""),
+        previous_plan=previous_plan,
         requests_json=_json(start["requests"]),
         context_prompt=context,
         models_cfg=models_config(),
+        frames=frames,
     )
-    payload = {"code": code, "usage": usage.model_dump()}
+    payload = {"code": code, "plan": plan, "usage": usage.model_dump()}
     save_checkpoint(workdir, "revise_scene_initial", payload)
     return _json(payload)
 
@@ -409,10 +426,10 @@ async def step_revise_scene_fix_error(
         mental_object=input_data["mental_object"],
         title=input_data["candidate_title"],
     )
-    code, usage = await run_scene_fix_error(
+    code, usage = await run_scene_compile_fix(
         scene_ts=scene_code,
         error_text=error_text,
-        context_prompt=context,
+        speech=context,
         models_cfg=models_config(),
     )
     payload = {"code": code, "usage": usage.model_dump()}
@@ -448,11 +465,10 @@ async def step_revise_scene_fix_layout(
         mental_object=input_data["mental_object"],
         title=input_data["candidate_title"],
     )
-    code, usage = await run_scene_fix_review(
+    code, usage = await run_scene_compile_fix(
         scene_ts=scene_code,
-        findings_json="[]",
-        layout_problems_json=layout_json,
-        context_prompt=context,
+        error_text="Measured layout facts:\n" + layout_json,
+        speech=context,
         models_cfg=models_config(),
     )
     payload = {"code": code, "usage": usage.model_dump()}
@@ -473,7 +489,7 @@ async def step_revise_scene_save(revision_id_str: str, start_json: str, scene_js
         revision_id=uuid.UUID(revision_id_str),
         project_id=uuid.UUID(input_data["project_id"]),
         scene_ts=str(scene["code"]),
-        extra={"attempts": scene.get("attempts") or []},
+        extra={"attempts": scene.get("attempts") or [], "plan": scene.get("plan", "")},
     )
     transition_revision(
         database_url(),
@@ -749,7 +765,7 @@ async def _drive_revise(
                 }
             )
             break
-        scene = {"code": code, "attempts": attempts}
+        scene = {"code": code, "plan": str(initial.get("plan", "")), "attempts": attempts}
     scene_json = await step_revise_scene_save(revision_id_str, start_json, _json(scene))
     scene = json.loads(scene_json)
     final_json = await step_render_final(
@@ -802,6 +818,7 @@ async def _drive_revise(
         + scene_usages
         + list(compare.get("usages") or []),
         "attempts": scene.get("attempts") or [],
+        "scene_plan": scene.get("plan", ""),
         "revise": True,
     }
     stored_json = await step_store_revision(

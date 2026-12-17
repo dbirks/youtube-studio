@@ -1,8 +1,8 @@
-"""Vision model calls: preview review, revision before/after comparison, pick first.
+"""Vision model calls: the scene sheet judge, revision comparison, pick first.
 
 Frames are sent as PNG BinaryContent through Pydantic AI (OpenAI-compatible
-multimodal content). Every review/compare finding is tied by code to a supplied
-frame filename; malformed model output gets bounded repairs.
+multimodal content). Sheet answers, filenames and request order are validated
+by code with bounded model-output repairs.
 """
 
 from __future__ import annotations
@@ -27,77 +27,98 @@ from studio.production.creative.config import (
 from studio.production.creative.prompts import (
     pick_first_prompt,
     revision_compare_prompt,
-    scene_review_prompt,
+    scene_judge_prompt,
 )
-from studio.production.creative.schemas import (
-    PickFirst,
-    RevisionComparison,
-    Usage,
-    VisualReview,
-)
+from studio.production.creative.scene import SceneJudge
+from studio.production.creative.schemas import PickFirst, RevisionComparison, Usage
+from studio.production.creative.scripting.retry import retry_call
 
 
 def _png(path: str | Path) -> BinaryContent:
     return BinaryContent(data=Path(path).read_bytes(), media_type="image/png")
 
 
-def review_content(frames: list[dict[str, Any]]) -> list[Any]:
-    parts: list[Any] = [
-        "Review every frame below. Each appears first at full preview size "
-        "(540x960) and then at phone size (270x480)."
-    ]
-    for frame in frames:
-        parts.append(
-            f"FRAME {frame['filename']} at {frame['at_ms']} ms, scene "
-            f"'{frame['scene_title']}'. Line spoken at that moment: "
-            f"{frame['spoken_line']}"
-        )
-        parts.append(_png(frame["full_path"]))
-        parts.append(_png(frame["phone_path"]))
-    parts.append(
-        "Return VisualReview findings with frame, at_ms, severity, kind, "
-        "problem and concrete change."
-    )
-    return parts
-
-
-async def run_visual_review(
-    frames: list[dict[str, Any]], models_cfg: RuntimeModels
-) -> tuple[VisualReview, Usage]:
+async def run_scene_judge(
+    sheets: list[dict[str, Any]], models_cfg: RuntimeModels
+) -> tuple[SceneJudge, Usage]:
+    """Judge all finished sheets at once; pick one and name at most three misses."""
     model_name = vision_model_name()
-    model = build_chat_model(model_name, models_cfg, role_hint="creative_visual_review")
-    allowed = {str(frame["filename"]) for frame in frames}
-    agent: Agent[set[str], VisualReview] = Agent(
+    model = build_chat_model(model_name, models_cfg, role_hint="creative_scene_judge")
+    expected = {str(sheet["id"]): list(sheet["sentences"]) for sheet in sheets}
+    order = list(expected)
+
+    agent: Agent[dict[str, list[dict[str, Any]]], SceneJudge] = Agent(
         model,
-        name="visual_review",
-        deps_type=set,
-        system_prompt=scene_review_prompt(),
-        output_type=structured_output(VisualReview, model),
-        model_settings=build_model_settings(effort="low", max_tokens=REVIEW_MAX_TOKENS),
+        name="scene_judge",
+        deps_type=dict,
+        system_prompt=scene_judge_prompt(),
+        output_type=structured_output(SceneJudge, model),
+        model_settings=build_model_settings(
+            effort="none", max_tokens=max(8192, REVIEW_MAX_TOKENS), timeout_s=300.0
+        ),
         retries=MODEL_RETRIES,
     )
-
-    last_bad: list[list[str]] = []
+    last_bad: list[str] = []
 
     @agent.output_validator
-    def _check(ctx: RunContext[set[str]], out: VisualReview) -> VisualReview:
-        bad = [finding.frame for finding in out.findings if finding.frame not in ctx.deps]
-        if bad:
-            last_bad.append(bad)
+    def _check(ctx: RunContext[dict[str, list[dict[str, Any]]]], out: SceneJudge) -> SceneJudge:
+        answered = [item.scene for item in out.scene_answers]
+        if answered != order:
+            last_bad.append(f"scene_answers {answered} instead of {order}")
             raise ModelRetry(
-                f"Each finding.frame must be one of the supplied preview filenames "
-                f"{sorted(ctx.deps)}; these were unknown: {sorted(set(bad))}"
+                f"Answer 'with the sound off, would you know what each thing is?' for every "
+                f"sheet in this order: {order}"
             )
+        if out.best not in ctx.deps:
+            last_bad.append(f"best {out.best!r} not in sheets")
+            raise ModelRetry(f"best must be one of the sheet ids: {order}")
+        allowed = {str(item["line_id"]) for item in ctx.deps[out.best]}
+        seen: set[str] = set()
+        for miss in out.misses:
+            if miss.line_id not in allowed:
+                last_bad.append(f"miss {miss.line_id!r} not in winner {out.best}")
+                raise ModelRetry(
+                    f"misses must name sentences of the winner {out.best}: {sorted(allowed)}"
+                )
+            if miss.line_id in seen:
+                last_bad.append(f"duplicate miss {miss.line_id!r}")
+                raise ModelRetry("each miss sentence must be named once")
+            seen.add(miss.line_id)
+        if len(out.misses) > 3:
+            raise ModelRetry("name at most three sentences")
         return out
 
-    try:
-        result = await agent.run(review_content(frames), deps=allowed)
-    except UnexpectedModelBehavior as exc:
-        detail = f"; unknown frames on last try: {sorted(set(last_bad[-1]))}" if last_bad else ""
-        raise ModelRepairFailed(
-            "The visual review model returned invalid findings" + detail + "."
-        ) from exc
-    return result.output, _usage(result, model_name, "visual_review")
+    parts: list[Any] = [
+        f"One sheet per candidate scene ({len(sheets)} sheets). Each sheet has three pictures "
+        "per spoken sentence, in order (after the start, the middle, before the end), with "
+        "the sentence printed under each picture."
+    ]
+    for sheet in sheets:
+        parts.append(f'SCENE "{sheet["id"]}" sheet:')
+        parts.append(_png(sheet["path"]))
+        parts.append("Sentences on this sheet, in order:")
+        for entry in sheet["sentences"]:
+            parts.append(f'- {entry["line_id"]}: "{entry["text"]}"')
+    parts.append(
+        "First, for every sheet in order, answer: with the sound off, would you know what each "
+        "thing is? (would_know and a short why). Then pick ONE sheet id as best: with the "
+        "sound off, which one lets a viewer understand what happens? Is the thing the sentence "
+        "is about there as an object, not only as a word? Does something change in every "
+        "sentence? Say briefly why, and name at most three sentences of the winner that do "
+        "not show what they say. Return SceneJudge."
+    )
+
+    async def call():
+        try:
+            return await agent.run(parts, deps=expected)
+        except UnexpectedModelBehavior as exc:
+            detail = f"; last problem: {last_bad[-1]}" if last_bad else ""
+            raise ModelRepairFailed(
+                "The scene sheet judge returned invalid answers" + detail + "."
+            ) from exc
+
+    result = await retry_call(call, label="scene_judge")
+    return result.output, _usage(result, model_name, "scene_judge")
 
 
 async def run_revision_compare(

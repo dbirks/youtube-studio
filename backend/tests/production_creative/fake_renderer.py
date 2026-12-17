@@ -43,6 +43,42 @@ def solid_png(width: int, height: int, rgb: tuple[int, int, int] = (40, 120, 180
     )
 
 
+def box_png(
+    width: int,
+    height: int,
+    bg: tuple[int, int, int],
+    box: tuple[int, int, int, int],
+    rgb: tuple[int, int, int],
+) -> bytes:
+    """Tiny background frame with one small solid rectangle (for size measurement tests)."""
+    raw = bytearray()
+    x, y, w, h = box
+    zeros = bytes(bg) * width
+    for row in range(height):
+        line = bytearray(b"\x00")
+        if y <= row < y + h:
+            pixels = bytearray(zeros)
+            pixels[x * 3 : (x + w) * 3] = bytes(rgb) * w
+            line.extend(pixels)
+        else:
+            line.extend(zeros)
+        raw.extend(line)
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    body = zlib.compress(bytes(raw), 1)
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    return (
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", body) + chunk(b"IEND", b"")
+    )
+
+
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -73,6 +109,70 @@ def hashes_for(job_dir: Path) -> dict:
     }
 
 
+def layout_for(scene_text: str, frames_ms: list[int]) -> tuple[dict, list, dict]:
+    """Good demo-like layout by default; scene markers trigger test problems."""
+    first_index = int(round((frames_ms[0] if frames_ms else 300) * 30 / 1000))
+    summary = {
+        "frames": len(frames_ms),
+        "safe_area_share_min": 0.27,
+        "safe_area_share_mean": 0.32,
+        "safe_area_share_max": 0.36,
+        "safe_area_bbox_share_min": 0.82,
+        "safe_area_bbox_share_max": 0.95,
+        "motion_ok": True,
+        "longest_static_ms": 1200,
+    }
+    problems: list[dict] = []
+    if "SMALL_SUBJECT" in scene_text:
+        summary["safe_area_share_min"] = 0.08
+        summary["safe_area_share_mean"] = 0.12
+        summary["safe_area_share_max"] = 0.15
+    if "BAD_BBOX" in scene_text:
+        summary["safe_area_bbox_share_min"] = 0.40
+        summary["safe_area_bbox_share_max"] = 0.60
+    if "STATIC_SCENE" in scene_text:
+        summary["longest_static_ms"] = 4200
+        summary["motion_ok"] = False
+    if "LAYOUT_PROBLEMS" in scene_text:
+        problems.append(
+            {
+                "frame": first_index,
+                "code": "label_covered_by_geometry",
+                "message": "label-1 label overlaps geometry box-2 by 120.0px^2",
+                "item": "label-1",
+            }
+        )
+    report_frames = []
+    for index, at_ms in enumerate(frames_ms):
+        frame_index = int(round(at_ms * 30 / 1000))
+        share = summary["safe_area_share_min"] if index == 0 else summary["safe_area_share_mean"]
+        items = (
+            [{"kind": "card", "text": "wrong words", "alpha": 1}]
+            if "SCREEN_WORDS_BAD" in scene_text
+            else []
+        )
+        report_frames.append(
+            {
+                "frame": frame_index,
+                "t_ms": at_ms,
+                "safe_area_share": share,
+                "safe_area_bbox_share": summary["safe_area_bbox_share_min"],
+                "problems": [problem for problem in problems if problem["frame"] == frame_index],
+                "items": items,
+            }
+        )
+    report = {
+        "ok": True,
+        "layout_summary": summary,
+        "problem_frames": report_frames,
+        "motion": {
+            "longest_static_ms": summary["longest_static_ms"],
+            "ok": summary["motion_ok"],
+        },
+    }
+    return summary, problems, report
+
+
 def write_result(
     spool: Path,
     job_id: str,
@@ -82,6 +182,7 @@ def write_result(
     hashes: dict,
     frames_ms: list[int],
     mode: str,
+    scene_text: str = "",
 ) -> None:
     out_dir = spool / "out" / job_id
     staging = spool / "out" / f".tmp-{job_id}-{uuid.uuid4().hex}"
@@ -94,19 +195,26 @@ def write_result(
         for at_ms in frames_ms:
             frame_index = int(round(at_ms * 30 / 1000))
             name = f"frame-{frame_index:04d}.png"
-            data = solid_png(*size, (40, 120, 180))
+            if "EMPTY_FRAMES" in scene_text:
+                data = solid_png(*size, (18, 10, 31))
+            elif "SMALL_SUBJECT" in scene_text and "padding: 0.3" in scene_text:
+                data = box_png(64, 96, (18, 10, 31), (26, 20, 12, 12), (40, 120, 180))
+            else:
+                data = solid_png(*size, (40, 120, 180))
             (staging / "frames" / name).write_bytes(data)
             frames_rel.append(f"frames/{name}")
             frame_hashes[name] = _sha(data)
         (staging / "poster.png").write_bytes(solid_png(64, 96, (120, 60, 140)))
         if mode == "final":
             (staging / "video.mp4").write_bytes(b"fake-mp4-" + job_id.encode())
-            (staging / "report.json").write_text(json.dumps({"ok": True}), encoding="utf-8")
     outputs = {
         "video": "video.mp4" if state == "done" and mode == "final" else None,
         "poster": "poster.png" if state == "done" and mode == "final" else None,
         "frames": frames_rel,
     }
+    layout_summary_out, layout_summary_dict, layout_report = layout_for(scene_text, frames_ms)
+    if state == "done":
+        (staging / "report.json").write_text(json.dumps(layout_report), encoding="utf-8")
     result = {
         "contract": 1,
         "job_id": job_id,
@@ -136,17 +244,8 @@ def write_result(
             "worker_total_ms": 1,
             "peak_rss_mb": 1.0,
         },
-        "layout_problems": [],
-        "layout_summary": {
-            "frames": len(frames_ms),
-            "safe_area_share_min": 0.1,
-            "safe_area_share_mean": 0.2,
-            "safe_area_share_max": 0.3,
-            "safe_area_bbox_share_min": 0.5,
-            "safe_area_bbox_share_max": 0.8,
-            "motion_ok": True,
-            "longest_static_ms": 1000,
-        },
+        "layout_problems": layout_summary_dict,
+        "layout_summary": layout_summary_out,
         "ffprobe": {"width": 1080, "height": 1920},
         "report": "report.json" if state == "done" else None,
         "outputs": outputs,
@@ -206,6 +305,7 @@ def main() -> None:
                         hashes,
                         frames_ms,
                         mode,
+                        scene_text,
                     )
                     continue
                 if args.always_broken or "BROKEN_SCENE" in scene_text:
@@ -223,9 +323,10 @@ def main() -> None:
                         hashes,
                         frames_ms,
                         mode,
+                        scene_text,
                     )
                     continue
-                write_result(spool, job_id, job, "done", None, hashes, frames_ms, mode)
+                write_result(spool, job_id, job, "done", None, hashes, frames_ms, mode, scene_text)
                 if args.log:
                     with open(args.log, "a", encoding="utf-8") as handle:
                         handle.write(job_id + "\n")
