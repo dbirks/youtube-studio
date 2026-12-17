@@ -1,0 +1,320 @@
+"""Calm phrase captions from verified, aligned written text.
+
+Cues group approved-script words into phrases of 2 to 7 words broken at natural
+boundaries (punctuation first, then clause edges), wrap to at most 2 lines of
+32 characters, last at least 0.8 s each and never overlap. The displayed text
+is always the approved written text; timings come from the spoken-word
+alignment projected through the glossary span map.
+
+Export: SRT and WebVTT from the same cue model (docs/media-pipeline.md step 5).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from studio.voice.align import TimedWrittenWord
+
+MAX_WORDS_PER_CUE = 7
+MIN_WORDS_PER_CUE = 2
+MAX_CHARS_PER_LINE = 32
+MAX_LINES_PER_CUE = 2
+MIN_CUE_DURATION_S = 0.8
+
+#: Words that prefer to start a new cue rather than end one.
+#: Words that prefer to start a new cue rather than end one (clause edges).
+#: Copular verbs are deliberately absent: breaking before "are"/"is" splits
+#: subject from predicate and produces short, unnatural cues.
+_BREAK_BEFORE = frozenset(
+    {
+        "and",
+        "but",
+        "or",
+        "so",
+        "because",
+        "when",
+        "while",
+        "if",
+        "then",
+        "that",
+        "which",
+        "who",
+        "whom",
+        "whose",
+        "the",
+        "a",
+        "an",
+        "to",
+        "of",
+        "for",
+        "in",
+        "on",
+        "at",
+        "by",
+        "with",
+        "from",
+        "as",
+        "into",
+        "onto",
+        "than",
+    }
+)
+_SENTENCE_END_RE = re.compile(r"[.!?][\"')\]]*$")
+_CLAUSE_END_RE = re.compile(r"[,;:—–][\"')\]]*$")
+_UNIT_RE = re.compile(r"[\d][\d.,]*")
+_SHORT_ALPHA_RE = re.compile(r"[A-Za-z]{1,4}$")
+
+
+@dataclass(frozen=True)
+class Cue:
+    index: int  # 1-based
+    start_s: float
+    end_s: float
+    lines: tuple[str, ...]
+    warnings: tuple[str, ...] = field(default=())
+
+    @property
+    def text(self) -> str:
+        return " ".join(self.lines)
+
+    @property
+    def duration_s(self) -> float:
+        return self.end_s - self.start_s
+
+
+def _units(words: list[TimedWrittenWord], glue: frozenset[str]) -> list[list[TimedWrittenWord]]:
+    """Group words into atomic units: glue phrases stay whole, number+unit glue."""
+    lowered_glue = {phrase.lower() for phrase in glue}
+    units: list[list[TimedWrittenWord]] = []
+    index = 0
+    while index < len(words):
+        matched = False
+        for length in (4, 3, 2):  # longest glue phrase first
+            if index + length > len(words):
+                continue
+            phrase = " ".join(word.surface for word in words[index : index + length]).lower()
+            if phrase in lowered_glue:
+                units.append(words[index : index + length])
+                index += length
+                matched = True
+                break
+        if matched:
+            continue
+        word = words[index]
+        # number + unit glue: "2.5" + "GB" stays together
+        if (
+            index + 1 < len(words)
+            and _UNIT_RE.search(word.surface)
+            and _SHORT_ALPHA_RE.search(words[index + 1].surface)
+            and not _SENTENCE_END_RE.search(word.surface)
+        ):
+            units.append([word, words[index + 1]])
+            index += 2
+            continue
+        units.append([word])
+        index += 1
+    return units
+
+
+def _end_score(words: list[TimedWrittenWord]) -> int:
+    """Score for ending a cue after ``words``: sentence end > clause end > none."""
+    previous = words[-1]
+    if _SENTENCE_END_RE.search(previous.surface):
+        return 3
+    if _CLAUSE_END_RE.search(previous.surface):
+        return 2
+    return 0
+
+
+def _wrap(text: str, max_chars: int) -> list[str]:
+    lines: list[str] = []
+    current = ""
+    for word in text.split(" "):
+        candidate = word if not current else f"{current} {word}"
+        if len(candidate) <= max_chars:
+            current = candidate
+            continue
+        if current:
+            lines.append(current)
+        current = word
+        while len(current) > max_chars:  # a single very long word: hard cut
+            lines.append(current[:max_chars])
+            current = current[max_chars:]
+    if current:
+        lines.append(current)
+    return lines
+
+
+def build_cues(
+    words: list[TimedWrittenWord],
+    *,
+    glue: frozenset[str] = frozenset(),
+    max_words: int = MAX_WORDS_PER_CUE,
+    min_words: int = MIN_WORDS_PER_CUE,
+    max_chars: int = MAX_CHARS_PER_LINE,
+    max_lines: int = MAX_LINES_PER_CUE,
+    min_duration_s: float = MIN_CUE_DURATION_S,
+    audio_end_s: float | None = None,
+) -> list[Cue]:
+    words = [word for word in words if word.surface.strip()]
+    if not words:
+        return []
+    units = _units(words, glue)
+
+    # Greedy grouping: end a cue at sentence/clause punctuation once we have at
+    # least min_words words, or before a word that prefers to start a cue; never
+    # exceed max_words or the 2-line character budget.
+    groups: list[list[TimedWrittenWord]] = []
+    current: list[TimedWrittenWord] = []
+    for unit in units:
+        if current:
+            candidate_text = " ".join(word.surface for word in current + unit)
+            over_words = len(current) + len(unit) > max_words
+            over_lines = len(_wrap(candidate_text, max_chars)) > max_lines
+            start_prefers_break = (
+                len(current) >= min_words
+                and unit[0].surface.lower().strip('.,;:!?"') in _BREAK_BEFORE
+            )
+            if over_words or over_lines or start_prefers_break:
+                groups.append(current)
+                current = list(unit)
+                continue
+        current.extend(unit)
+        if len(current) >= min_words and _end_score(current) > 0:
+            groups.append(current)
+            current = []
+    if current:
+        if groups and len(groups[-1]) + len(current) <= max_words:
+            groups[-1].extend(current)  # merge a short tail into the previous cue
+        else:
+            groups.append(current)
+
+    cues: list[Cue] = []
+    for index, flat in enumerate(groups):
+        start = flat[0].start_s
+        end = flat[-1].end_s
+        text = " ".join(word.surface for word in flat)
+        lines = tuple(_wrap(text, max_chars))
+        cues.append(Cue(index=index + 1, start_s=start, end_s=end, lines=lines))
+
+    # Enforce minimum duration and no overlaps: extend into the following gap,
+    # or merge with the next cue when extension cannot reach the minimum.
+    warnings: dict[int, list[str]] = {index: [] for index in range(len(cues))}
+    repaired: list[Cue] = []
+    skip_next = False
+    for index in range(len(cues)):
+        if skip_next:
+            skip_next = False
+            continue
+        cue = cues[index]
+        if cue.duration_s >= min_duration_s:
+            repaired.append(cue)
+            continue
+        if index + 1 < len(cues):
+            next_cue = cues[index + 1]
+            if next_cue.start_s - cue.start_s >= min_duration_s:
+                repaired.append(
+                    Cue(cue.index, cue.start_s, next_cue.start_s, cue.lines, cue.warnings)
+                )
+                continue
+            merged_words = len(cue.text.split()) + len(next_cue.text.split())
+            if merged_words <= max_words:
+                merged_text = f"{cue.text} {next_cue.text}"
+                merged_lines = tuple(_wrap(merged_text, max_chars))
+                repaired.append(
+                    Cue(cue.index, cue.start_s, next_cue.end_s, merged_lines, cue.warnings)
+                )
+                skip_next = True
+                continue
+            warnings[index].append(f"short cue ({cue.duration_s:.2f}s) extended to next cue start")
+            repaired.append(Cue(cue.index, cue.start_s, next_cue.start_s, cue.lines, cue.warnings))
+            continue
+        # Final cue: extend into trailing silence (captions may outlast speech).
+        warnings[index].append(f"short final cue ({cue.duration_s:.2f}s) extended")
+        repaired.append(
+            Cue(cue.index, cue.start_s, cue.start_s + min_duration_s, cue.lines, cue.warnings)
+        )
+    cues = repaired
+
+    result: list[Cue] = []
+    for index, cue in enumerate(cues):
+        extra = tuple(warnings[index])
+        if len(cue.lines) > 1 or any(len(line) > max_chars for line in cue.lines):
+            extra += ("line budget exceeded",)
+        if len(cue.text.split()) < min_words:
+            extra += (f"fewer than {min_words} words",)
+        if len(cue.text.split()) > max_words:
+            extra += (f"more than {max_words} words",)
+        result.append(Cue(cue.index, cue.start_s, cue.end_s, cue.lines, extra))
+    return result
+
+
+def _timestamp(seconds: float, *, vtt: bool) -> str:
+    if seconds < 0:
+        seconds = 0.0
+    total_millis = int(round(seconds * 1000))
+    hours, rem = divmod(total_millis, 3_600_000)
+    minutes, rem = divmod(rem, 60_000)
+    secs, millis = divmod(rem, 1000)
+    separator = "." if vtt else ","
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}{separator}{millis:03d}"
+
+
+def export_srt(cues: list[Cue]) -> str:
+    blocks = []
+    for cue in cues:
+        body = "\n".join(cue.lines)
+        blocks.append(
+            f"{cue.index}\n{_timestamp(cue.start_s, vtt=False)} --> "
+            f"{_timestamp(cue.end_s, vtt=False)}\n{body}"
+        )
+    return "\n\n".join(blocks) + "\n"
+
+
+def export_vtt(cues: list[Cue]) -> str:
+    cue_blocks = []
+    for cue in cues:
+        body = "\n".join(cue.lines)
+        cue_blocks.append(
+            f"{_timestamp(cue.start_s, vtt=True)} --> {_timestamp(cue.end_s, vtt=True)}\n{body}"
+        )
+    return "WEBVTT\n\n" + "\n\n".join(cue_blocks) + "\n"
+
+
+def validate_cues(
+    cues: list[Cue],
+    *,
+    audio_duration_s: float | None = None,
+    min_words: int = MIN_WORDS_PER_CUE,
+    max_words: int = MAX_WORDS_PER_CUE,
+    max_chars: int = MAX_CHARS_PER_LINE,
+    max_lines: int = MAX_LINES_PER_CUE,
+    min_duration_s: float = MIN_CUE_DURATION_S,
+) -> list[str]:
+    """Return a list of rule violations; empty means the cue track is valid."""
+    violations: list[str] = []
+    previous_end = 0.0
+    for cue in cues:
+        word_count = len(cue.text.split())
+        if word_count < min_words:
+            violations.append(f"cue {cue.index}: {word_count} words < {min_words}")
+        if word_count > max_words:
+            violations.append(f"cue {cue.index}: {word_count} words > {max_words}")
+        if len(cue.lines) > max_lines:
+            violations.append(f"cue {cue.index}: {len(cue.lines)} lines > {max_lines}")
+        for line in cue.lines:
+            if len(line) > max_chars:
+                violations.append(f"cue {cue.index}: line {len(line)} chars > {max_chars}")
+        if cue.duration_s < min_duration_s - 1e-9:
+            violations.append(
+                f"cue {cue.index}: duration {cue.duration_s:.2f}s < {min_duration_s}s"
+            )
+        if cue.start_s < previous_end - 1e-9:
+            violations.append(f"cue {cue.index}: overlaps previous cue")
+        if cue.end_s < cue.start_s:
+            violations.append(f"cue {cue.index}: end before start")
+        if audio_duration_s is not None and cue.end_s > audio_duration_s + 1e-9:
+            violations.append(f"cue {cue.index}: ends past audio end")
+        previous_end = max(previous_end, cue.end_s)
+    return violations

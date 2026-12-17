@@ -1,0 +1,95 @@
+"""Voice module: TTS, ASR, verification, alignment and captions.
+
+From an approved script: synthesize narration per segment (glossary-expanded
+spoken text), transcribe the result back, verify the words, align script words
+to ASR word times, and build calm phrase captions (SRT/WebVTT). The same ASR
+path transcribes David's voice notes, chunking long audio at silences.
+
+Public API mirrors the module split:
+
+- ``client``: async OpenAI-compatible inference client (retries, error types).
+- ``tts``: per-segment synthesis, joined WAV, sample offsets, glossary spans.
+- ``glossary``: written -> spoken pronunciation overrides with span map.
+- ``asr``: transcription with chunking/reconciliation for long audio.
+- ``textnorm``: explicit, substitution-safe normalization rules.
+- ``verify``: expected vs heard words (omitted/added/substituted + positions).
+- ``align``: script words -> ASR word times, interpolation, coverage.
+- ``captions``: phrase cues, SRT/WebVTT export, validation.
+"""
+
+from studio.voice.align import (
+    AlignedWord,
+    AlignmentReport,
+    AsrWord,
+    TimedWrittenWord,
+    align,
+    project_to_written,
+)
+from studio.voice.asr import AsrSegment, TranscriptResult, transcribe
+from studio.voice.captions import Cue, build_cues, export_srt, export_vtt, validate_cues
+from studio.voice.client import (
+    InferenceBadResponseError,
+    InferenceClient,
+    InferenceConnectionError,
+    InferenceError,
+    InferenceRateLimitedError,
+    InferenceRequestError,
+    InferenceServerError,
+    InferenceTimeoutError,
+    ModelInfo,
+)
+from studio.voice.glossary import Glossary, GlossaryEntry, SpokenExpansion, WrittenSpan
+from studio.voice.textnorm import CanonicalToken, canonical_text, normalize
+from studio.voice.tts import (
+    ScriptSegment,
+    SegmentTiming,
+    SynthesisResult,
+    VoiceProfile,
+    global_written_spans,
+    synthesize,
+    synthesize_text,
+)
+from studio.voice.verify import VerificationReport, WordDiff, verify
+
+__all__ = [
+    "AlignedWord",
+    "AlignmentReport",
+    "AsrSegment",
+    "AsrWord",
+    "CanonicalToken",
+    "Cue",
+    "Glossary",
+    "GlossaryEntry",
+    "InferenceBadResponseError",
+    "InferenceClient",
+    "InferenceConnectionError",
+    "InferenceError",
+    "InferenceRateLimitedError",
+    "InferenceRequestError",
+    "InferenceServerError",
+    "InferenceTimeoutError",
+    "ModelInfo",
+    "ScriptSegment",
+    "SegmentTiming",
+    "SpokenExpansion",
+    "SynthesisResult",
+    "TimedWrittenWord",
+    "TranscriptResult",
+    "VerificationReport",
+    "VoiceProfile",
+    "WordDiff",
+    "WrittenSpan",
+    "align",
+    "build_cues",
+    "canonical_text",
+    "export_srt",
+    "export_vtt",
+    "global_written_spans",
+    "normalize",
+    "project_to_written",
+    "synthesize",
+    "synthesize_text",
+    "transcribe",
+    "validate_cues",
+    "verify",
+]

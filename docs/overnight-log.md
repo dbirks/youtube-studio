@@ -53,3 +53,6 @@ Decisions made while building without David present, and what was observed. Newe
 - **Publisher first version (Qwen4), NOT merged.** Its 82 tests pass, but my review reproduced nine failures against the fake server, including two runners uploading two videos,
   uploading to a channel other than the approved one, and sending a file changed after the hash check. Tests for all nine are written; a fix is queued. No Google API was contacted.
 - **Topic fact-check merged (Qwen4):** 85 of 85 claims confirmed, 13 statements listed that need a caveat. I confirmed the Gemma and DeepSeek table figures at the source too.
+- **Speech module merged (Qwen4).** 66 voices tried; default Kokoro af_heart, nobody has listened yet. My review found the word check added up number lists ("two, three and four" became 9, so "nine"
+  passed and the right words failed) and rejected "a KV cache". Fixed, with tests. The voice says "Engram" as "in-gram"; spelling it "En-gram" for the voice fixes it in most contexts, but the recogniser
+  still often writes "n-gram". Captions start about 0.2 s late. Both are queued.

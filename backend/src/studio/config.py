@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 #: Development database on the owner's machine; override with STUDIO_DATABASE_URL.
@@ -28,6 +29,28 @@ class Settings(BaseSettings):
     allowed_origins: str = ""
     max_chunk_bytes: int = DEFAULT_MAX_CHUNK_BYTES
     interrupted_after_s: int = DEFAULT_INTERRUPTED_AFTER_S
+
+    # --- speech / inference (OpenAI-compatible endpoint; never hardcode URLs or keys) ---
+    #: Base URL of the OpenAI-compatible inference endpoint (STUDIO_INFERENCE_BASE_URL).
+    inference_base_url: str | None = None
+    #: API key for that endpoint. Read from LLMC_API_KEY (or STUDIO_INFERENCE_API_KEY);
+    #: kept as SecretStr so it never appears in reprs or logs.
+    inference_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("LLMC_API_KEY", "STUDIO_INFERENCE_API_KEY"),
+    )
+    inference_timeout_s: float = 300.0
+    inference_connect_timeout_s: float = 10.0
+    inference_max_retries: int = 3
+    #: Defaults for narration synthesis; exact voice choice pending auditions.
+    tts_model: str = "kokoro-82m"
+    tts_voice: str = "af_heart"
+    tts_sample_rate: int = 24000
+    #: Silence inserted between synthesized segments (seconds).
+    tts_pause_s: float = 0.3
+    #: ASR used for accurate voice-note text; word times come from the word model.
+    asr_model: str = "qwen3-asr-1-7b"
+    asr_word_model: str = "nemotron-3-5-asr-0-6b"
 
     @property
     def allowed_origin_set(self) -> frozenset[str]:
