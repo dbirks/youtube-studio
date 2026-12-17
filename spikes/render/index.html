@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=1080, height=1920, initial-scale=1" />
+    <title>KV cache growth — spike C render</title>
+    <style>
+      html, body { margin: 0; padding: 0; background: #120a1f; overflow: hidden; }
+      #stage-wrap { position: relative; width: 1080px; height: 1920px; overflow: hidden; }
+      #stage, #overlay { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; display: block; }
+    </style>
+  </head>
+  <body>
+    <div id="stage-wrap">
+      <canvas id="stage" width="1080" height="1920"></canvas>
+      <canvas id="overlay" width="1080" height="1920"></canvas>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

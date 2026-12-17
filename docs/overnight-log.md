@@ -20,3 +20,8 @@ Decisions made while building without David present, and what was observed. Newe
 - **Capture backend merged:** 44 tests pass, including SIGKILL recovery, five overlapping finalize calls and a chunk arriving during joining.
   Not tested yet: real phone audio (iOS records MP4, not WebM), real ASR. Known small gaps: after `accept_gaps`, chunks lost from the very end are not
   listed in `missing_seqs`; a recording segment that cannot be decoded is skipped without telling anyone.
+- **Render spike merged:** 15 s, 1080x1920, 450 frames rendered in about 28 s on software GL; 40 frames identical in shuffled order; click sync
+  within 0.5 ms. Reran typecheck, tests and ffprobe, and looked at frames from the MP4. Decision: direct Three.js + headless Chromium + ffmpeg, no Remotion.
+  Software GL is pinned, because GPU pixels differ. **Still missing:** a real sandbox (Chromium ran with `--no-sandbox`; only page-level blocking was shown).
+  For the real videos: labels closer to what they name, and use the whole portrait frame.
+- **Model split (David):** use Qwen4 more, including for web research. DeepSeek keeps work that needs to see images.

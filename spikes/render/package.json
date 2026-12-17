@@ -1,0 +1,25 @@
+{
+  "name": "studio-spike-render",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "pretest": "pnpm build",
+    "test": "node scripts/test.mjs",
+    "preview": "node scripts/preview.mjs",
+    "prerender": "pnpm build",
+    "render": "node scripts/render.mjs"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-mono": "5.3.2",
+    "@fontsource/ibm-plex-sans": "5.3.1",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "playwright": "1.66.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.4"
+  }
+}
