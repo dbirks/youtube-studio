@@ -9,6 +9,7 @@
  */
 
 import type { RevisionCheck, RevisionSummary } from '../../api/types';
+import { formatClockTime } from './format';
 
 export type PublishPrivacy = 'private' | 'unlisted' | 'public';
 
@@ -65,6 +66,16 @@ export interface PublishOperation {
   error: string | null;
   youtube_url: string | null;
   can_resume: boolean;
+  /**
+   * The server's plain-words warning, e.g. the fields changed after the
+   * upload had already started with the earlier text. Null when nothing
+   * needs saying.
+   */
+  warning: string | null;
+  /** True while the runner waits for its next try after a mid-run failure. */
+  will_retry: boolean;
+  /** RFC3339 of the next try when will_retry, else null. */
+  retry_at: string | null;
 }
 
 export interface PublishRevision extends RevisionSummary {
@@ -89,6 +100,11 @@ export interface PublishPage {
   /** Same render already uploaded: warn before publishing again. */
   earlier_uploads: EarlierUpload[];
   operation: PublishOperation | null;
+  /**
+   * LOCAL EXTENSION: true when the PUT just cleared an approval, so the
+   * screen can say so in plain words (the server sends it on every page).
+   */
+  approval_cleared: boolean;
 }
 
 /* ---------- Local constants (not in the contract) ---------- */
@@ -178,6 +194,12 @@ export function stepLabelFor(step: string): string {
  */
 export function operationHeadline(operation: PublishOperation): string {
   if (operation.state === 'complete') return 'Published';
+  // A mid-run failure waits for its next try: the headline is the try time
+  // ("Trying again at 2:32 PM"), never "failed", while the runner retries.
+  if (operation.will_retry && operation.retry_at !== null) {
+    const when = formatClockTime(operation.retry_at);
+    if (when !== '') return `Trying again at ${when}`;
+  }
   const stopped =
     operation.unfinished_step !== null ? stepLabelFor(operation.unfinished_step) : null;
   if (operation.state === 'failed') {

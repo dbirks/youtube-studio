@@ -280,7 +280,18 @@ def _tag_problem(tags: list[str]) -> str | None:
     return None
 
 
-def _problems(fields: dict[str, Any], now: datetime) -> list[dict[str, str]]:
+def _sent_description(fields: dict[str, Any], footer: str) -> str:
+    """The description exactly as it is uploaded: the text plus the channel footer.
+
+    The page shows it, the digest covers it, the limits are checked on it and
+    the upload sends it. They must never be built in different ways: an
+    approval is for exactly what is sent.
+    """
+    description = str(fields.get("description") or "")
+    return f"{description}\n\n{footer}" if footer else description
+
+
+def _problems(fields: dict[str, Any], now: datetime, footer: str) -> list[dict[str, str]]:
     """validate.py's limits, in plain words, one entry per problem."""
     problems: list[dict[str, str]] = []
     title = str(fields.get("title") or "")
@@ -294,12 +305,13 @@ def _problems(fields: dict[str, Any], now: datetime) -> list[dict[str, str]]:
                 f"{TITLE_MAX_CHARS}.",
             }
         )
-    description = str(fields.get("description") or "")
+    description = _sent_description(fields, footer)
     if len(description) > DESCRIPTION_MAX_CHARS:
         problems.append(
             {
                 "field": "description",
-                "text": f"The description is {len(description)} characters; YouTube allows "
+                "text": f"The description{' with the channel footer' if footer else ''} is "
+                f"{len(description)} characters; YouTube allows "
                 f"at most {DESCRIPTION_MAX_CHARS}.",
             }
         )
@@ -381,6 +393,7 @@ def _build_intent(
     fields: dict[str, Any],
     render_sha: str,
     captions_sha: str | None,
+    footer: str,
 ) -> PublishIntent | None:
     """The intent the page's digest covers; None when fields are unbuildable."""
     try:
@@ -393,7 +406,7 @@ def _build_intent(
             render_sha256=render_sha or "",
             captions_sha256=captions_sha,
             title=str(fields.get("title") or ""),
-            description=str(fields.get("description") or ""),
+            description=_sent_description(fields, footer),
             tags=tuple(fields.get("tags") or ()),
             category_id=str(fields.get("category_id") or ""),
             language=str(fields.get("language") or ""),
@@ -564,12 +577,10 @@ async def get_page(
     )
     render_sha = rev.render_sha256 or (_file_sha(render_path) or "")
     captions_sha = _file_sha(captions_path)
-    intent = _build_intent(rev.id, fields, render_sha, captions_sha)
+    intent = _build_intent(rev.id, fields, render_sha, captions_sha, chan["footer"])
     digest = intent.digest() if intent is not None else ""
-    final_description = str(fields["description"])
-    if chan["footer"]:
-        final_description = f"{final_description}\n\n{chan['footer']}"
-    problems = _problems(fields, datetime.now(UTC))
+    final_description = _sent_description(fields, chan["footer"])
+    problems = _problems(fields, datetime.now(UTC), chan["footer"])
     approval_row = await _active_approval(session, rev.id)
     approval = (
         None
@@ -649,8 +660,12 @@ async def update_fields(
     current = _normalize_fields(draft, base) if draft is not None else base
     new_fields = _normalize_fields(overrides, current)
     captions_sha = _file_sha(await _captions_path_for(rev, session, app_settings))
-    current_intent = _build_intent(rev.id, current, rev.render_sha256 or "", captions_sha)
-    new_intent = _build_intent(rev.id, new_fields, rev.render_sha256 or "", captions_sha)
+    current_intent = _build_intent(
+        rev.id, current, rev.render_sha256 or "", captions_sha, chan["footer"]
+    )
+    new_intent = _build_intent(
+        rev.id, new_fields, rev.render_sha256 or "", captions_sha, chan["footer"]
+    )
     current_digest = current_intent.digest() if current_intent is not None else ""
     new_digest = new_intent.digest() if new_intent is not None else ""
     await session.execute(
@@ -740,7 +755,7 @@ async def approve(
     fields = _normalize_fields(draft, base) if draft is not None else base
     render_path = await _artifact_path(session, app_settings, rev.video_artifact_id)
     captions_path = await _captions_path_for(rev, session, app_settings)
-    problems = _problems(fields, datetime.now(UTC))
+    problems = _problems(fields, datetime.now(UTC), chan["footer"])
     if problems:
         raise ApiError(
             422,
@@ -751,7 +766,7 @@ async def approve(
         )
     render_sha = rev.render_sha256 or (_file_sha(render_path) or "")
     captions_sha = _file_sha(captions_path)
-    intent = _build_intent(rev.id, fields, render_sha, captions_sha)
+    intent = _build_intent(rev.id, fields, render_sha, captions_sha, chan["footer"])
     if intent is None:
         raise ApiError(
             422,
@@ -807,7 +822,7 @@ async def approve(
         )
     # The approval covers the exact bytes: re-hash the files now and store
     # what is actually on disk.
-    intent = _build_intent(rev.id, fields, actual_render_sha, captions_sha)
+    intent = _build_intent(rev.id, fields, actual_render_sha, captions_sha, chan["footer"])
     assert intent is not None
     now_dt = datetime.now(UTC)
     approval_id = uuid.uuid4()
@@ -944,6 +959,7 @@ async def resume(
         fields,
         render_sha,
         _file_sha(await _captions_path_for(rev, session, app_settings)),
+        chan["footer"],
     )
     digest = intent.digest() if intent is not None else ""
     approval_row = await _active_approval(session, rev.id)

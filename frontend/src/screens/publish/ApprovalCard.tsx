@@ -11,7 +11,7 @@
 
 import { Button, SectionLabel } from '../../ui';
 import './publish-approval.css';
-import { formatDateTime, timeZoneLabel } from './format';
+import { formatDateTime, formatTimecode, revisionHeading, timeZoneLabel } from './format';
 import { OperationRow } from './OperationRow';
 import { PRIVACY_LABELS, type PublishPage } from './types';
 
@@ -36,6 +36,67 @@ interface ApprovalCardProps {
   onRetrySave: () => void;
   onResume: () => void;
   resumePending: boolean;
+}
+
+/**
+ * What exactly the Approve button covers: the video itself (playable), its
+ * length, the channel, the title and the visibility with the scheduled
+ * time. The owner can check the version next to the button instead of
+ * approving a render they have not seen (handoff 06; ADR 0009).
+ */
+function ApprovalTarget({
+  page,
+  privacy,
+  publishAt,
+}: {
+  page: PublishPage;
+  privacy: keyof typeof PRIVACY_LABELS;
+  publishAt: string | null;
+}) {
+  const { revision } = page;
+  const duration = revision.duration_ms !== null ? formatTimecode(revision.duration_ms) : null;
+  const scheduled = privacy === 'private' && publishAt !== null;
+  return (
+    <div className="publish__approval-target" data-testid="publish-approval-target">
+      {/* biome-ignore lint/a11y/useMediaCaption: captions are burned into
+          the render; the contract forbids a second caption layer. */}
+      <video
+        src={revision.video_url}
+        poster={revision.poster_url ?? undefined}
+        controls
+        preload="metadata"
+        aria-label={`The video you are approving: ${revisionHeading(revision.title, revision.number)}`}
+        data-testid="publish-approval-video"
+      />
+      <dl className="publish__approval-facts">
+        <div>
+          <dt>Title on YouTube</dt>
+          <dd data-testid="publish-approval-title">{page.fields.title}</dd>
+        </div>
+        <div>
+          <dt>Version</dt>
+          <dd>{revisionHeading(revision.title, revision.number)}</dd>
+        </div>
+        <div>
+          <dt>Length</dt>
+          <dd>{duration ?? '—'}</dd>
+        </div>
+        <div>
+          <dt>Channel</dt>
+          <dd>{page.channel?.title ?? 'your channel'}</dd>
+        </div>
+        <div>
+          <dt>Visibility</dt>
+          <dd>
+            {PRIVACY_LABELS[privacy]}
+            {scheduled && publishAt !== null
+              ? ` · ${formatDateTime(publishAt)} (${timeZoneLabel(publishAt)})`
+              : ''}
+          </dd>
+        </div>
+      </dl>
+    </div>
+  );
 }
 
 export function ApprovalCard({
@@ -82,6 +143,9 @@ export function ApprovalCard({
     if (operation === null) {
       return `${when} The upload has not started yet.`;
     }
+    if (operation.will_retry && operation.retry_at !== null) {
+      return `${when} The upload hit a failure and the server is trying again on its own; nothing is needed from you.`;
+    }
     if (operation.state === 'complete' || operation.youtube_url !== null) {
       return `${when} The upload is complete — the video is on YouTube.`;
     }
@@ -94,25 +158,23 @@ export function ApprovalCard({
     return `${when} The upload is running below; nothing changes unless you change a field.`;
   })();
 
+  // The working row stays on screen while the server says something about
+  // it that matters — including the warning that the fields changed after
+  // the upload had already started, which clears the approval above it.
+  const operation = page.operation;
+  const showOperation = operation !== null && (approved || operation.warning !== null);
+
   return (
     <aside className="publish__approval" data-testid="publish-approval">
       <SectionLabel>Approval</SectionLabel>
 
       {approved ? (
-        <>
-          <span className="publish__approval-text" data-testid="publish-approved-note">
-            {approvedNote}
-          </span>
-          {page.operation !== null ? (
-            <OperationRow
-              operation={page.operation}
-              onResume={onResume}
-              resumePending={resumePending}
-            />
-          ) : null}
-        </>
+        <span className="publish__approval-text" data-testid="publish-approved-note">
+          {approvedNote}
+        </span>
       ) : !connected ? (
         <>
+          <ApprovalTarget page={page} privacy={privacy} publishAt={publishAt} />
           <span className="publish__approval-text" data-testid="publish-not-connected">
             No YouTube channel is connected, so nothing can be uploaded. Connect a channel in
             Settings → YouTube channel, or download the files and upload them yourself.
@@ -123,6 +185,7 @@ export function ApprovalCard({
         </>
       ) : (
         <>
+          <ApprovalTarget page={page} privacy={privacy} publishAt={publishAt} />
           <span className="publish__approval-text">{approvalSentence}</span>
           <span className="publish__approval-note">
             Changing the video or any field above clears the approval. The director can't publish on
@@ -208,6 +271,9 @@ export function ApprovalCard({
           </a>
         </>
       )}
+      {showOperation && operation !== null ? (
+        <OperationRow operation={operation} onResume={onResume} resumePending={resumePending} />
+      ) : null}
     </aside>
   );
 }

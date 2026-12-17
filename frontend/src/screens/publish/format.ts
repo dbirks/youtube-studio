@@ -70,6 +70,16 @@ export function timeZoneLabel(at: string): string {
   }
 }
 
+const CLOCK = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+
+/** "2:32 PM" from an RFC3339 string; "" when absent. The retry line uses it. */
+export function formatClockTime(value: string | null): string {
+  if (value === null || value === '') return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return CLOCK.format(date);
+}
+
 /** "m:ss" for milliseconds, used by evidence and check details. */
 export function formatTimecode(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));

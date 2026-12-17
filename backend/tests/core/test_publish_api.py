@@ -33,7 +33,7 @@ from typing import Any
 import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -1443,3 +1443,29 @@ async def test_stopping_the_app_mid_upload_continues_without_a_second_video(env)
     finally:
         await second.stop()
     assert _fake_state(env)["video_count"] == 1
+
+
+async def test_the_upload_sends_the_description_the_page_showed(env):
+    """Approval is for exactly what is sent, the channel footer included."""
+    seed = await _seed_revision(env)
+    page = await _page(env, seed.revision_id)
+    shown = page["final_description"]
+    assert shown != page["fields"]["description"]
+    await _approve(env, seed.revision_id, page["intent_digest"])
+    await env.runner.drain_once()
+    (video,) = _fake_state(env)["videos"].values()
+    assert video["snippet"]["description"] == shown
+
+
+async def test_a_new_footer_needs_a_new_approval(env):
+    seed = await _seed_revision(env)
+    page = await _page(env, seed.revision_id)
+    async with env.app.state.session_factory() as session:
+        async with session.begin():
+            row = (
+                await session.execute(select(Setting).where(Setting.section == "channel"))
+            ).scalar_one()
+            row.data = {**row.data, "description_footer": "Another footer"}
+    response = await _approve(env, seed.revision_id, page["intent_digest"])
+    assert response.status_code == 409
+    assert (await _page(env, seed.revision_id))["intent_digest"] != page["intent_digest"]

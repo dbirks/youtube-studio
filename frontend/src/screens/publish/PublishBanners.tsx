@@ -7,17 +7,26 @@ import { Banner } from '../../ui';
 import { formatAgo } from './format';
 import type { PublishPage } from './types';
 
-interface PublishBannersProps {
+export function PublishBanners({
+  page,
+  intentChanged,
+  approveError,
+}: {
   page: PublishPage;
   intentChanged: boolean;
-}
-
-export function PublishBanners({ page, intentChanged }: PublishBannersProps) {
+  /** The server's plain-words refusal when Approve was rejected (422 etc). */
+  approveError: string | null;
+}) {
   return (
     <>
       {page.channel?.test_mode === true ? (
         <div className="publish__test-mode" data-testid="publish-test-mode" role="status">
           Test mode: nothing is sent to YouTube.
+        </div>
+      ) : null}
+      {approveError !== null ? (
+        <div role="alert" data-testid="publish-approve-error">
+          <Banner title="Nothing was approved">{approveError}</Banner>
         </div>
       ) : null}
       {intentChanged ? (

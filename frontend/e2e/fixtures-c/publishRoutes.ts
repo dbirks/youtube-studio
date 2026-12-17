@@ -62,6 +62,7 @@ export async function handlePublishRoutes(
         fields,
         intent_digest: digest,
         approval: null,
+        approval_cleared: store.approval !== null && store.approval.current === true,
         final_description: `${fields.description}\n\n— Growing shelf, explained simply —`,
       };
       await json(route, publishBox.current);
@@ -96,6 +97,9 @@ export async function handlePublishRoutes(
         error: null,
         youtube_url: null,
         can_resume: false,
+        warning: null,
+        will_retry: false,
+        retry_at: null,
       },
     };
     await json(route, publishBox.current);

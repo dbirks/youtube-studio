@@ -89,6 +89,8 @@ export default function PublishScreen() {
   const [confirmingPublic, setConfirmingPublic] = useState(false);
   const [hadApproval, setHadApproval] = useState(false);
   const [intentChanged, setIntentChanged] = useState(false);
+  /** The server's plain-words refusal of the last Approve (422 etc). */
+  const [approveError, setApproveError] = useState<string | null>(null);
   const approvingRef = useRef(false);
   const saveSeqRef = useRef(0);
   const dirtyRef = useRef(false);
@@ -171,6 +173,7 @@ export default function PublishScreen() {
     setDirty(true);
     setConfirmingPublic(false);
     setIntentChanged(false);
+    setApproveError(null);
   }
 
   /** "Try again" after a failed save: PUT the current draft right away. */
@@ -240,6 +243,7 @@ export default function PublishScreen() {
       onSuccess: (next) => {
         approvingRef.current = false;
         setIntentChanged(false);
+        setApproveError(null);
         queryClient.setQueryData(publishQueryKeys.page(revisionId), next);
       },
       onError: (error: unknown) => {
@@ -247,7 +251,16 @@ export default function PublishScreen() {
         if (error instanceof ApiError && error.status === 409 && error.code === 'intent_changed') {
           setIntentChanged(true);
           void queryClient.invalidateQueries({ queryKey: publishQueryKeys.page(revisionId) });
+          return;
         }
+        // Any other refusal (uploads switched off, channel not configured,
+        // files moved) shows the server's plain words instead of failing
+        // silently; the download link stays offered.
+        setApproveError(
+          error instanceof ApiError && error.message !== ''
+            ? error.message
+            : 'The approval request failed. Nothing was uploaded.',
+        );
       },
     });
   }
@@ -283,7 +296,7 @@ export default function PublishScreen() {
 
   return (
     <div className="publish" data-testid="publish">
-      <PublishBanners page={page} intentChanged={intentChanged} />
+      <PublishBanners page={page} intentChanged={intentChanged} approveError={approveError} />
 
       <div className="publish__grid">
         <PreviewChecks page={page} />
@@ -303,7 +316,7 @@ export default function PublishScreen() {
           canApprove={canApprove}
           approvePending={approveMutation.isPending}
           confirmingPublic={confirmingPublic}
-          approvalCleared={hadApproval && !approved}
+          approvalCleared={(hadApproval && !approved) || page.approval_cleared === true}
           problems={problemTexts}
           onApprove={requestApprove}
           onCancelConfirm={() => setConfirmingPublic(false)}

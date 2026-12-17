@@ -92,6 +92,7 @@ export function publishPage(
     approval: null,
     earlier_uploads: [],
     operation: null,
+    approval_cleared: false,
   };
 
   switch (state) {
@@ -124,6 +125,9 @@ export function publishPage(
           error: null,
           youtube_url: null,
           can_resume: false,
+          warning: null,
+          will_retry: false,
+          retry_at: null,
         },
       };
     case 'complete':
@@ -137,6 +141,9 @@ export function publishPage(
           error: null,
           youtube_url: 'https://youtube.com/watch?v=done01',
           can_resume: false,
+          warning: null,
+          will_retry: false,
+          retry_at: null,
         },
       };
     case 'needs-attention':
@@ -150,6 +157,9 @@ export function publishPage(
           error: 'YouTube rejected the caption track encoding.',
           youtube_url: null,
           can_resume: true,
+          warning: null,
+          will_retry: false,
+          retry_at: null,
         },
       };
     case 'failed':
@@ -163,6 +173,9 @@ export function publishPage(
           error: 'The upload session expired.',
           youtube_url: null,
           can_resume: true,
+          warning: null,
+          will_retry: false,
+          retry_at: null,
         },
       };
     default:

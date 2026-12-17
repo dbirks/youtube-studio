@@ -64,6 +64,16 @@ export function OperationRow({ operation, onResume, resumePending }: OperationRo
         ) : null}
       </div>
 
+      {operation.warning !== null ? (
+        <p
+          className="publish__operation-warning"
+          role="alert"
+          data-testid="publish-operation-warning"
+        >
+          {operation.warning}
+        </p>
+      ) : null}
+
       {steps !== null ? (
         <ol className="publish__steps">
           {steps.map((step) => (
@@ -88,7 +98,9 @@ export function OperationRow({ operation, onResume, resumePending }: OperationRo
         </p>
       ) : null}
       {!needsAttention && operation.error !== null ? (
-        <p className="publish__operation-explain">{operation.error}</p>
+        <p className="publish__operation-explain" data-testid="publish-operation-reason">
+          {operation.error}
+        </p>
       ) : null}
 
       <div className="publish__operation-actions">

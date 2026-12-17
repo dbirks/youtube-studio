@@ -22,6 +22,41 @@
   line-height: 1.5;
   color: var(--muted);
 }
+/* What exactly is approved: the video, its length, channel, title, time. */
+.publish__approval-target {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.publish__approval-target video {
+  width: 100%;
+  max-width: 150px;
+  aspect-ratio: 9 / 16;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+}
+.publish__approval-facts {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.publish__approval-facts > div {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+.publish__approval-facts dt {
+  color: var(--muted);
+}
+.publish__approval-facts dd {
+  margin: 0;
+  color: var(--text);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
 .publish__approval-cleared {
   font-size: 13px;
   line-height: 1.5;
@@ -147,6 +182,16 @@
 }
 .publish__operation-explain {
   margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--warn-body);
+}
+.publish__operation-warning {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-control);
+  background: var(--warn-bg);
   font-size: 13px;
   line-height: 1.5;
   color: var(--warn-body);
