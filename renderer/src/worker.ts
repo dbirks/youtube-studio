@@ -43,7 +43,8 @@ class AppError extends Error {
 }
 
 interface CaptureResult {
-  png: string;
+  png: string | null;
+  same?: boolean;
   report?: LayoutFrameReport;
 }
 
@@ -60,10 +61,11 @@ interface StudioPageApi {
   };
   renderAndCapture(
     frame: number,
-    options: { scale: number; analyze: boolean },
+    options: { scale: number; analyze: boolean; pixelSkip?: boolean },
   ): Promise<CaptureResult>;
   motionAt(frame: number): string;
   fingerprintCurrent(): string;
+  profile(): Record<string, number>;
   audit(): { cspViolations: string[]; pageErrors: string[] };
   dispose(): void;
 }
@@ -85,6 +87,45 @@ function decodeDataUrl(url: string): Buffer {
   const idx = url.indexOf(marker);
   if (idx < 0) throw new Error("capture did not return a PNG data URL");
   return Buffer.from(url.slice(idx + marker.length), "base64");
+}
+
+function readChildrenOf(pid: number, out: number[]): void {
+  try {
+    for (const tid of fs.readdirSync(`/proc/${pid}/task`)) {
+      try {
+        const text = fs.readFileSync(`/proc/${pid}/task/${tid}/children`, "utf8").trim();
+        for (const token of text.split(/\s+/)) {
+          if (!token) continue;
+          const child = Number(token);
+          if (Number.isInteger(child) && child > 0) {
+            out.push(child);
+            readChildrenOf(child, out);
+          }
+        }
+      } catch {
+        /* task exited */
+      }
+    }
+  } catch {
+    /* process exited */
+  }
+}
+
+/** CPU time (ms) of this worker's whole process tree (Chromium, ffmpeg, node). */
+function treeCpuMs(rootPid: number): number {
+  const pids = [rootPid];
+  readChildrenOf(rootPid, pids);
+  let total = 0;
+  for (const pid of pids) {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const parts = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      total += (Number(parts[11]) + Number(parts[12])) * 10; // USER_HZ = 100
+    } catch {
+      /* exited */
+    }
+  }
+  return total;
 }
 
 function staged(...parts: string[]): string {
@@ -138,7 +179,7 @@ function exportArtifacts(): void {
   ensureDir(outExport);
   const framesDir = staged("frames");
   if (fs.existsSync(framesDir)) copyDir(framesDir, path.join(outExport, "frames"));
-  for (const name of ["report.json", "video.mp4", "poster.png"]) {
+  for (const name of ["report.json", "video.mp4", "poster.png", "profile.json"]) {
     const src = staged(name);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(outExport, name));
   }
@@ -345,20 +386,41 @@ async function main(): Promise<void> {
     if (bootError) throw new AppError("scene_boot_error", String(bootError));
 
     const studioPage = page;
+    if (process.env.STUDIO_NO_SKIP === "1") {
+      await studioPage.evaluate(() => {
+        (window as unknown as { __studioForceFull?: boolean }).__studioForceFull = true;
+      });
+    }
     const meta = await studioPage.evaluate(() =>
       (window as unknown as StudioWindow).__studio.meta(),
     );
     const gl = meta.gl;
     const pageLoadMs = +(hrtimeMs() - pageLoadStart).toFixed(1);
 
+    const pixelSkip = process.env.STUDIO_PIXEL_SKIP === "1";
+    const profiling = process.env.STUDIO_PROFILE === "1";
+    let profEvalMs = 0;
+    let profDecodeMs = 0;
+    let profStdinMs = 0;
+    let ffWallMs = 0;
+    let ffCpuMs = 0;
+    let ffCpuTimer: NodeJS.Timeout | null = null;
+
     async function capture(frame: number, scale: number, analyze: boolean): Promise<CaptureResult> {
-      return studioPage.evaluate(
-        async (args: { frame: number; scale: number; analyze: boolean }) => {
+      const mark = hrtimeMs();
+      const result = await studioPage.evaluate(
+        async (args: { frame: number; scale: number; analyze: boolean; pixelSkip: boolean }) => {
           const api = (window as unknown as StudioWindow).__studio;
-          return api.renderAndCapture(args.frame, { scale: args.scale, analyze: args.analyze });
+          return api.renderAndCapture(args.frame, {
+            scale: args.scale,
+            analyze: args.analyze,
+            pixelSkip: args.pixelSkip,
+          });
         },
-        { frame, scale, analyze },
+        { frame, scale, analyze, pixelSkip },
       );
+      profEvalMs += hrtimeMs() - mark;
+      return result;
     }
 
     async function fingerprintCurrent(): Promise<string> {
@@ -384,9 +446,14 @@ async function main(): Promise<void> {
     let probeFacts: Record<string, unknown> | null = null;
 
     if (job.mode === "preview") {
+      let lastBuf: Buffer | null = null;
       for (const frame of previewFrames) {
         const result = await capture(frame, 0.5, true);
-        const buf = decodeDataUrl(result.png);
+        const decodeMark = hrtimeMs();
+        const buf: Buffer | null = result.same ? lastBuf : decodeDataUrl(result.png ?? "");
+        profDecodeMs += hrtimeMs() - decodeMark;
+        if (!buf) throw new AppError("render_failed", "identical-frame reuse before first frame");
+        lastBuf = buf;
         writeStaged(`frames/frame-${pad4(frame)}.png`, buf);
         if (result.report) sampleReports.set(frame, { ...result.report, frame });
         const fp = await fingerprintCurrent();
@@ -450,6 +517,18 @@ async function main(): Promise<void> {
       ];
       const ff = spawn("/usr/bin/ffmpeg", ffArgs, { stdio: ["pipe", "ignore", "pipe"] });
       let ffStderr = "";
+      const ffSpawnMark = hrtimeMs();
+      ffCpuTimer = profiling
+        ? setInterval(() => {
+            try {
+              const stat = fs.readFileSync(`/proc/${ff.pid}/stat`, "utf8");
+              const parts = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+              ffCpuMs = (Number(parts[11]) + Number(parts[12])) * 10;
+            } catch {
+              /* exited */
+            }
+          }, 250)
+        : null;
       ff.stderr.on("data", (d) => {
         ffStderr += String(d);
       });
@@ -457,25 +536,44 @@ async function main(): Promise<void> {
         if ((err as NodeJS.ErrnoException).code !== "EPIPE") ffStderr += String(err);
       });
       const ffDone = new Promise<{ code: number | null; signal: string | null }>((resolve) => {
-        ff.on("close", (code, signal) => resolve({ code, signal }));
+        ff.on("close", (code, signal) => {
+          ffWallMs = hrtimeMs() - ffSpawnMark;
+          resolve({ code, signal });
+        });
       });
       const posterIdx = posterFrame(job, FPS);
+      let lastBuf: Buffer | null = null;
       try {
         for (let frame = 0; frame < frames; frame++) {
           const needsReport = sampledSet.has(frame);
           const result = await capture(frame, 1, needsReport);
-          const buf = decodeDataUrl(result.png);
+          const decodeMark = hrtimeMs();
+          let buf: Buffer | null;
+          if (result.same) {
+            buf = lastBuf;
+          } else {
+            buf = decodeDataUrl(result.png ?? "");
+            lastBuf = buf;
+          }
+          profDecodeMs += hrtimeMs() - decodeMark;
+          if (!buf) throw new AppError("render_failed", "identical-frame reuse before first frame");
           if (needsReport && result.report) sampleReports.set(frame, { ...result.report, frame });
           if (needsReport) writeStaged(`frames/frame-${pad4(frame)}.png`, buf);
           if (frame === posterIdx) writeStaged("poster.png", buf);
           if (motionSet.has(frame)) recordMotion(frame, await fingerprintCurrent());
           framesRendered++;
+          const writeMark = hrtimeMs();
           if (!ff.stdin.write(buf)) {
             await new Promise<void>((resolve) => ff.stdin.once("drain", () => resolve()));
           }
+          profStdinMs += hrtimeMs() - writeMark;
         }
         ff.stdin.end();
         const ffResult = await ffDone;
+        if (ffCpuTimer) {
+          clearInterval(ffCpuTimer);
+          ffCpuTimer = null;
+        }
         if (ffResult.code !== 0) {
           if (/No space left|ENOSPC/i.test(ffStderr)) {
             throw new AppError(
@@ -489,6 +587,10 @@ async function main(): Promise<void> {
           );
         }
       } catch (err) {
+        if (ffCpuTimer) {
+          clearInterval(ffCpuTimer);
+          ffCpuTimer = null;
+        }
         ff.stdin.destroy();
         ff.kill("SIGKILL");
         await ffDone.catch(() => {});
@@ -562,6 +664,34 @@ async function main(): Promise<void> {
       ms_per_frame: +msPerFrame.toFixed(1),
       worker_total_ms: +(hrtimeMs() - workerStart).toFixed(1),
     };
+    if (profiling) {
+      const pageProfile = await studioPage.evaluate(() =>
+        (window as unknown as StudioWindow).__studio.profile(),
+      );
+      writeStaged(
+        "profile.json",
+        JSON.stringify(
+          {
+            job_id: jobId,
+            pixel_skip: pixelSkip,
+            page: pageProfile,
+            worker: {
+              frames_rendered: framesRendered,
+              evaluate_ms: +profEvalMs.toFixed(1),
+              decode_ms: +profDecodeMs.toFixed(1),
+              ffmpeg_stdin_ms: +profStdinMs.toFixed(1),
+              ffmpeg_wall_ms: +ffWallMs.toFixed(1),
+              ffmpeg_cpu_ms: Math.round(ffCpuMs),
+              process_tree_cpu_ms: Math.round(treeCpuMs(process.pid)),
+              worker_total_ms: timings.worker_total_ms,
+            },
+            note: "phase ms are in-page; cpu times overlap wall time; ffmpeg runs concurrently with capture",
+          },
+          null,
+          2,
+        ),
+      );
+    }
     const reportJson: Record<string, unknown> = {
       contract: 1,
       job_id: jobId,

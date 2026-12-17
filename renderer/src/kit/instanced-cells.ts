@@ -100,8 +100,22 @@ export function buildCells(ctx: KitContext, options: CellsOptions): CellsHandleI
       rowColors.push(v === undefined ? baseColor : ctx.palette.resolve(v));
     }
   }
+  const colorScratch = new THREE.Color();
   function setColorAt(mesh: THREE.InstancedMesh, index: number, hex: string): void {
-    mesh.setColorAt(index, new THREE.Color(hex));
+    mesh.setColorAt(index, colorScratch.set(hex));
+  }
+  /** True when the instance colors already hold these bands (no GPU re-upload needed). */
+  function cellColorsMatch(mesh: THREE.InstancedMesh, index: number, hex: string): boolean {
+    const attr = mesh.instanceColor;
+    if (!attr) return false;
+    const arr = attr.array as Float32Array;
+    colorScratch.set(hex);
+    const o = index * 3;
+    return (
+      arr[o] === Math.fround(colorScratch.r) &&
+      arr[o + 1] === Math.fround(colorScratch.g) &&
+      arr[o + 2] === Math.fround(colorScratch.b)
+    );
   }
   for (let row = 0; row < rows; row++) {
     const base = rowColors[row];
@@ -136,6 +150,16 @@ export function buildCells(ctx: KitContext, options: CellsOptions): CellsHandleI
     const c = Math.max(0, Math.min(cols - 1, Math.floor(col)));
     const i = r * cols + c;
     const bands = bandsFor(ctx.palette.resolve(color));
+    // Skip the write + instanceColor re-upload when nothing visually changed: scenes
+    // commonly repaint every cell every frame, and identical colors must not make
+    // the frame look changed to the identical-frame skip logic.
+    if (
+      cellColorsMatch(top, i, bands.top) &&
+      cellColorsMatch(front, i, bands.front) &&
+      cellColorsMatch(side, i, bands.side)
+    ) {
+      return;
+    }
     setColorAt(top, i, bands.top);
     setColorAt(front, i, bands.front);
     setColorAt(side, i, bands.side);

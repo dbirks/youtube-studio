@@ -2,6 +2,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import * as os from "node:os";
 import path from "node:path";
 import type { RendererConfig } from "./config.js";
 
@@ -90,7 +91,8 @@ export function sandboxUnavailableMessage(config: RendererConfig): string | null
 
 export function buildBwrapArgs(config: RendererConfig, spec: SandboxSpec): string[] {
   const limits = config.limits;
-  const cores = Math.max(1, Math.floor(limits.cpus));
+  // Never pin to more cores than the host can actually use (small pods, cgroup limits).
+  const cores = Math.max(1, Math.min(Math.floor(limits.cpus), os.availableParallelism()));
   const coreList = cores === 1 ? "0" : `0-${cores - 1}`;
   const cpuSeconds = Math.max(1, Math.ceil(limits.cpu_seconds));
   return [
@@ -175,6 +177,15 @@ export function buildBwrapArgs(config: RendererConfig, spec: SandboxSpec): strin
     "--setenv",
     "JOB_ID",
     spec.jobId,
+    ...(process.env.STUDIO_PROFILE === "1"
+      ? (["--setenv", "STUDIO_PROFILE", "1"] as const)
+      : ([] as const)),
+    ...(process.env.STUDIO_PIXEL_SKIP === "1"
+      ? (["--setenv", "STUDIO_PIXEL_SKIP", "1"] as const)
+      : ([] as const)),
+    ...(process.env.STUDIO_NO_SKIP === "1"
+      ? (["--setenv", "STUDIO_NO_SKIP", "1"] as const)
+      : ([] as const)),
     "/usr/bin/prlimit",
     `--nproc=${Math.max(32, Math.floor(limits.processes))}`,
     `--cpu=${cpuSeconds}`,

@@ -8,7 +8,7 @@
     "output_bytes": 134217728,
     "output_file_bytes": 33554432,
     "open_files": 4096,
-    "cpus": 2,
+    "cpus": 4,
     "scratch_bytes": 536870912
   },
   "poll_interval_ms": 100,

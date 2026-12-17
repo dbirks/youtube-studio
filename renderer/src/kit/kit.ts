@@ -1,5 +1,6 @@
 // Assemble the scene toolkit: typed scene API plus the runtime used by the harness.
 import * as THREE from "three";
+import { hashOverlayState } from "../harness/state-hash.js";
 import {
   clamp01,
   easeInCubic,
@@ -55,6 +56,8 @@ export interface KitRuntime {
   setUpdate(update: SceneUpdate): void;
   beginFrame(tMs: number): OverlayItem[] | null;
   applyCamera(): void;
+  /** Fingerprint of overlay registry state, for identical-frame skipping. */
+  hashOverlayState(): string;
   drawOverlay(
     ctx: CanvasRenderingContext2D,
     tMs: number,
@@ -345,6 +348,9 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     },
     currentTime(): number {
       return ctx.currentT;
+    },
+    hashOverlayState(): string {
+      return hashOverlayState(ctx.overlay, (p) => projectPoint(p));
     },
     drawOverlay(
       ctx2d: CanvasRenderingContext2D,

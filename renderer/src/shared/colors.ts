@@ -68,12 +68,21 @@ export interface Bands {
   side: string;
 }
 
+const bandsCache = new Map<string, Bands>();
+
+// Pure function; memoized because update() loops call it per cell per frame.
 export function bandsFor(baseHex: string): Bands {
-  return {
-    top: mixHex(baseHex, "#ffffff", 0.22),
-    front: baseHex,
-    side: mixHex(baseHex, "#000000", 0.22),
-  };
+  let bands = bandsCache.get(baseHex);
+  if (!bands) {
+    bands = {
+      top: mixHex(baseHex, "#ffffff", 0.22),
+      front: baseHex,
+      side: mixHex(baseHex, "#000000", 0.22),
+    };
+    if (bandsCache.size > 512) bandsCache.clear();
+    bandsCache.set(baseHex, bands);
+  }
+  return bands;
 }
 
 function channelLuminance(v: number): number {

@@ -14,6 +14,7 @@ import {
 import { createPalette } from "../shared/colors.js";
 import type { PaletteInput } from "../shared/types.js";
 import { analyzeFrame, type LayoutFrameReport } from "./analyze.js";
+import { hashCaptions, hashSceneState } from "./state-hash.js";
 
 const WIDTH = 1080;
 const HEIGHT = 1920;
@@ -42,10 +43,11 @@ interface StudioApi {
   meta(): Record<string, unknown>;
   renderAndCapture(
     frame: number,
-    options: { scale: number; analyze: boolean },
-  ): Promise<{ png: string; report?: LayoutFrameReport }>;
+    options: { scale: number; analyze: boolean; pixelSkip?: boolean },
+  ): Promise<{ png: string | null; same?: boolean; report?: LayoutFrameReport }>;
   motionAt(frame: number): string;
   fingerprintCurrent(): string;
+  profile(): Record<string, number>;
   glInfo(): Record<string, string>;
   audit(): { cspViolations: string[]; pageErrors: string[] };
   dispose(): void;
@@ -177,6 +179,33 @@ async function boot(): Promise<void> {
 
   let state: RenderState | null = null;
 
+  interface FullRenderRecord {
+    overlayItems: OverlayItem[];
+    captions: CaptionItem[];
+    geometryBlocks: GeometryBlock[];
+    arrowObstacles: ArrowObstacle[];
+  }
+  let lastFull: FullRenderRecord | null = null;
+  let prevSceneHash: string | null = null;
+  let prevOverlayHash: string | null = null;
+  let prevCaptionHash: string | null = null;
+  let baseMatchesComposite = false;
+  let lastPixelHash: string | null = null;
+  const prof = {
+    update_ms: 0,
+    hash_ms: 0,
+    webgl_ms: 0,
+    overlay_draw_ms: 0,
+    composite_ms: 0,
+    pixel_hash_ms: 0,
+    png_ms: 0,
+    analyze_ms: 0,
+    fingerprint_ms: 0,
+    full_frames: 0,
+    skipped_frames: 0,
+    same_frames: 0,
+  };
+
   function errorMessage(err: unknown): string {
     if (err instanceof Error) return err.stack ?? err.message;
     return String(err);
@@ -186,12 +215,25 @@ async function boot(): Promise<void> {
     return Math.min(Math.max(0, frame) * (1000 / FPS), job.duration_ms);
   }
 
-  function renderState(frame: number, needBase: boolean): RenderState {
+  function renderState(frame: number, needBase: boolean): RenderState & { skipped: boolean } {
+    const forceFull =
+      (window as unknown as { __studioForceFull?: boolean }).__studioForceFull === true;
     const safeFrame = Math.max(0, Math.min(frames - 1, Math.floor(frame)));
     const tMs = frameTime(safeFrame);
+    let mark = performance.now();
+    let sceneHash: string;
+    let captions: CaptionItem[];
+    let captionHash: string;
+    let overlayHash: string;
     try {
       runtime.beginFrame(tMs);
-      renderer.render(kit.scene, kit.camera);
+      prof.update_ms += performance.now() - mark;
+      mark = performance.now();
+      sceneHash = hashSceneState(kit.scene, kit.camera);
+      captions = layoutCaptions(overlayCtx, job.cues ?? [], tMs, palette, { width: WIDTH });
+      captionHash = hashCaptions(captions);
+      overlayHash = runtime.hashOverlayState();
+      prof.hash_ms += performance.now() - mark;
     } catch (err) {
       throw new Error(
         `scene runtime error at frame ${safeFrame} (${Math.round(tMs)} ms): ${errorMessage(err)}`,
@@ -201,12 +243,55 @@ async function boot(): Promise<void> {
     if (renderer.getContext().isContextLost()) {
       throw new Error(`webgl context lost at frame ${safeFrame} (${Math.round(tMs)} ms)`);
     }
+    const unchanged =
+      !forceFull &&
+      lastFull !== null &&
+      sceneHash === prevSceneHash &&
+      overlayHash === prevOverlayHash &&
+      captionHash === prevCaptionHash;
+    prevSceneHash = sceneHash;
+    prevOverlayHash = overlayHash;
+    prevCaptionHash = captionHash;
+    if (unchanged && lastFull) {
+      // Scene graph, camera, overlay items and captions are all unchanged: the
+      // composited picture is identical to the previous frame's, so keep the
+      // previous canvases and let the worker reuse the previous frame's bytes.
+      prof.skipped_frames++;
+      if (needBase && !baseMatchesComposite) {
+        baseCtx.globalCompositeOperation = "copy";
+        baseCtx.drawImage(stage, 0, 0);
+        baseMatchesComposite = true;
+      }
+      const reused = lastFull;
+      return {
+        frame: safeFrame,
+        tMs,
+        overlayItems: reused.overlayItems,
+        captions: reused.captions,
+        geometryBlocks: reused.geometryBlocks,
+        arrowObstacles: reused.arrowObstacles,
+        skipped: true,
+      };
+    }
+    mark = performance.now();
+    try {
+      renderer.render(kit.scene, kit.camera);
+    } catch (err) {
+      throw new Error(
+        `scene runtime error at frame ${safeFrame} (${Math.round(tMs)} ms): ${errorMessage(err)}`,
+      );
+    }
+    prof.webgl_ms += performance.now() - mark;
+    if (renderer.getContext().isContextLost()) {
+      throw new Error(`webgl context lost at frame ${safeFrame} (${Math.round(tMs)} ms)`);
+    }
+    mark = performance.now();
     overlayCtx.clearRect(0, 0, WIDTH, HEIGHT);
-    const captions = layoutCaptions(overlayCtx, job.cues ?? [], tMs, palette, { width: WIDTH });
     const captionBounds = captions.map((c) => c.bounds);
     const overlayResult = runtime.drawOverlay(overlayCtx, tMs, captionBounds);
     drawCaptions(overlayCtx, captions);
-
+    prof.overlay_draw_ms += performance.now() - mark;
+    mark = performance.now();
     compositeCtx.globalCompositeOperation = "copy";
     if (needBase) {
       baseCtx.globalCompositeOperation = "copy";
@@ -217,6 +302,15 @@ async function boot(): Promise<void> {
     }
     compositeCtx.globalCompositeOperation = "source-over";
     compositeCtx.drawImage(overlay, 0, 0);
+    prof.composite_ms += performance.now() - mark;
+    baseMatchesComposite = needBase;
+    lastFull = {
+      overlayItems: overlayResult.items,
+      captions,
+      geometryBlocks: overlayResult.geometryBlocks,
+      arrowObstacles: overlayResult.arrowObstacles,
+    };
+    prof.full_frames++;
     return {
       frame: safeFrame,
       tMs,
@@ -224,14 +318,43 @@ async function boot(): Promise<void> {
       captions,
       geometryBlocks: overlayResult.geometryBlocks,
       arrowObstacles: overlayResult.arrowObstacles,
+      skipped: false,
     };
   }
 
   function fingerprint(): string {
+    const mark = performance.now();
     smallCtx.imageSmoothingEnabled = true;
     smallCtx.globalCompositeOperation = "copy";
     smallCtx.drawImage(composite, 0, 0, 270, 480);
-    return fnvHash(smallCtx.getImageData(0, 0, 270, 480).data);
+    const hash = fnvHash(smallCtx.getImageData(0, 0, 270, 480).data);
+    prof.fingerprint_ms += performance.now() - mark;
+    return hash;
+  }
+
+  /** Full-resolution fingerprint of the composited frame (identical-pixel skip). */
+  function hashCompositePixels(): string {
+    const data = compositeCtx.getImageData(0, 0, WIDTH, HEIGHT).data;
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    if (data.byteOffset % 4 === 0) {
+      const u32 = new Uint32Array(data.buffer, data.byteOffset, data.length >> 2);
+      for (let i = 0; i < u32.length; i++) {
+        const v = u32[i];
+        h1 = Math.imul(h1 ^ v, 0x01000193);
+        h2 = Math.imul(h2 ^ ((v >>> 16) | (v << 16)), 0x811c9dc5);
+      }
+    } else {
+      for (let i = 0; i < data.length; i += 4) {
+        const v = data[i] + (data[i + 1] << 8) + (data[i + 2] << 16) + (data[i + 3] << 24);
+        h1 = Math.imul(h1 ^ v, 0x01000193);
+        h2 = Math.imul(h2 ^ (v >>> 16), 0x811c9dc5);
+      }
+    }
+    return (
+      `00000000${(h1 >>> 0).toString(16)}`.slice(-8) +
+      `00000000${(h2 >>> 0).toString(16)}`.slice(-8)
+    );
   }
 
   function scalePng(scale: number): string {
@@ -285,11 +408,48 @@ async function boot(): Promise<void> {
         gl: glInfo(),
       };
     },
-    async renderAndCapture(frame: number, options: { scale: number; analyze: boolean }) {
+    async renderAndCapture(
+      frame: number,
+      options: { scale: number; analyze: boolean; pixelSkip?: boolean },
+    ) {
       const next = renderState(frame, options.analyze);
       state = next;
-      const png = scalePng(options.scale);
-      if (!options.analyze) return { png };
+      if (next.skipped && lastFull) {
+        // Picture identical to the previous frame: no PNG, worker reuses prior bytes.
+        let report: LayoutFrameReport | undefined;
+        if (options.analyze) {
+          const mark = performance.now();
+          report = analyzeFrame({
+            width: WIDTH,
+            height: HEIGHT,
+            frame: next.frame,
+            t_ms: next.tMs,
+            overlayItems: lastFull.overlayItems,
+            captions: lastFull.captions,
+            geometryBlocks: lastFull.geometryBlocks,
+            arrowObstacles: lastFull.arrowObstacles,
+            baseCtx: baseCtx,
+            compositeCtx: compositeCtx,
+            palette,
+          });
+          prof.analyze_ms += performance.now() - mark;
+        }
+        return report ? { png: null, same: true, report } : { png: null, same: true };
+      }
+      let same = false;
+      if (options.pixelSkip) {
+        const mark = performance.now();
+        const fullHash = hashCompositePixels();
+        prof.pixel_hash_ms += performance.now() - mark;
+        same = lastPixelHash !== null && fullHash === lastPixelHash;
+        lastPixelHash = fullHash;
+        if (same) prof.same_frames++;
+      }
+      const pngMark = performance.now();
+      const png = same ? null : scalePng(options.scale);
+      prof.png_ms += performance.now() - pngMark;
+      if (!options.analyze) return { png, same };
+      const analyzeMark = performance.now();
       const report = analyzeFrame({
         width: WIDTH,
         height: HEIGHT,
@@ -303,7 +463,8 @@ async function boot(): Promise<void> {
         compositeCtx: compositeCtx,
         palette,
       });
-      return { png, report };
+      prof.analyze_ms += performance.now() - analyzeMark;
+      return { png, same, report };
     },
     motionAt(frame: number): string {
       state = renderState(frame, false);
@@ -311,6 +472,9 @@ async function boot(): Promise<void> {
     },
     fingerprintCurrent(): string {
       return fingerprint();
+    },
+    profile(): Record<string, number> {
+      return { ...prof };
     },
     glInfo,
     audit(): { cspViolations: string[]; pageErrors: string[] } {
@@ -331,6 +495,13 @@ async function boot(): Promise<void> {
   w.__studio = api;
   w.__studioReady = true;
   renderState(0, false);
+  // The boot warm-up render must not make the worker's first capture look
+  // "unchanged": there are no previous bytes to reuse yet.
+  lastFull = null;
+  prevSceneHash = null;
+  prevOverlayHash = null;
+  prevCaptionHash = null;
+  baseMatchesComposite = false;
 }
 
 const win = window as unknown as { __studioReady?: boolean; __studioError?: string };

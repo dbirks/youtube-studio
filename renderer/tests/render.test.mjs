@@ -400,3 +400,88 @@ export default defineScene((k) => {
   assert.match(result.error.message, /loop|bound|termination|CPU/i);
   assert.deepEqual(fs.readdirSync(path.join(spool, "out", "cpu-loop-test")), ["result.json"]);
 });
+
+test("frame skipping never freezes a change made with plain three.js", async () => {
+  // Step n changes exactly one property, so a property the skip check misses repeats a frame.
+  const scene = `import * as THREE from "three";
+import { defineScene } from "@studio/kit";
+export default defineScene((k) => {
+  k.box({ at: [0, 0, 0], size: [8, 0.2, 8] });
+  const add = <T extends THREE.Object3D>(o: T, x: number, y: number, z: number): T => {
+    o.position.set(x, y, z);
+    k.scene.add(o);
+    return o;
+  };
+  const dots = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255, 0, 0, 0, 255]), 2, 1);
+  dots.wrapS = THREE.RepeatWrapping;
+  dots.needsUpdate = true;
+  const spriteMat = new THREE.SpriteMaterial({ color: 0xff8800 });
+  add(new THREE.Sprite(spriteMat), 1, 2, 1).scale.set(2, 1, 1);
+  const glow = new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0x000000 });
+  add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), glow), 4, 1, 1);
+  const mapped = new THREE.MeshBasicMaterial({ map: dots });
+  add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mapped), 7, 1, 1);
+  const pointMat = new THREE.PointsMaterial({ color: 0xffffff, size: 10, sizeAttenuation: false });
+  const pointGeo = new THREE.BufferGeometry();
+  pointGeo.setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0], 3));
+  add(new THREE.Points(pointGeo, pointMat), 1, 2, 5);
+  const morphGeo = new THREE.BoxGeometry(1, 1, 1);
+  const base = morphGeo.getAttribute("position");
+  const tall = Array.from(base.array, (v, i) => (i % 3 === 1 ? v * 3 : v));
+  morphGeo.morphAttributes.position = [new THREE.Float32BufferAttribute(tall, 3)];
+  const morph = add(new THREE.Mesh(morphGeo, new THREE.MeshBasicMaterial({ color: 0x66ccff })), 4, 1, 5);
+  morph.updateMorphTargets();
+  add(new THREE.Mesh(new THREE.PlaneGeometry(8, 8), new THREE.MeshStandardMaterial()), 4, 0.4, 4).rotation.x = -Math.PI / 2;
+  const spot = add(new THREE.SpotLight(0xffffff, 400, 0, 0.2), 4, 8, 4);
+  const sky = new THREE.HemisphereLight(0x222222, 0x222222, 1);
+  k.scene.add(sky);
+  const dashMat = new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 0.2, gapSize: 0.2 });
+  const line = add(
+    new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(8, 0, 0)]),
+      dashMat,
+    ), 0, 3, 8);
+  line.computeLineDistances();
+  return (t: number) => {
+      const n = Math.round(t / 100);
+      spriteMat.opacity = 1;
+      spriteMat.color.set(n >= 1 ? 0x00ff00 : 0xff8800);
+      spriteMat.rotation = n >= 2 ? 1 : 0;
+      glow.emissive.set(n >= 3 ? 0xff0000 : 0x000000);
+      glow.emissiveIntensity = n >= 4 ? 0.4 : 1;
+      dots.offset.x = n >= 5 ? 0.5 : 0;
+      pointMat.size = n >= 6 ? 40 : 10;
+      if (morph.morphTargetInfluences) morph.morphTargetInfluences[0] = n >= 7 ? 1 : 0;
+      spot.angle = n >= 8 ? 0.5 : 0.2;
+      spot.target.position.x = n >= 9 ? 3 : 0;
+      spot.target.updateMatrixWorld();
+      sky.groundColor.set(0x222222);
+      sky.color.set(n >= 10 ? 0x00aaff : 0x222222);
+      dashMat.gapSize = n >= 11 ? 0.8 : 0.2;
+  };
+});
+`;
+  const steps = 12;
+  const frames_ms = Array.from({ length: steps }, (_, n) => n * 100);
+  const hashesOf = async (id) => {
+    writeJob(spool, id, { duration_ms: 2000, frames_ms, scene });
+    const result = await renderJob(config, id);
+    assert.equal(result.state, "done", JSON.stringify(result.error));
+    return Object.values(result.hashes.output.frames);
+  };
+  process.env.STUDIO_NO_SKIP = "1";
+  let truth;
+  try {
+    truth = await hashesOf("skip-off");
+  } finally {
+    delete process.env.STUDIO_NO_SKIP;
+  }
+  assert.equal(
+    new Set(truth).size,
+    steps,
+    `every step must be visible: ${truth.map((h) => h.slice(0, 6))}`,
+  );
+  const skipped = await hashesOf("skip-on");
+  const frozen = skipped.flatMap((hash, n) => (hash === truth[n] ? [] : [n]));
+  assert.deepEqual(frozen, [], "steps whose picture froze");
+});
