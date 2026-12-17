@@ -1,0 +1,15 @@
+# Build log
+
+Decisions made while building without David present, and what was observed. Newest last. All are reversible unless marked.
+
+## 2026-12-16
+
+- **Order:** P0 spikes and the capture backend first, then capture UI, director, video, review, publish.
+- **No-speech rule:** a recording counts as empty only if the browser and the server both hear no speech.
+- **Recorder segments:** each page reload starts a new audio container, so captures carry explicit segments.
+- **First topic (David):** n-gram / PLE weights: what they are, how they work, DeepSeek's way versus Qwen's, if they differ.
+- **Speech, observed on one 6.6 s technical sentence (not a benchmark):** `kokoro-82m` (voice `af_heart`) and
+  `phonon-31m` (voice `alloy`) return 24 kHz WAV in about 1 s. `qwen3-asr-1-7b` transcribed Kokoro's audio correctly apart from
+  writing "ngram", with segment times only. `nemotron-3-5-asr-0-6b` returned word times but heard "eng" for "n-gram".
+  `kitten-asr-medium` heard "engram".
+- **Working choice:** words checked with Qwen ASR, timing from Nemotron words aligned to the approved script. To be tested properly.
