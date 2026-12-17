@@ -39,3 +39,6 @@ Decisions made while building without David present, and what was observed. Newe
   My own review missed these.
 - **Design change:** sending a note first freezes its chunks (`processing`), then joins them in a step that is retried until it works. Nothing is marked
   finished without usable audio, and any shortened audio is reported (`audio_problem`). Being rebuilt by Hydrogen; capture item is not passing until it lands.
+- **Durable spike merged, 24 of 24 tests pass on my rerun.** Decision in ADR 0012: agent tasks are plain DBOS child workflows. Hazard found: changing workflow
+  code under a running job makes that job fail, so old jobs must finish on old code or restart from saved work.
+- **App contract written** (`docs/contracts/app.md`): flow from voice note to published video, data types, endpoints, events and rules.

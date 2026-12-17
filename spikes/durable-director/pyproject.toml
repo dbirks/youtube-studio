@@ -1,0 +1,19 @@
+[project]
+name = "durable-director"
+version = "0.1.0"
+description = "Spike A: Pydantic AI + DBOS durable dynamic director"
+requires-python = "==3.13.*"
+dependencies = [
+    "pydantic-ai==2.82.0",
+    "pydantic-ai-harness[dynamic-workflow]==0.82.0",
+    "dbos==3.8.0",
+    "psycopg[binary]==3.2.12",
+    "httpx==0.28.1",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

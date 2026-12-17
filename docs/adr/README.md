@@ -15,6 +15,7 @@ Records agreed product and architectural decisions. Accepted means the owner agr
 | [0009](0009-publishing-boundaries.md) | Single channel, playlists, explicit publishing approval | Accepted |
 | [0010](0010-living-editorial-guidance.md) | Living teaching and visual guidance | Accepted |
 | [0011](0011-isolation-and-delivery.md) | Isolate generated code and deliver container images | Proposed |
+| [0012](0012-durable-dispatch.md) | Plain DBOS child workflows for agent tasks | Accepted |
 
 ## Template
 

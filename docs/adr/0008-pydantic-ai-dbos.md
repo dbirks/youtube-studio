@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-16
+- Refined by: [0012](0012-durable-dispatch.md)
 
 ## Context
 Owner typically uses Pydantic AI and has used DBOS. Long creative runs must survive process restarts.

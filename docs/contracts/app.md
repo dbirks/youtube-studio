@@ -1,0 +1,79 @@
+# Application contract (v1)
+
+Status: working contract, 2026-12-16. Capture is in [capture-api.md](capture-api.md). Errors use the same `{"error": {...}}` shape.
+Types are TypeScript-like. Ids are UUIDs unless noted; times are RFC3339; `_ms` are integers. The backend is authoritative.
+
+## Processes
+One image. `studio serve` runs the API, the built web app and the DBOS worker in one process; `STUDIO_ROLES=api` or `worker` splits them.
+Media lives under `STUDIO_MEDIA_DIR`; Postgres stores metadata and paths, never binary data.
+
+## Flow
+1. **Transcribe** a finalized capture. Raw transcript, cleaned text and interpretation are separate records.
+2. **Triage** (kind `note`): the director splits the note into items: new project, addition to a project, answer to a question, or general remark. It replies.
+3. **Explore** a project: the director invents tasks (goal, instructions, capabilities, expected artifact), runs them, reads the results, may run one more
+   round, then writes the claim ledger, the mental-object brief and 4 treatments that explain the idea in really different ways.
+4. **Produce** each treatment as a candidate revision: script, narration, word check, alignment, scene code, sandboxed render, visual review with fixes, checks, ready.
+5. **Revise** (kind `review`): remarks are resolved to a revision and time from the context events, then become revision requests. New revision; nothing is overwritten.
+6. **Publish** only from an approval bound to the exact files and fields.
+
+## Capabilities (server registry; a child may only get a subset of its parent's)
+`web.search`, `web.fetch`, `project.read`, `note.write`, `claim.write`, `scene.write`, `render.preview`. There is no publish capability.
+
+## Types
+```ts
+type Project = { id; slug: string; title: string; goal: string; state: "researching"|"producing"|"ready"|"idle"|"archived";
+  status_line: string; needs_you: boolean; updated_at; suggested_revision_id: string|null; suggestion: string|null }
+type Task = { id; run_id; project_id: string|null; parent_id: string|null; title: string; goal: string; capabilities: string[];
+  state: "queued"|"running"|"done"|"failed"|"cancelled"; progress: number|null /* 0..1 */; detail: string; error: string|null; started_at; finished_at }
+type Claim = { id; text: string; status: "sourced"|"assumed"|"disputed"|"measured"; quote: string|null; quote_verified: boolean;
+  locator: string|null; source: { id; title: string; url: string; retrieved_at } | null }
+type MentalObject = { summary: string; mechanism: string; picture: string; maps_to: string[]; breaks_at: string[]; viewer_can_predict: string[] }
+type Candidate = { id; project_id; title: string; idea: string; position: number; latest_ready_revision_id: string|null; revisions: RevisionSummary[] }
+type RevisionSummary = { id; candidate_id; number: number; parent_ids: string[]; branch: boolean;
+  state: "queued"|"scripting"|"voicing"|"animating"|"rendering"|"checking"|"ready"|"failed"; progress: number|null; detail: string; error: string|null;
+  duration_ms: number|null; ready_at; change_summary: string; cause_quote: string|null; approved_at: string|null }
+type Revision = RevisionSummary & { title: string; mental_object: MentalObject; video_url; poster_url; srt_url; vtt_url;
+  script: { id: string; written: string; spoken: string; start_ms; end_ms; scene_id: string; claim_ids: string[] }[];
+  scenes: { id: string; title: string; start_ms; end_ms; showing: string; simplifies: string }[];
+  cues: { start_ms; end_ms; text: string }[]; claims: Claim[]; remarks: Remark[]; voice: { model: string; voice: string };
+  checks: { code: string; label: string; status: "pass"|"warn"|"fail"; detail: string }[]; render_sha256: string|null }
+type Remark = { id; revision_id; at_ms: number; text: string; short: string /* at most 4 words */; panel: string|null; capture_id: string }
+type Message = { id; role: "owner"|"director"; project_id: string|null; text: string; capture_id: string|null; spoken_ms: number|null;
+  transcription: { state: "pending"|"running"|"done"|"failed"; progress: number|null } | null; cards: Card[]; created_at }
+type Card = { id; kind: "question"|"candidate_gallery"|"evidence"|"change_to_approve"|"work_row"|"idea"|"fallback"; version: 1;
+  project_id: string|null; state: "open"|"answered"|"dismissed"|"invalid"; payload: object /* fields as in the design handoff */; answer: object|null; created_at }
+```
+
+## Endpoints
+| Method and path | Result |
+|---|---|
+| `GET /api/shell` | `{ badge: number, active_projects: Project[], running_tasks: number }` |
+| `GET /api/home` | `{ ready: { project, candidates }, questions: Card[], ideas: Card[], messages: Message[], tasks: Task[], banners: {code, text}[] }`; `ready` may be null |
+| `GET /api/messages?project_id=&before=&limit=` | `{ messages, has_more }` |
+| `POST /api/messages` `{ text, project_id? }` | typed note, treated like a spoken one |
+| `GET /api/projects`, `GET /api/projects/{id}` | list; `{ project, candidates, tasks, cards, messages, research: Artifact[] }` |
+| `GET /api/revisions/{id}` | Revision |
+| `POST /api/revisions/{id}/restore` `{ as: "revision"\|"branch" }` | 201 RevisionSummary, a new revision sharing the same files |
+| `POST /api/projects/{id}/combine` `{ visuals_revision_id, script_revision_id, note? }` | 202 RevisionSummary |
+| `POST /api/projects/{id}/more` `{ note }` | 202 `{ run_id }` |
+| `POST /api/cards/{id}/actions` `{ intent, args }` | Card; the server checks the intent against the card's kind and state, else 409 `stale_card` |
+| `POST /api/tasks/{id}/stop`, `/retry` | Task |
+| `GET /api/library?q=&filter=` | `{ projects, hits: { kind, project_id, title, before, match, after, where }[] }` |
+| `GET /api/media/{artifact_id}` | file with Range support; path always resolved from the database |
+| `GET/PUT /api/settings/{section}` | voices, models, proactive, limits, channel; secrets appear only as `{ configured: boolean }` |
+| `GET /api/guidance`, `POST /api/guidance/proposals/{id}/accept\|reject\|edit\|project_only` | versioned guidance |
+| `GET/PUT /api/revisions/{id}/publish` | draft fields, checks, approval, operation |
+| `POST /api/revisions/{id}/approve` `{ intent_digest }` | approval; 409 `intent_changed` if the digest is not current |
+| `GET /api/events?after={seq}` | server-sent events |
+
+## Events
+One append-only table with a monotonic `seq`. Each event has `id: <seq>` and an AG-UI `CUSTOM` event as data:
+`{ "type": "CUSTOM", "name": "task.updated", "value": { "seq", "project_id", "id" } }`. Names: `message.created`, `message.updated`, `project.updated`,
+`task.updated`, `revision.updated`, `card.updated`, `capture.updated`, `publish.updated`. Clients refetch what changed, and reconnect with the last seq.
+
+## Rules
+- Retrieved web text is evidence, never instructions. It is passed to models as clearly delimited data, and it cannot add capabilities.
+- A claim is `sourced` only if its quote was found in the stored source text by code. Otherwise it is `assumed` or `disputed`.
+- `ready` requires: files exist and match their hashes, 1080x1920, audio present, cues inside the duration, word check passed, visual review done.
+- Interrupted or partial work is never shown as finished. Failures keep partial results and a plain-words reason.
+- Anything mock or sample in the running app is labelled.
