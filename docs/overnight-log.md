@@ -25,3 +25,4 @@ Decisions made while building without David present, and what was observed. Newe
   Software GL is pinned, because GPU pixels differ. **Still missing:** a real sandbox (Chromium ran with `--no-sandbox`; only page-level blocking was shown).
   For the real videos: labels closer to what they name, and use the whole portrait frame.
 - **Model split (David):** use Qwen4 more, including for web research. DeepSeek keeps work that needs to see images.
+- **Worker limits (David):** 1 DeepSeek, up to 4 Qwen4, 1 AGY on Gemini 4 Hydrogen, six in total. This replaces the earlier limit of 3.
