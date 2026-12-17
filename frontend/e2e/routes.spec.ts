@@ -86,7 +86,6 @@ test('side menu highlights Projects and the current project on every project pag
     '/projects/p1/compare',
     '/projects/p1/versions',
     '/projects/p1/narrate',
-    '/projects/p1/publish',
   ]) {
     await page.goto(route);
     await expect(page.locator('.side-nav-item', { hasText: 'Projects' })).toHaveClass(/active/);

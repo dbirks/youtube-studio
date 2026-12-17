@@ -250,6 +250,11 @@ test('narration: a recorded line becomes a take, is checked or explained, and th
   await page.getByTestId('narrate-stop').click();
   await takeRequest;
   await expect(page.getByTestId('narrate-take')).toBeVisible();
+  // The server just stored the audio and measured it, so the take carries
+  // its length as a timecode (the ~4 s clip reads 0:04), never
+  // "length unknown" — that stays only for audio that cannot be measured.
+  await expect(page.getByTestId('narrate-take-length').first()).toHaveText(/^\d+:\d\d$/);
+  await expect(page.getByTestId('narrate-take').first()).not.toContainText('length unknown');
 
   /* 3. The word check finishes or says plainly why not (this server has no
         speech recognition configured, so "Could not be checked" is expected;

@@ -17,7 +17,10 @@ interface NavItem {
  *
  * Highlighting is path-based, not link-exact: "Projects" and the current
  * project stay highlighted on every project page (Review, Compare,
- * Versions, Narrate, Publish), not just on the project's Review link.
+ * Versions, Narrate), not just on the project's Review link. The one
+ * exception is a revision's publish page (handoff 06, canvas R2-publish
+ * imports the nav with active="Publishing"): it belongs to "Publishing",
+ * while the project keeps its highlight in the Active list below.
  */
 export function SideMenu({ data }: { data: ShellData }) {
   const { pathname } = useLocation();
@@ -42,11 +45,15 @@ export function SideMenu({ data }: { data: ShellData }) {
     { to: '/settings', label: 'Settings' },
   ];
 
+  /** A revision's publish page: /projects/<id>/publish (handoff 06 marks
+   * "Publishing" in the menu, not "Projects"). */
+  const onProjectPublish = /^\/projects\/[^/]+\/publish$/.test(pathname);
+
   const itemActive = (item: NavItem): boolean => {
     if (item.to === '/') return pathname === '/';
-    if (item.label === 'Projects') return pathname.startsWith('/projects/');
+    if (item.label === 'Projects') return pathname.startsWith('/projects/') && !onProjectPublish;
     if (item.to === '/library') return pathname === '/library';
-    if (item.to === '/publishing') return pathname.startsWith('/publishing');
+    if (item.to === '/publishing') return pathname.startsWith('/publishing') || onProjectPublish;
     return pathname === '/settings' || pathname.startsWith('/settings/');
   };
 

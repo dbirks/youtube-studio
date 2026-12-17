@@ -188,6 +188,10 @@ test.describe('narration layout', () => {
     await expect(page.getByTestId('narrate-take-state').first()).toContainText(
       'Matches the script',
     );
+    // A stored take carries its measured length (the seeded 4-second
+    // recording shows 0:04); "length unknown" is only for audio that
+    // cannot be measured (ui-small-2).
+    await expect(page.getByTestId('narrate-take-length').first()).toHaveText('0:04');
     // Choosing sends the request; the line shows the chosen take. The takes
     // column moves to the next line that still needs a voice.
     const chooseRequest = page.waitForRequest(isChoosePost);
@@ -271,6 +275,9 @@ test.describe('narration recording', () => {
 
       // The take appears and its word check runs, then settles in plain words.
       await expect(page.getByTestId('narrate-take')).toBeVisible();
+      // The server just stored the audio, so the take carries its length
+      // (a timecode like 0:02), never "length unknown" (ui-small-2).
+      await expect(page.getByTestId('narrate-take-length').first()).toHaveText(/^\d+:\d\d$/);
       await expect(page.getByTestId('narrate-take-state').first()).toContainText(
         'Checking the words…',
       );

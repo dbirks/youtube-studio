@@ -108,7 +108,7 @@ export function TakesColumn({
                 {playingId === take.id ? 'Pause' : 'Play'}
               </button>
             </div>
-            <span className="narrate__take-meta mono">
+            <span className="narrate__take-meta mono" data-testid="narrate-take-length">
               {take.duration_ms !== null ? formatTimecode(take.duration_ms) : 'length unknown'}
             </span>
             <span

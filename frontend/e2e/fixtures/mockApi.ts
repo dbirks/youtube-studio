@@ -470,6 +470,16 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
             return;
           }
           takeSeq += 1;
+          /* The real server measures the stored audio when it binds the
+             take (the capture's saved_through_ms, else the stored chunk
+             durations) and sends the length with it (backend core
+             services/narration.py create_take). This fixture mirrors
+             that: a take bound to audio this fixture stored carries its
+             saved length; a take bound to audio it never stored stays
+             null, and the screen then says "length unknown" — which is
+             only for audio that cannot be measured. */
+          const stored = body.capture_id !== undefined ? captures.get(body.capture_id) : undefined;
+          const storedMs = stored === undefined ? 0 : Math.max(0, stored.saved_through_ms);
           const take: MockTake = {
             id: `take-mock-${takeSeq}`,
             capture_id: body.capture_id ?? `cap-mock-${takeSeq}`,
@@ -478,7 +488,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
             heard: null,
             differences: [],
             problem: null,
-            duration_ms: null,
+            duration_ms: storedMs > 0 ? storedMs : null,
             created_at: new Date().toISOString(),
             bornMs: Date.now(),
           };

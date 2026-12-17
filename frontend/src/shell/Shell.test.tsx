@@ -74,4 +74,32 @@ describe('Shell', () => {
     await user.default.click(screen.getByLabelText('Keyboard shortcuts'));
     expect(screen.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeTruthy();
   });
+
+  function navLink(label: string): HTMLAnchorElement | undefined {
+    const side = screen.getByTestId('shell-side');
+    return Array.from(side.querySelectorAll('a')).find(
+      (link) => link.textContent?.startsWith(label) === true,
+    ) as HTMLAnchorElement | undefined;
+  }
+
+  it('marks Publishing, not Projects, on a revision publish page (handoff 06)', () => {
+    /* Canvas R2-publish imports the nav with active="Publishing": a
+       revision's publish page belongs to Publishing in the menu, while
+       "Projects" stays highlighted on the other project pages. */
+    renderShell('/projects/p1/publish');
+    expect(navLink('Publishing')?.className).toContain('active');
+    expect(navLink('Publishing')?.getAttribute('aria-current')).toBe('page');
+    expect(navLink('Projects')?.className).not.toContain('active');
+  });
+
+  it('still marks Projects on the other project pages and on /publishing marks Publishing', () => {
+    const { unmount } = renderShell('/projects/p1/review');
+    expect(navLink('Projects')?.className).toContain('active');
+    expect(navLink('Publishing')?.className).not.toContain('active');
+    unmount();
+
+    renderShell('/publishing');
+    expect(navLink('Publishing')?.className).toContain('active');
+    expect(navLink('Projects')?.className).not.toContain('active');
+  });
 });

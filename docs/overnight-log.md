@@ -152,3 +152,4 @@ Decisions made while building without David present, and what was observed. Newe
 - **"Send it anyway" did not really send** a very quiet note: the screen said "Sent" and the server filed it as "no speech". Now speech recognition decides. Found because a test failed only sometimes.
 - **Stop** works for a video being made; "Continue" goes on from what was finished.
 - Two outdated test expectations turned GitHub red for one push (acc53f2); corrected in bb0fcbc. Every test run now has a database of its own.
+- **Not built, on purpose: "+ New playlist"** on the publish page (design 06). Creating a playlist would be a change on YouTube outside the approved upload; contract, upload code and the fake YouTube have nothing for it. Existing playlists can be chosen. Needs a decision by David and an ADR if wanted.
