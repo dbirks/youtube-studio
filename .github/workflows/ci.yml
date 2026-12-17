@@ -218,7 +218,7 @@ jobs:
           cache-from: type=gha,scope=renderer
           cache-to: type=gha,mode=max,scope=renderer
       - name: Attack suite + demo render inside the built image
-        # Exactly the compose.yaml renderer security options.
+        # Exactly the compose.yaml renderer security options; at most the CPUs the runner has.
         run: |
           docker run --rm \
             --network none \
@@ -230,7 +230,7 @@ jobs:
             --security-opt no-new-privileges:true \
             --user pwuser \
             --memory 8g \
-            --cpus 4 \
+            --cpus "$(( $(nproc) < 4 ? $(nproc) : 4 ))" \
             --pids-limit 512 \
             -e RENDERER_BROWSER_DIR=/ms-playwright \
             yts-attack:ci
