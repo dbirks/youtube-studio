@@ -44,8 +44,13 @@ def decode_pcm(path: str | Path, sample_rate: int = DEFAULT_SAMPLE_RATE) -> np.n
         "pipe:1",
     ]
     try:
+        # ffmpeg would read the terminal, and the kernel freezes a background job that does.
         result = subprocess.run(  # noqa: S603 - fixed argument list, no shell
-            cmd, capture_output=True, timeout=FFMPEG_TIMEOUT_S, check=False
+            cmd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=FFMPEG_TIMEOUT_S,
+            check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise AudioError(f"ffmpeg decode timed out after {FFMPEG_TIMEOUT_S}s") from exc
