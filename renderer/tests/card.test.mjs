@@ -164,3 +164,41 @@ test("a thing faded out at the end is there before, and every object goes where 
       `${frame.t_ms}`,
     );
 });
+
+test("a whole sentence on a card does not push the camera away from everything else", async () => {
+  const shots = (
+    extra,
+    show,
+  ) => `  const tower = k.rows({ at: [4, 0, -4], count: 6, width: 2, depth: 2 });
+${extra}
+  k.shots([
+    { at: 0, show: [box] },
+    { at: 1000, show: [box, tower${show}], move: 300 },
+  ]);
+  return () => {};`;
+  const used = (id) => {
+    const report = JSON.parse(
+      fs.readFileSync(path.join(root, `out/tests/card-spool/out/${id}/report.json`), "utf8"),
+    );
+    const first = report.problem_frames.find((f) => f.t_ms < 900);
+    return {
+      used: first.safe_area_used_pixels,
+      items: report.problem_frames.flatMap((f) => f.items),
+    };
+  };
+  await render("card-room-plain", shots("", ""));
+  const plain = used("card-room-plain");
+  const sentence = "I walked through New York City yesterday with a friend";
+  await render(
+    "card-room-long",
+    shots(`  const said = k.card({ at: [-4, 4, 0], text: "${sentence}", size: 44 });`, ", said"),
+  );
+  const long = used("card-room-long");
+  // The card stands far from the others, so some room it needs. Before, the camera kept room for
+  // the whole width of its text and the first shot was drawn at a third of its size (0.32); now 0.6.
+  assert.ok(long.used > plain.used * 0.5, `${long.used} against ${plain.used}`);
+  for (const item of long.items.filter((i) => i.kind === "card")) {
+    assert.ok(item.bounds.x1 >= 90 && item.bounds.x2 <= 990, JSON.stringify(item.bounds));
+    assert.ok(item.fontSize >= 30, `${item.fontSize}`);
+  }
+});

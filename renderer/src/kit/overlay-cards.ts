@@ -11,6 +11,8 @@ import { fontString, measureBlock, readableOn } from "./overlay-panels.js";
 export const CARD_AREA = { x1: 94, y1: 124, x2: 986, y2: 1290 };
 export const CARD_GAP = 10;
 export const ROW_GAP = 12;
+/** Text is never made smaller than this to fit. */
+const MIN_TEXT = 30;
 
 export interface LayoutGroup {
   order: number;
@@ -290,13 +292,19 @@ export function measureCardGroups(
     if (!Number.isFinite(centre.x) || !Number.isFinite(centre.y)) continue;
     const bg = mixHex(back, record.bg, record.alpha);
     const color = readableOn(mixHex(back, record.color, record.alpha), bg, record.alpha, palette);
-    const size = record.size * scale;
-    const metrics = measureBlock(ctx, record.text, record.font, 600, size);
+    const inFrame = centre.x >= -200 && centre.x <= 1280 && centre.y >= -200 && centre.y <= 1600;
+    let size = record.size * scale;
+    let metrics = measureBlock(ctx, record.text, record.font, 600, size);
+    const tooWide = (metrics.width + size) / (CARD_AREA.x2 - CARD_AREA.x1);
+    if (inFrame && tooWide > 1) {
+      // A long text in a close shot: smaller, rather than out of the picture on both sides.
+      size = Math.max(Math.min(size, MIN_TEXT), size / tooWide);
+      metrics = measureBlock(ctx, record.text, record.font, 600, size);
+    }
     const padX = size * 0.5;
     const padY = size * 0.36;
     const w = metrics.width + padX * 2;
     const h = metrics.height + padY * 2;
-    const inFrame = centre.x >= -200 && centre.x <= 1280 && centre.y >= -200 && centre.y <= 1600;
     measured.push({
       index: i,
       record,

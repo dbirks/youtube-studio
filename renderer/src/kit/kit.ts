@@ -139,7 +139,11 @@ function makeContext(options: SceneKitOptions): KitContext {
   return ctx;
 }
 
-/** Pixels to each side that the camera keeps free for a line of words. */
+/**
+ * Pixels to each side that the camera keeps free for a card or a line of words. The overlay keeps
+ * long text inside the picture, wherever its point is. Room for its whole width around that point
+ * would push the camera far away from everything else, in every shot.
+ */
 const WORDS_ROOM = 160;
 
 export function createKit(options: SceneKitOptions): CreatedKit {
@@ -381,7 +385,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
         visible: record.visible && record.alpha > 0.05 && record.text.length > 0,
         alpha: record.alpha,
         at: typeof record.at === "function" ? record.at() : record.at,
-        halfW: (record.size * (longest * 0.58 + 1)) / 2,
+        halfW: Math.min((record.size * (longest * 0.58 + 1)) / 2, WORDS_ROOM),
         halfH: (record.size * (lines.length * 1.22 + 0.5)) / 2,
       };
     }
@@ -392,8 +396,6 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       visible: wrec.visible && wrec.alpha > 0.05 && wrec.tiles.length > 0,
       alpha: wrec.alpha,
       at: typeof wrec.at === "function" ? wrec.at() : wrec.at,
-      // A long line is kept inside the picture by the overlay, wherever its point is. Room for its
-      // whole width around that point would push the camera far away from everything else.
       halfW: Math.min(halfW, WORDS_ROOM),
       halfH,
     };
