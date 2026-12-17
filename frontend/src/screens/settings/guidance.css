@@ -30,6 +30,7 @@
   font-size: 16px;
   font-weight: 600;
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 .settings__proposal-reason {
   font-size: 14px;
@@ -158,9 +159,10 @@ a.settings__evidence-chip:hover {
   margin: 0 0 8px;
 }
 
-/* Phone: proposal action buttons stay >= 44px tall. */
+/* Phone: proposal action buttons and evidence links stay >= 44px tall. */
 @media (max-width: 699px) {
-  .settings__proposal-actions .btn {
+  .settings__proposal-actions .btn,
+  .settings__evidence-chip {
     min-height: 44px;
   }
 }

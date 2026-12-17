@@ -1,9 +1,17 @@
 /**
  * Whole conversation (handoff 01 "Whole conversation" opens it; route
- * /conversation). Every message and card, newest at the bottom, older
- * messages loaded when the owner scrolls up (GET /api/messages?before=&limit=
- * with has_more). Voice notes play from the server (GET /api/captures/{id}/
- * audio); each owner message shows its transcription state inline.
+ * /conversation). Every message and card, oldest at the top and newest at
+ * the bottom, older messages loaded when the owner scrolls up
+ * (GET /api/messages?before=&limit= with has_more). Voice notes play from
+ * the server (GET /api/captures/{id}/audio); each owner message shows its
+ * transcription state inline. Owner and director messages both show their
+ * time.
+ *
+ * Order: the backend returns each page oldest-to-newest, the first page
+ * holding the newest messages. The display list reverses the page order and
+ * keeps each page's order, so the list runs oldest-to-newest whatever the
+ * pagination state. (Usage review: the director's answer used to show above
+ * the owner's note because the pages were reversed a second time.)
  *
  * Raw and cleaned transcripts are separate records (app contract "Flow");
  * the messages endpoint exposes the message text and the transcription
@@ -22,6 +30,13 @@ import './conversation.css';
 
 const PAGE_SIZE = 30;
 
+/** The fetched pages into one oldest-to-newest list: the first page holds
+ * the newest messages, so the page order reverses; each page's messages
+ * already run oldest-to-newest (the backend contract). */
+export function mergeMessagePages(pages: MessagesResponse[]): Message[] {
+  return [...pages].reverse().flatMap((page) => page.messages);
+}
+
 function useConversation() {
   return useInfiniteQuery({
     queryKey: ['messages', 'all'],
@@ -29,11 +44,12 @@ function useConversation() {
       apiGet<MessagesResponse>('/messages', {
         query: { limit: PAGE_SIZE, ...(pageParam !== undefined ? { before: pageParam } : {}) },
       }),
-    // Pages arrive newest first; the cursor is the oldest message of the
-    // last page so the next page holds the messages before it.
+    // Each page arrives oldest-to-newest and holds the newest messages; the
+    // cursor is the oldest message of the last page so the next page holds
+    // the messages before it.
     getNextPageParam: (lastPage: MessagesResponse) => {
       if (!lastPage.has_more) return undefined;
-      return lastPage.messages[lastPage.messages.length - 1]?.id;
+      return lastPage.messages[0]?.id;
     },
     initialPageParam: undefined as string | undefined,
   });
@@ -172,7 +188,7 @@ function MessageRow({ message }: { message: Message }) {
   return (
     <div className="conv__item" data-testid="conversation-message">
       <div className="conv__director">
-        <span className="conv__bubble-meta">Director</span>
+        <span className="conv__bubble-meta">Director · {formatClock(message.created_at)}</span>
         <span className="conv__director-text text-2">{message.text}</span>
         <TranscriptionNote message={message} />
       </div>
@@ -197,8 +213,8 @@ export default function ConversationScreen() {
     };
   }, []);
 
-  /* Flatten the pages (each newest first) into one oldest-to-newest list. */
-  const messages = (conversation.data?.pages ?? []).flatMap((page) => page.messages).reverse();
+  /* Flatten the pages into one oldest-to-newest list. */
+  const messages = mergeMessagePages(conversation.data?.pages ?? []);
   const hasMore = (conversation.data?.pages ?? []).some((page) => page.has_more);
 
   /* Newest at the bottom once loaded. */

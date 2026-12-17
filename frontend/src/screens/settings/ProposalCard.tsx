@@ -58,7 +58,20 @@ function ProposalCard({
 
   if (editing) {
     return (
-      <div className="settings__proposal" data-testid={`guidance-proposal-${proposal.id}`}>
+      <form
+        className="settings__proposal"
+        data-testid={`guidance-proposal-${proposal.id}`}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!busy && editDiff.trim() !== '') onEdit(editTitle, editDiff);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.stopPropagation();
+            setEditing(false);
+          }
+        }}
+      >
         <div className="settings__proposal-head">
           <span className="settings__proposal-kind">{guidanceKindLabel(proposal.kind)}</span>
           {nextVersion !== null ? (
@@ -94,7 +107,7 @@ function ProposalCard({
             Cancel
           </Button>
         </div>
-      </div>
+      </form>
     );
   }
 

@@ -185,6 +185,10 @@
   .settings__content {
     flex: 1 1 auto;
     width: 100%;
+    min-width: 0;
+  }
+  .settings .btn {
+    min-height: 44px;
   }
 }
 

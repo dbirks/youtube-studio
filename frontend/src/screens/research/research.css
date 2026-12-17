@@ -3,6 +3,12 @@
  * (tokens.css); all colours reference a custom property. The reading column
  * is capped at 72ch so lines stay readable; the shell panel slot is hidden
  * (the page has no context panel, like the capture screen).
+ *
+ * Wide screens (handoff "Layout": content fluid, side panels 380–400px; the
+ * editing bay keeps context beside the stage): the story reads in the 72ch
+ * column and a 380px reference panel beside it holds the claims and the
+ * sources. Below 1280px the panel drops under the story; on the phone the
+ * page is the single reading column.
  */
 
 body[data-screen="research"] .shell-panel {
@@ -34,12 +40,42 @@ body[data-screen="research"] .shell-panel {
 }
 
 /* The reading column: at most 72 characters wide. */
+.research__grid {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  min-width: 0;
+}
 .research__reading {
   display: flex;
   flex-direction: column;
   gap: 28px;
   max-width: 72ch;
   min-width: 0;
+}
+/* The reference panel: claims and sources beside the story, styled like the
+   shell's side panel (panel background, 1px line border). */
+.research__aside {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  min-width: 0;
+}
+@media (min-width: 1280px) {
+  .research__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 72ch) 380px;
+    gap: 40px;
+    align-items: start;
+  }
+  .research__aside {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-card);
+    padding: 20px;
+    position: sticky;
+    top: 20px;
+  }
 }
 .research__section {
   display: flex;
@@ -64,13 +100,42 @@ body[data-screen="research"] .shell-panel {
   font-size: 14px;
 }
 
-/* What you asked: the owner's note, quoted. */
+/* What you asked: the owner's whole note, quoted, folded after ~5 lines. */
+.research__note-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
 .research__note {
   margin: 0;
   padding: 4px 0 4px 14px;
   border-left: 2px solid var(--line-strong);
   color: var(--text-2);
   font-size: 15px;
+  white-space: pre-wrap;
+}
+/* Folded: five lines, the rest one click away. */
+.research__note--clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.research__fold-toggle {
+  align-self: flex-start;
+  background: transparent;
+  border: 0;
+  padding: 2px 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--info);
+  cursor: pointer;
+}
+.research__fold-toggle:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .research__answer {
   color: var(--text-2);
@@ -184,24 +249,36 @@ body[data-screen="research"] .shell-panel {
   margin: 0;
 }
 
-/* Tasks: one plain line each. */
+/* Tasks: title and result on one line, the finding below — the first real
+   sentence at a glance, the whole finding behind "Show all". */
 .research__tasks {
   margin: 0;
   padding: 0;
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
 }
 .research__task {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 2fr);
-  gap: 10px;
-  align-items: baseline;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
   font-size: 13px;
   min-width: 0;
 }
+.research__task-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
 .research__task-title {
+  font-weight: 600;
+  font-size: 14px;
   overflow-wrap: anywhere;
 }
 .research__task-result {
@@ -228,6 +305,89 @@ body[data-screen="research"] .shell-panel {
 }
 .research__task-found {
   overflow-wrap: anywhere;
+  color: var(--text-2);
+  font-size: 14px;
+}
+/* What is missing on a failed or partial task: one plain sentence. */
+.research__task-missing {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--needs-you);
+  font-size: 13px;
+}
+
+/* The whole finding, rendered safely (headings, lists, bold, code, links). */
+.research__markdown {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg);
+  font-size: 14px;
+  color: var(--text-2);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.research__markdown h3,
+.research__markdown h4,
+.research__markdown h5,
+.research__markdown h6 {
+  margin: 4px 0 0;
+  color: var(--text);
+  font-weight: 600;
+}
+.research__markdown h3 {
+  font-size: 15px;
+}
+.research__markdown h4 {
+  font-size: 14px;
+}
+.research__markdown h5,
+.research__markdown h6 {
+  font-size: 13px;
+}
+.research__markdown p,
+.research__markdown ul,
+.research__markdown ol {
+  margin: 0;
+}
+.research__markdown ul,
+.research__markdown ol {
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.research__markdown code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: var(--raised);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.research__markdown pre {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+.research__markdown pre code {
+  background: transparent;
+  padding: 0;
+}
+.research__markdown a {
+  color: var(--info);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.research__markdown hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 2px 0;
 }
 
 /* Claims: sentences with a mark; the mark opens quote and link. */
@@ -345,15 +505,14 @@ body[data-screen="research"] .shell-panel {
   .research__reading {
     max-width: none;
   }
-  .research__task {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .research__task-found {
-    grid-column: 1 / -1;
-  }
   .research .btn,
   .research__claim-row {
     min-height: 44px;
+  }
+  .research__fold-toggle {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
   }
   .research__claim-row {
     align-items: center;

@@ -105,6 +105,15 @@ export default function PublishingScreen() {
             ? "Can't reach the studio server. Nothing is lost; this page loads again when the server is back."
             : "The publishing list can't be loaded right now."}
         </p>
+        <div>
+          <button
+            type="button"
+            className="btn btn--md btn--secondary"
+            onClick={() => void publishing.refetch()}
+          >
+            Try again
+          </button>
+        </div>
       </StateBlock>
     );
   }

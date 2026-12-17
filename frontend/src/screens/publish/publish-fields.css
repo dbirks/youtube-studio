@@ -142,3 +142,15 @@
   height: 18px;
   accent-color: var(--text);
 }
+.publish__state-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@media (max-width: 699px) {
+  .publish__playlist-chip,
+  .publish__visibility-option,
+  .publish .btn {
+    min-height: 44px;
+  }
+}

@@ -251,7 +251,8 @@
     width: 100%;
   }
   .compare__toggle-btn,
-  .compare__title-row .btn {
+  .compare__title-row .btn,
+  .compare .btn {
     min-height: 44px;
   }
   .compare__scrubber {

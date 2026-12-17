@@ -125,10 +125,12 @@
 .library__card-title {
   font-size: 15px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .library__card-meta {
   font-size: 13px;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .library__card-action {
   font-size: 13px;
@@ -201,6 +203,9 @@
   .library__hits {
     flex: 1 1 auto;
     width: 100%;
+  }
+  .library .btn {
+    min-height: 44px;
   }
 }
 

@@ -260,10 +260,24 @@
     padding: 20px 16px;
   }
   /* Phone header: 16px sides (canvas R2-phone-home.dc.html); the breadcrumb
-     truncates instead of overlapping the running pill. */
+     truncates instead of overlapping the running pill. Touch targets >= 44px. */
   .shell-header {
     padding: 0 16px;
     gap: 10px;
+  }
+  .shell-header__wordmark {
+    min-height: 44px;
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .shell-header__back {
+    width: 44px;
+    height: 44px;
+    margin-left: -10px;
+  }
+  .running-pill {
+    min-height: 44px;
   }
 }
 

@@ -11,7 +11,7 @@
 import { useState } from 'react';
 import './guidance.css';
 import { ApiError } from '../../api/client';
-import { SectionLabel } from '../../ui';
+import { Button, SectionLabel } from '../../ui';
 import { formatDate } from '../publish/format';
 import { ProposalCard } from './ProposalCard';
 import {
@@ -74,6 +74,11 @@ export function GuidanceSection() {
             ? "Can't reach the studio server. Your guidance is safe; this page loads again when the server is back."
             : "Guidance can't be loaded right now."}
         </p>
+        <div>
+          <Button variant="secondary" onClick={() => void guidance.refetch()}>
+            Try again
+          </Button>
+        </div>
       </div>
     );
   }

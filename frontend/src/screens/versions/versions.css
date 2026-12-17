@@ -15,6 +15,11 @@
   align-items: baseline;
   gap: 12px;
   flex-wrap: wrap;
+  min-width: 0;
+}
+.versions__title-row h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .versions__meta {
   font-size: 12px;
@@ -37,6 +42,8 @@
   color: var(--text-2);
   min-height: 36px;
   padding: 4px 12px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .versions__candidate.chip--selected {
   background: var(--text);
@@ -149,10 +156,12 @@
 .versions__row-change {
   font-size: 14px;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 .versions__row-cause {
   font-size: 13px;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 /* Preview column */

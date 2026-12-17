@@ -105,6 +105,9 @@
   .publishing__row-actions {
     width: 100%;
   }
+  .publishing .btn {
+    min-height: 44px;
+  }
 }
 
 /* No right panel slot on this screen (the design keeps everything in main). */

@@ -383,8 +383,10 @@ test.describe('research: the page the director found', () => {
     await openResearch(page, DESKTOP);
     await expect(page.getByTestId('research')).toBeVisible();
 
-    // Reading order: what you asked, the picture, where it stops being true,
-    // what to predict, the treatments, open points, tasks, claims, sources.
+    // Reading order of the story: what you asked, the picture, where it
+    // stops being true, what to predict, the treatments, open points,
+    // assumptions (none in this fixture), tasks. The claims and the sources
+    // are the reference panel beside the story on a wide screen.
     const order = [
       'research-ask',
       'research-picture',
@@ -393,8 +395,6 @@ test.describe('research: the page the director found', () => {
       'research-treatments',
       'research-open-points',
       'research-tasks',
-      'research-claims',
-      'research-sources',
     ];
     const tops: number[] = [];
     for (const testId of order) {
@@ -403,6 +403,19 @@ test.describe('research: the page the director found', () => {
       tops.push(box?.y ?? 0);
     }
     expect(tops).toEqual([...tops].sort((a, b) => a - b));
+
+    // The reference panel: claims and sources beside the story (usage
+    // review: the right half of a wide screen was empty).
+    const aside = page.getByTestId('research-aside');
+    await expect(aside).toBeVisible();
+    const readingBox = await page.getByTestId('research-tasks').boundingBox();
+    const asideBox = await aside.boundingBox();
+    expect(readingBox, 'story has a box').not.toBeNull();
+    expect(asideBox, 'panel has a box').not.toBeNull();
+    expect(
+      (asideBox?.x ?? 0) >= (readingBox?.x ?? 0) + (readingBox?.width ?? 0),
+      'the reference panel sits to the right of the story',
+    ).toBe(true);
 
     await expect(page.getByTestId('research-ask')).toContainText(
       'What is actually in the lookup table?',

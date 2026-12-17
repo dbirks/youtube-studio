@@ -164,4 +164,20 @@ describe('CardView', () => {
     expect(screen.getByRole('button', { name: 'INT4 weight-only' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Answer by voice' })).toBeTruthy();
   });
+
+  it('does not repeat "Idea from the director" when the idea title matches the eyebrow', () => {
+    renderCard(
+      card({
+        kind: 'idea',
+        payload: {
+          title: 'Idea from the director',
+          summary: 'Why a long prompt delays the first token.',
+          source: null,
+          brief_ref: 'p4',
+        },
+      }),
+    );
+    expect(screen.getAllByText('Idea from the director')).toHaveLength(1);
+    expect(screen.getByText('Why a long prompt delays the first token.')).toBeTruthy();
+  });
 });

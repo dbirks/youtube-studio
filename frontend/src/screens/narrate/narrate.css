@@ -381,4 +381,20 @@ body[data-screen="narrate"] .shell-main {
   .narrate__line-status {
     max-width: 45%;
   }
+  .narrate__back {
+    min-height: 44px;
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .narrate .btn,
+  .narrate__take-play {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .narrate__take-play {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+  }
 }

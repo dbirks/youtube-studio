@@ -9,7 +9,7 @@ happened.
 
 import uuid
 
-from studio.core.models import Artifact, Claim, Message, Project, Run, Source, Task
+from studio.core.models import Artifact, Card, Claim, Message, Project, Run, Source, Task
 
 PROJECT_ID = uuid.UUID("11111111-1111-4111-8111-111111111111")
 RUN_ID = uuid.UUID("22222222-2222-4222-8222-222222222222")
@@ -289,6 +289,8 @@ async def test_assembled_page_reports_what_the_director_found(core_client, db_se
             "assumption": "Explain lookup tables first.",
         }
     ]
+    # The assumption standing in for an answer is kept for "WHAT I ASSUME FOR NOW".
+    assert body["assumptions"] == ["Explain lookup tables first."]
 
 
 async def test_claims_fall_back_to_the_ledger_artifact(core_client, db_session):
@@ -322,6 +324,114 @@ async def test_claims_fall_back_to_the_ledger_artifact(core_client, db_session):
     claim = body["claims"][0]
     assert claim["text"] == "L3 uses lookup layers."
     assert claim["source"]["title"] == "L3 paper"
+
+
+async def test_note_is_the_whole_note_not_a_one_line_quote(core_client, db_session):
+    """The owner's whole note: the transcript of the message the research came from.
+
+    A voice-note message stays linked to its capture (project_id stays null),
+    so it is found through the triage quote it contains.
+    """
+    project = await _seed_project(db_session)
+    full_note = (
+        "I'd like a short video that makes it click for me. "
+        "What is actually in the table? Do DeepSeek and Qwen do it the same way? "
+        "Where does the lookup happen in each?"
+    )
+    db_session.add(
+        Message(
+            project_id=None,
+            role="owner",
+            text=full_note,
+            transcription_state="done",
+        )
+    )
+    await _seed_artifact(
+        db_session,
+        project,
+        kind="triage",
+        content={
+            "items": [
+                {
+                    "quote": "I'd like a short video that makes it click for me.",
+                    "goal": "Make lookup tables click.",
+                    "unclear": False,
+                    "question": None,
+                    "choice_id": None,
+                }
+            ]
+        },
+    )
+    await db_session.commit()
+
+    body = (await core_client.get(f"/api/projects/{project.id}/research")).json()
+    assert body["note"]["text"] == full_note
+
+
+async def test_a_work_instruction_is_not_an_open_question(core_client, db_session):
+    """unclear without a question is an assumption, not a question for the owner."""
+    project = await _seed_project(db_session)
+    await _seed_artifact(
+        db_session,
+        project,
+        kind="triage",
+        content={
+            "items": [
+                {
+                    "quote": "Make it click.",
+                    "goal": (
+                        "Explain in plain language what a lookup table is. "
+                        "Base the explanation on the demo."
+                    ),
+                    "unclear": True,
+                    "question": None,
+                    "choice_id": None,
+                    "assumption": "Start with the primary technical mechanism.",
+                }
+            ]
+        },
+    )
+    await db_session.commit()
+
+    body = (await core_client.get(f"/api/projects/{project.id}/research")).json()
+    assert body["open_points"] is None
+    assert body["assumptions"] == ["Start with the primary technical mechanism."]
+
+
+async def test_an_open_question_card_waits_for_the_owner(core_client, db_session):
+    """A question card that still waits for the owner is an open point."""
+    project = await _seed_project(db_session)
+    db_session.add(
+        Card(
+            project_id=project.id,
+            kind="question",
+            state="open",
+            payload={
+                "prompt": "Which scope first?",
+                "choices": [{"id": "a", "label": "Lookup first"}],
+                "assumption_so_far": "Lookup first until you say otherwise.",
+            },
+        )
+    )
+    db_session.add(
+        Card(
+            project_id=project.id,
+            kind="question",
+            state="answered",
+            payload={"prompt": "Already answered?", "choices": []},
+        )
+    )
+    await db_session.commit()
+
+    body = (await core_client.get(f"/api/projects/{project.id}/research")).json()
+    assert body["open_points"] == [
+        {
+            "prompt": "Which scope first?",
+            "choices": [{"id": "a", "label": "Lookup first"}],
+            "assumption": "Lookup first until you say otherwise.",
+        }
+    ]
+    assert body["assumptions"] == ["Lookup first until you say otherwise."]
 
 
 async def test_a_recorded_model_failure_is_not_shown_as_a_finding(core_client, db_session):

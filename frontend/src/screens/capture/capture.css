@@ -377,4 +377,8 @@ select.capture__device {
   .capture__timer {
     font-size: 48px;
   }
+
+  .capture .btn {
+    min-height: 44px;
+  }
 }

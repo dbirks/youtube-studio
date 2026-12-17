@@ -25,7 +25,11 @@ export function IdeaCard({ payload, onAction, interactive }: IdeaCardProps) {
           <span className="director-card__meta mono">from your {payload.source}</span>
         ) : null}
       </div>
-      {payload.title !== null ? <p className="director-card__text">{payload.title}</p> : null}
+      {payload.title !== null &&
+      payload.title !== '' &&
+      payload.title !== 'Idea from the director' ? (
+        <p className="director-card__text">{payload.title}</p>
+      ) : null}
       <p className="director-card__text">{payload.summary}</p>
       <div className="director-card__actions">
         <button

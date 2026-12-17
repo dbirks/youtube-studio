@@ -16,6 +16,7 @@ import { formatClock } from '../capture/useCaptureController';
 import { formatTimecode, formatTimecodeRange, stripRenderFailedPrefix } from '../home/format';
 import { MissingVideo } from './MissingVideo';
 import { Scrubber } from './Scrubber';
+import { PanelClaimsBody, PanelDirectorBody, PanelModelBody, PanelScriptBody } from './SidePanel';
 import { isStoppableRevision, isStoppedRevision, STOPPED_DETAIL } from './stop';
 import { usePlayheadClock } from './usePlayheadClock';
 import { PANEL_SECTIONS, type ReviewModel } from './useReview';
@@ -293,13 +294,18 @@ export function PhoneReview({
           aria-label={model.sheetExpanded ? 'Collapse sheet' : 'Pull up sheet'}
           onClick={() => model.setSheetExpanded(!model.sheetExpanded)}
         />
-        <div className="phone-sheet__chips">
+        <div className="phone-sheet__chips" role="tablist" aria-label="Panel sections">
           {PANEL_SECTIONS.map((section) => (
             <button
               key={section.id}
               type="button"
+              role="tab"
+              aria-selected={model.panelSection === section.id}
               className={`panel-chip${model.panelSection === section.id ? ' panel-chip--active' : ''}`}
-              onClick={() => model.setPanelSection(section.id)}
+              onClick={() => {
+                model.setPanelSection(section.id);
+                if (!model.sheetExpanded) model.setSheetExpanded(true);
+              }}
             >
               {section.label}
             </button>
@@ -307,18 +313,35 @@ export function PhoneReview({
         </div>
         {model.sheetExpanded ? (
           <div className="phone-sheet__body">
-            <div className="panel-block">
-              <span className="section-label">SAYING</span>
-              <p className="phone-sheet__saying">
-                {activeLine !== null ? `“${activeLine.spoken}”` : '—'}
-              </p>
+            <div className="phone-sheet__content" data-testid={`phone-panel-${model.panelSection}`}>
+              {model.panelSection === 'now' ? (
+                <>
+                  <div className="panel-block">
+                    <span className="section-label">SAYING</span>
+                    <p className="phone-sheet__saying">
+                      {activeLine !== null ? `“${activeLine.spoken}”` : '—'}
+                    </p>
+                  </div>
+                  {activeScene !== null ? (
+                    <div className="panel-block">
+                      <span className="section-label">WHERE THE PICTURE SIMPLIFIES</span>
+                      <p className="phone-sheet__simplifies text-2">{activeScene.simplifies}</p>
+                    </div>
+                  ) : null}
+                </>
+              ) : model.panelSection === 'model' ? (
+                <PanelModelBody revision={revision} />
+              ) : model.panelSection === 'claims' ? (
+                <PanelClaimsBody claims={revision.claims} />
+              ) : model.panelSection === 'script' ? (
+                <PanelScriptBody script={revision.script} activeLineId={activeLine?.id ?? null} />
+              ) : (
+                <PanelDirectorBody
+                  cards={model.projectQuery.data?.cards ?? []}
+                  messages={model.projectQuery.data?.messages ?? []}
+                />
+              )}
             </div>
-            {activeScene !== null ? (
-              <div className="panel-block">
-                <span className="section-label">WHERE THE PICTURE SIMPLIFIES</span>
-                <p className="phone-sheet__simplifies text-2">{activeScene.simplifies}</p>
-              </div>
-            ) : null}
             <div className="phone-sheet__mic-row">
               <span className="muted" data-testid="phone-pin-note">
                 {recording

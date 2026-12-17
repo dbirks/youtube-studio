@@ -22,7 +22,15 @@ export function PublishLoading() {
   );
 }
 
-export function PublishError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+export function PublishError({
+  error,
+  projectId,
+  onRetry,
+}: {
+  error: unknown;
+  projectId?: string;
+  onRetry: () => void;
+}) {
   const down = isEndpointDown(error);
   return (
     <div className="publish" data-testid={down ? 'publish-down' : 'publish-error'}>
@@ -32,9 +40,16 @@ export function PublishError({ error, onRetry }: { error: unknown; onRetry: () =
           ? "Can't reach the studio server. Nothing is lost; this page loads again when the server is back."
           : "This revision can't be opened for publishing right now."}
       </p>
-      <Button variant="secondary" onClick={onRetry}>
-        Try again
-      </Button>
+      <div className="publish__state-actions">
+        <Button variant="secondary" onClick={onRetry}>
+          Try again
+        </Button>
+        {projectId ? (
+          <Button variant="quiet" href={`/projects/${projectId}/review`}>
+            Back to the project
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 }

@@ -51,8 +51,12 @@ test.describe('conversation', () => {
     // The director message carries its question card.
     await expect(rows.nth(1)).toContainText('Filed into two places');
     await expect(rows.nth(1).locator('[data-testid="card-question"], .card')).toHaveCount(1);
-    // Spoken length and time on the owner bubble.
+    // Spoken length and time on the owner bubble; the director's message
+    // shows its time the same way (usage review).
     await expect(rows.first()).toContainText('12:41 spoken');
+    await expect(rows.nth(1).locator('.conv__bubble-meta')).toContainText(
+      /Director · \d{1,2}:\d{2}/,
+    );
     // A running transcription shows inline with a percentage.
     await expect(rows.last()).toContainText('Still transcribing (62%)');
     await shot(page, 'conversation');
@@ -79,22 +83,27 @@ test.describe('conversation', () => {
 
   test('opens scrolled to the newest message', async ({ page }) => {
     await mockApi(page, { state: 'ready' });
-    // Enough messages to overflow the scroller, delivered newest first.
+    // Enough messages to overflow the scroller. The backend delivers each
+    // page oldest-to-newest (the first page holds the newest messages).
     const many = Array.from({ length: 40 }, (_, index) => ({
       ...data.messages[0],
       id: `m-bulk-${index}`,
       text: `Bulk message ${index}`,
+      created_at: `2026-12-16T18:${String(index).padStart(2, '0')}:00Z`,
     }));
     await page.route('**/api/messages**', (route) =>
       route.fulfill({
         status: 200,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: [...many].reverse(), has_more: false }),
+        body: JSON.stringify({ messages: many, has_more: false }),
       }),
     );
     await page.goto('/conversation');
     await expect(page.getByTestId('conversation')).toBeVisible();
     await expect(page.getByTestId('conversation-message')).toHaveCount(40);
+    // Oldest at the top, newest at the bottom.
+    await expect(page.getByTestId('conversation-message').first()).toContainText('Bulk message 0');
+    await expect(page.getByTestId('conversation-message').last()).toContainText('Bulk message 39');
     const atBottom = await page.locator('.conversation__scroll').evaluate((element) => {
       return element.scrollHeight - element.clientHeight - element.scrollTop <= 2;
     });

@@ -125,7 +125,15 @@ function isEndpointDown(error: unknown): boolean {
   );
 }
 
-export function SectionState({ section, error }: { section: SettingSectionName; error: unknown }) {
+export function SectionState({
+  section,
+  error,
+  onRetry,
+}: {
+  section: SettingSectionName;
+  error: unknown;
+  onRetry?: () => void;
+}) {
   const down = isEndpointDown(error);
   return (
     <div
@@ -137,6 +145,13 @@ export function SectionState({ section, error }: { section: SettingSectionName; 
           ? "Can't reach the studio server. Settings are safe; this page loads again when the server is back."
           : "This settings section can't be loaded right now."}
       </p>
+      {onRetry !== undefined ? (
+        <div>
+          <Button variant="secondary" onClick={onRetry}>
+            Try again
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

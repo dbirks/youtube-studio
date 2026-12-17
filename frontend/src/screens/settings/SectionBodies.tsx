@@ -43,7 +43,15 @@ export function ModelsSection() {
       </p>
     );
   }
-  if (form.query.isError) return <SectionState section="models" error={form.query.error} />;
+  if (form.query.isError) {
+    return (
+      <SectionState
+        section="models"
+        error={form.query.error}
+        onRetry={() => void form.query.refetch()}
+      />
+    );
+  }
   if (form.draft === null) return null;
 
   const data = form.draft;
@@ -98,7 +106,15 @@ export function ProactiveSection() {
       </p>
     );
   }
-  if (form.query.isError) return <SectionState section="proactive" error={form.query.error} />;
+  if (form.query.isError) {
+    return (
+      <SectionState
+        section="proactive"
+        error={form.query.error}
+        onRetry={() => void form.query.refetch()}
+      />
+    );
+  }
   if (form.draft === null) return null;
 
   const data = form.draft;
@@ -150,7 +166,15 @@ export function LimitsSection() {
       </p>
     );
   }
-  if (form.query.isError) return <SectionState section="limits" error={form.query.error} />;
+  if (form.query.isError) {
+    return (
+      <SectionState
+        section="limits"
+        error={form.query.error}
+        onRetry={() => void form.query.refetch()}
+      />
+    );
+  }
   if (form.draft === null) return null;
 
   const data = form.draft;

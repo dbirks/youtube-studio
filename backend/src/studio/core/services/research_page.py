@@ -12,6 +12,11 @@ found from their ``task_note`` artifact; a ``failed`` or ``cancelled`` task that
 left a note is ``partial`` (the contract keeps partial results with a plain
 words reason); a task with no note and a failure is ``failed`` with the error
 as the reason.
+
+``note`` is the owner's whole note about the project (the transcript of the
+message the research came from), ``open_points`` only real questions that
+wait for the owner (unanswered triage questions and open question cards) and
+``assumptions`` the "for now" lines that stand in for answers.
 """
 
 from __future__ import annotations
@@ -22,7 +27,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from studio.core.models import Artifact, Claim, Message, Project, Run, Source, Task
+from studio.core.models import Artifact, Card, Claim, Message, Project, Run, Source, Task
 from studio.core.services.serializers import opt_rfc3339
 from studio.errors import ApiError
 
@@ -91,24 +96,86 @@ def _task_result(task: Task, note: dict | None) -> tuple[str, str | None]:
     return state, None  # queued / running, reported as they are
 
 
-def _open_points(triage: Artifact | None) -> list[dict] | None:
-    """Unanswered questions from the triage artifact; None when there is none."""
+def _normalized(text: str) -> str:
+    """Whitespace-normalised copy of *text* for containment checks."""
+    return " ".join(text.split())
+
+
+def _triage_questions_and_assumptions(
+    triage: Artifact | None,
+) -> tuple[list[dict], list[str]]:
+    """Unanswered triage questions and the assumptions standing in for answers.
+
+    Only a triage item with a real question (a prompt to answer) is an open
+    question. ``unclear`` alone is an assumption, not a question: a work
+    instruction such as a project goal never waits for the owner. Every
+    unanswered item's assumption is kept for "WHAT I ASSUME FOR NOW".
+    """
+    points: list[dict] = []
+    assumptions: list[str] = []
     if triage is None or not isinstance(triage.content, dict):
-        return None
+        return points, assumptions
     items = triage.content.get("items")
     if not isinstance(items, list):
-        return None
-    points: list[dict] = []
+        return points, assumptions
     for item in items:
         if not isinstance(item, dict) or item.get("choice_id") is not None:
             continue  # answered
-        if not (item.get("unclear") or isinstance(item.get("question"), dict)):
+        question = item.get("question") if isinstance(item.get("question"), dict) else None
+        prompt = question.get("prompt") if question is not None else None
+        if isinstance(prompt, str) and prompt.strip():
+            choices = question.get("choices") if isinstance(question, dict) else None
+            points.append(
+                {
+                    "prompt": prompt.strip(),
+                    "choices": [
+                        {"id": choice.get("id"), "label": choice.get("label")}
+                        for choice in choices
+                        if isinstance(choice, dict)
+                    ]
+                    if isinstance(choices, list)
+                    else [],
+                    "assumption": question.get("assumption_so_far") or item.get("assumption"),
+                }
+            )
+        assumption = (
+            question.get("assumption_so_far") if question is not None else None
+        ) or item.get("assumption")
+        if isinstance(assumption, str) and assumption.strip():
+            assumptions.append(assumption.strip())
+    return points, assumptions
+
+
+async def _question_cards(
+    session: AsyncSession, project_id: uuid.UUID
+) -> tuple[list[dict], list[str]]:
+    """Open question cards for the project: questions that wait for the owner."""
+    rows = (
+        (
+            await session.execute(
+                select(Card)
+                .where(
+                    Card.project_id == project_id,
+                    Card.kind == "question",
+                    Card.state == "open",
+                )
+                .order_by(Card.created_at.asc(), Card.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    points: list[dict] = []
+    assumptions: list[str] = []
+    for card in rows:
+        payload = card.payload if isinstance(card.payload, dict) else {}
+        prompt = payload.get("prompt")
+        if not (isinstance(prompt, str) and prompt.strip()):
             continue
-        question = item.get("question") if isinstance(item.get("question"), dict) else {}
-        choices = question.get("choices")
+        choices = payload.get("choices")
         points.append(
             {
-                "prompt": question.get("prompt") or item.get("goal"),
+                "prompt": prompt.strip(),
                 "choices": [
                     {"id": choice.get("id"), "label": choice.get("label")}
                     for choice in choices
@@ -116,18 +183,77 @@ def _open_points(triage: Artifact | None) -> list[dict] | None:
                 ]
                 if isinstance(choices, list)
                 else [],
-                "assumption": question.get("assumption_so_far") or item.get("assumption"),
+                "assumption": payload.get("assumption_so_far"),
             }
         )
-    return points
+        assumption = payload.get("assumption_so_far")
+        if isinstance(assumption, str) and assumption.strip():
+            assumptions.append(assumption.strip())
+    return points, assumptions
 
 
 async def _note_and_answer(
     session: AsyncSession, project_id: uuid.UUID, triage: Artifact | None, run_note: str | None
 ) -> tuple[dict | None, str | None]:
-    """The owner's note (what was asked) and the director's answer/summary."""
-    note: dict | None = None
+    """The owner's note (what was asked) and the director's answer/summary.
+
+    The note is the owner's whole note about the project: the transcript of
+    the message the research came from, not a one-line quote of it. A
+    voice-note message stays linked to its capture (``project_id`` stays
+    null), so the message is found through the triage quotes: the owner
+    message whose text contains one of them, the longest match winning.
+    Without a match the oldest owner message linked to the project stands
+    in, then the triage quote, then the run note.
+    """
+    quotes: list[str] = []
     if triage is not None and isinstance(triage.content, dict):
+        items = triage.content.get("items")
+        if isinstance(items, list):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                quote = item.get("quote")
+                if isinstance(quote, str) and quote.strip():
+                    quotes.append(_normalized(quote))
+
+    note: dict | None = None
+    if quotes:
+        owner_rows = (
+            (
+                await session.execute(
+                    select(Message)
+                    .where(Message.role == "owner")
+                    .order_by(Message.created_at.asc(), Message.id.asc())
+                    .limit(500)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        best: Message | None = None
+        for msg in owner_rows:
+            text = _normalized(msg.text)
+            if not text or not any(quote in text for quote in quotes):
+                continue
+            if best is None or len(msg.text.strip()) > len(best.text.strip()):
+                best = msg
+        if best is not None:
+            note = {"text": best.text.strip(), "at": opt_rfc3339(best.created_at)}
+    if note is None:
+        owner_msg = (
+            (
+                await session.execute(
+                    select(Message)
+                    .where(Message.project_id == project_id, Message.role == "owner")
+                    .order_by(Message.created_at.asc(), Message.id.asc())
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if owner_msg is not None and owner_msg.text.strip():
+            note = {"text": owner_msg.text.strip(), "at": opt_rfc3339(owner_msg.created_at)}
+    if note is None and triage is not None and isinstance(triage.content, dict):
         items = triage.content.get("items")
         if isinstance(items, list) and items and isinstance(items[0], dict):
             quote = items[0].get("quote")
@@ -135,19 +261,6 @@ async def _note_and_answer(
                 note = {"text": quote.strip(), "at": opt_rfc3339(triage.created_at)}
     if note is None and run_note is not None and run_note.strip():
         note = {"text": run_note.strip(), "at": None}
-    owner_msg = (
-        (
-            await session.execute(
-                select(Message)
-                .where(Message.project_id == project_id, Message.role == "owner")
-                .order_by(Message.created_at.asc(), Message.id.asc())
-            )
-        )
-        .scalars()
-        .first()
-    )
-    if owner_msg is not None and owner_msg.text.strip():
-        note = {"text": owner_msg.text.strip(), "at": opt_rfc3339(owner_msg.created_at)}
     director_msg = (
         (
             await session.execute(
@@ -244,6 +357,15 @@ async def get_research_page(session: AsyncSession, project_id: uuid.UUID) -> dic
     }
 
     triage = newest.get("triage")
+    triage_points, triage_assumptions = _triage_questions_and_assumptions(triage)
+    card_points, card_assumptions = await _question_cards(session, proj.id)
+    open_points = triage_points + card_points
+    seen: set[str] = set()
+    assumptions: list[str] = []
+    for assumption in triage_assumptions + card_assumptions:
+        if assumption not in seen:
+            seen.add(assumption)
+            assumptions.append(assumption)
     run = (
         (
             await session.execute(
@@ -351,5 +473,6 @@ async def get_research_page(session: AsyncSession, project_id: uuid.UUID) -> dic
         ],
         "treatments": treatments,
         "tasks": task_dicts,
-        "open_points": _open_points(triage),
+        "open_points": open_points or None,
+        "assumptions": assumptions or None,
     }

@@ -16,6 +16,7 @@ const Library = lazy(() => import('./screens/library'));
 const Publishing = lazy(() => import('./screens/publishing'));
 const Settings = lazy(() => import('./screens/settings'));
 const Conversation = lazy(() => import('./screens/conversation'));
+const ProjectEntry = lazy(() => import('./screens/project-entry'));
 const NotFound = lazy(() => import('./screens/not-found'));
 
 export function AppRoutes() {
@@ -23,6 +24,9 @@ export function AppRoutes() {
     <Routes>
       <Route path="/" element={<Home />} />
       <Route path="/capture" element={<Capture />} />
+      {/* A project link with no page opens the page that fits the project's
+          state (the side menu's rule), not "Not found". */}
+      <Route path="/projects/:projectId" element={<ProjectEntry />} />
       <Route path="/projects/:projectId/review" element={<Review />} />
       <Route path="/projects/:projectId/research" element={<Research />} />
       <Route path="/projects/:projectId/compare" element={<Compare />} />

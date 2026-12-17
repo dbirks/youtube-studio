@@ -18,6 +18,7 @@ import { useProject } from '../../api/queries';
 import { useBodyScreen } from '../home/screenHooks';
 import {
   AskSection,
+  AssumptionsSection,
   ClaimsSection,
   ListSection,
   OpenPointsSection,
@@ -100,6 +101,7 @@ export default function ResearchScreen() {
   );
 
   const active = isResearchActive(page);
+  const assumptions = page.assumptions ?? [];
 
   return (
     <div className="research" data-testid="research">
@@ -112,30 +114,42 @@ export default function ResearchScreen() {
         </p>
       </header>
 
-      <div className="research__reading">
-        <AskSection note={page.note} answer={page.answer} />
-        {page.mental_object !== null ? (
-          <>
-            <PictureSection mental={page.mental_object} />
-            <ListSection
-              label="WHERE THE PICTURE STOPS BEING TRUE"
-              testId="research-breaks"
-              items={page.mental_object.breaks_at}
-            />
-            <ListSection
-              label="WHAT YOU SHOULD BE ABLE TO PREDICT"
-              testId="research-predict"
-              items={page.mental_object.viewer_can_predict}
-            />
-          </>
+      {/* Wide screens follow the editing bay: the reading column keeps the
+          story, a 380px reference panel beside it holds the claims and the
+          sources (the review screen keeps its claims beside the stage). The
+          panel drops under the story below 1280px; the DOM order keeps the
+          contract's reading order on the phone. */}
+      <div className="research__grid">
+        <div className="research__reading">
+          <AskSection note={page.note} answer={page.answer} />
+          {page.mental_object !== null ? (
+            <>
+              <PictureSection mental={page.mental_object} />
+              <ListSection
+                label="WHERE THE PICTURE STOPS BEING TRUE"
+                testId="research-breaks"
+                items={page.mental_object.breaks_at}
+              />
+              <ListSection
+                label="WHAT YOU SHOULD BE ABLE TO PREDICT"
+                testId="research-predict"
+                items={page.mental_object.viewer_can_predict}
+              />
+            </>
+          ) : null}
+          {page.treatments !== null ? (
+            <TreatmentsSection treatments={page.treatments} producingTitles={producingTitles} />
+          ) : null}
+          {page.open_points !== null ? <OpenPointsSection points={page.open_points} /> : null}
+          <AssumptionsSection assumptions={assumptions} />
+          <TasksSection tasks={page.tasks} />
+        </div>
+        {page.claims.length > 0 || page.sources.length > 0 ? (
+          <aside className="research__aside" data-testid="research-aside">
+            <ClaimsSection claims={page.claims} />
+            <SourcesSection sources={page.sources} />
+          </aside>
         ) : null}
-        {page.treatments !== null ? (
-          <TreatmentsSection treatments={page.treatments} producingTitles={producingTitles} />
-        ) : null}
-        {page.open_points !== null ? <OpenPointsSection points={page.open_points} /> : null}
-        <TasksSection tasks={page.tasks} />
-        <ClaimsSection claims={page.claims} />
-        <SourcesSection sources={page.sources} />
       </div>
     </div>
   );

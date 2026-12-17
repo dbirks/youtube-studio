@@ -24,6 +24,81 @@ export interface SidePanelProps {
   onSectionChange: (section: PanelSection) => void;
 }
 
+export function PanelModelBody({ revision }: { revision: Revision }) {
+  return (
+    <>
+      <div className="panel-block">
+        <span className="section-label">THE OBJECT</span>
+        <p className="panel-body">{revision.mental_object.summary}</p>
+      </div>
+      <div className="panel-block">
+        <span className="section-label">WHERE IT STOPS MATCHING</span>
+        <ul className="panel-list text-2">
+          {revision.mental_object.breaks_at.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      </div>
+    </>
+  );
+}
+
+export function PanelClaimsBody({ claims }: { claims: Claim[] }) {
+  return (
+    <>
+      <span className="section-label">CLAIMS · {claims.length}</span>
+      {claims.length === 0 ? (
+        <p className="panel-body muted">No claims recorded for this revision.</p>
+      ) : (
+        claims.map((claim) => <ClaimRow key={claim.id} claim={claim} />)
+      )}
+    </>
+  );
+}
+
+export function PanelScriptBody({
+  script,
+  activeLineId,
+}: {
+  script: ScriptLine[];
+  activeLineId: string | null;
+}) {
+  return (
+    <>
+      <span className="section-label">SCRIPT</span>
+      {script.map((line) => (
+        <div
+          key={line.id}
+          className={`panel-script-line${line.id === activeLineId ? ' panel-script-line--active' : ''}`}
+        >
+          <span className="panel-script-line__time mono">{formatTimecode(line.start_ms)}</span>
+          <span className="panel-script-line__text">{line.spoken}</span>
+        </div>
+      ))}
+    </>
+  );
+}
+
+export function PanelDirectorBody({ cards, messages }: { cards: Card[]; messages: Message[] }) {
+  return (
+    <>
+      <span className="section-label">DIRECTOR</span>
+      {cards.length === 0 && messages.length === 0 ? (
+        <p className="panel-body muted">No director notes for this project yet.</p>
+      ) : null}
+      {cards.map((card) => (
+        <CardView key={card.id} card={card} />
+      ))}
+      {messages.map((message) => (
+        <div key={message.id} className="panel-conv">
+          <span className="panel-conv__meta">{message.role === 'owner' ? 'You' : 'Director'}</span>
+          <span className={message.role === 'owner' ? '' : 'text-2'}>{message.text}</span>
+        </div>
+      ))}
+    </>
+  );
+}
+
 function ClaimRow({ claim }: { claim: Claim }) {
   const tagKind = claim.status === 'sourced' || claim.status === 'measured' ? 'source' : 'assumed';
   return (
@@ -189,18 +264,7 @@ export function SidePanel({
             sectionRefs.current.model = el;
           }}
         >
-          <div className="panel-block">
-            <span className="section-label">THE OBJECT</span>
-            <p className="panel-body">{revision.mental_object.summary}</p>
-          </div>
-          <div className="panel-block">
-            <span className="section-label">WHERE IT STOPS MATCHING</span>
-            <ul className="panel-list text-2">
-              {revision.mental_object.breaks_at.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          </div>
+          <PanelModelBody revision={revision} />
         </section>
 
         <div className="panel-divider" aria-hidden="true" />
@@ -212,10 +276,7 @@ export function SidePanel({
             sectionRefs.current.claims = el;
           }}
         >
-          <span className="section-label">CLAIMS · {revision.claims.length}</span>
-          {revision.claims.map((claim) => (
-            <ClaimRow key={claim.id} claim={claim} />
-          ))}
+          <PanelClaimsBody claims={revision.claims} />
         </section>
 
         <div className="panel-divider" aria-hidden="true" />
@@ -227,16 +288,7 @@ export function SidePanel({
             sectionRefs.current.script = el;
           }}
         >
-          <span className="section-label">SCRIPT</span>
-          {revision.script.map((line) => (
-            <div
-              key={line.id}
-              className={`panel-script-line${line.id === activeLine?.id ? ' panel-script-line--active' : ''}`}
-            >
-              <span className="panel-script-line__time mono">{formatTimecode(line.start_ms)}</span>
-              <span className="panel-script-line__text">{line.spoken}</span>
-            </div>
-          ))}
+          <PanelScriptBody script={revision.script} activeLineId={activeLine?.id ?? null} />
         </section>
 
         <div className="panel-divider" aria-hidden="true" />
@@ -248,18 +300,7 @@ export function SidePanel({
             sectionRefs.current.director = el;
           }}
         >
-          <span className="section-label">DIRECTOR</span>
-          {cards.map((card) => (
-            <CardView key={card.id} card={card} />
-          ))}
-          {messages.map((message) => (
-            <div key={message.id} className="panel-conv">
-              <span className="panel-conv__meta">
-                {message.role === 'owner' ? 'You' : 'Director'}
-              </span>
-              <span className={message.role === 'owner' ? '' : 'text-2'}>{message.text}</span>
-            </div>
-          ))}
+          <PanelDirectorBody cards={cards} messages={messages} />
         </section>
       </div>
     </div>

@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
+import { ApiError } from '../../api/client';
 import {
   useBuildNarration,
   useChooseNarrationTake,
@@ -263,14 +264,17 @@ export default function NarrateScreen() {
     [revision, targetSegment, chooseTake],
   );
 
-  if (projectQuery.isPending) {
+  if (projectQuery.isPending || (suggested !== null && revisionQuery.isPending)) {
     return (
       <div className="narrate" data-testid="narrate-loading">
         <p className="muted">Loading…</p>
       </div>
     );
   }
-  if (projectQuery.isError) {
+  const revisionNotFound =
+    revisionQuery.error instanceof ApiError && revisionQuery.error.status === 404;
+  if (projectQuery.isError || (revisionQuery.isError && !revisionNotFound)) {
+    const retryTarget = projectQuery.isError ? projectQuery : revisionQuery;
     return (
       <div className="narrate" data-testid="narrate-error">
         <h1>Record narration</h1>
@@ -278,6 +282,18 @@ export default function NarrateScreen() {
           Can't reach the studio server. Your script and takes are safe; this page loads again when
           the server is back.
         </p>
+        <div className="narrate__controls">
+          <button
+            type="button"
+            className="btn btn--md btn--secondary"
+            onClick={() => void retryTarget.refetch()}
+          >
+            Try again
+          </button>
+          <Link className="btn btn--md btn--quiet" to={`/projects/${projectId}/review`}>
+            Back to Review
+          </Link>
+        </div>
       </div>
     );
   }

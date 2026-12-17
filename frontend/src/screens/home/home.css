@@ -367,10 +367,12 @@ button.chip--candidate:hover {
 .phone-ready__title {
   font-size: 18px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .phone-ready__line {
   font-size: 14px;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 .phone-ready__watch {
   margin-top: auto;

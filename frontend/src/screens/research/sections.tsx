@@ -2,12 +2,16 @@
  * The research page sections, in reading order (docs/contracts/app.md
  * "Research page"): what you asked, the picture with its example, where the
  * picture stops being true, what the viewer should predict, the treatment
- * ideas, the open points, what each task found, the claims and the sources
- * (last). Missing parts are simply not rendered — nothing is invented.
+ * ideas, the open points, the assumptions, what each task found, the claims
+ * and the sources (last). Missing parts are simply not rendered — nothing is
+ * invented. Only real open questions belong under "STILL OPEN"; the
+ * "for now" assumptions live under "WHAT I ASSUME FOR NOW".
  */
 
 import { useState } from 'react';
 import { SectionLabel, Tag } from '../../ui';
+import { firstFindingSentence } from './findingText';
+import { Markdown } from './Markdown';
 import { MoreLikeThis } from './MoreLikeThis';
 import type {
   ResearchClaim,
@@ -25,11 +29,36 @@ export function AskSection({
   note: { text: string; at: string | null } | null;
   answer: string | null;
 }) {
+  const [open, setOpen] = useState(false);
   if (note === null && answer === null) return null;
+  /* The owner's whole note, folded after about five lines so the page stays
+     a glance while the full transcript stays one click away. */
+  const longNote = note !== null && note.text.length > 240;
+  const clamped = longNote && !open;
   return (
     <section className="research__section" data-testid="research-ask">
       <SectionLabel>WHAT YOU ASKED</SectionLabel>
-      {note !== null ? <blockquote className="research__note">“{note.text}”</blockquote> : null}
+      {note !== null ? (
+        <div className="research__note-wrap">
+          <blockquote
+            className={`research__note${clamped ? ' research__note--clamped' : ''}`}
+            data-testid="research-note"
+          >
+            “{note.text}”
+          </blockquote>
+          {longNote ? (
+            <button
+              type="button"
+              className="research__fold-toggle"
+              aria-expanded={open}
+              data-testid="note-toggle"
+              onClick={() => setOpen(!open)}
+            >
+              {open ? 'Show less' : 'Show all'}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {answer !== null ? <p className="research__answer">{answer}</p> : null}
     </section>
   );
@@ -95,24 +124,71 @@ export function taskResultWord(result: ResearchTask['result']): string {
   }
 }
 
+/** One task row: the first real sentence at a glance, the whole finding on
+ * "Show all", and for a failed or partial task one sentence on what is
+ * missing. */
+function TaskRow({ task }: { task: ResearchTask }) {
+  const [open, setOpen] = useState(false);
+  const summary = task.summary !== null && task.summary.trim() !== '' ? task.summary : null;
+  const preview = summary !== null ? firstFindingSentence(summary) : null;
+  const stopped =
+    task.result === 'partial' || task.result === 'failed' || task.result === 'cancelled';
+  return (
+    <article className="research__task" data-testid="research-task">
+      <div className="research__task-head">
+        <span className="research__task-title">{task.title}</span>
+        <span className={`research__task-result research__task-result--${task.result}`}>
+          {taskResultWord(task.result)}
+        </span>
+      </div>
+      {preview !== null ? (
+        <p className="research__task-found" data-testid="task-preview">
+          {preview}
+        </p>
+      ) : null}
+      {stopped && task.reason !== null && preview !== null ? (
+        <p className="research__task-missing" data-testid="task-reason">
+          {task.reason}
+        </p>
+      ) : null}
+      {preview === null && task.reason !== null ? (
+        <p className="research__task-found muted" data-testid="task-reason">
+          {task.reason}
+        </p>
+      ) : null}
+      {preview === null && task.reason === null && task.goal !== '' ? (
+        <p className="research__task-found muted">{task.goal}</p>
+      ) : null}
+      {summary !== null ? (
+        <button
+          type="button"
+          className="research__fold-toggle"
+          aria-expanded={open}
+          data-testid="task-show-all"
+          onClick={() => setOpen(!open)}
+        >
+          {open ? 'Show less' : 'Show all'}
+        </button>
+      ) : null}
+      {open && summary !== null ? (
+        <div className="research__markdown" data-testid="task-full">
+          <Markdown text={summary} />
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
 export function TasksSection({ tasks }: { tasks: ResearchTask[] }) {
   if (tasks.length === 0) return null;
   return (
     <section className="research__section" data-testid="research-tasks">
       <SectionLabel>WHAT EACH TASK FOUND</SectionLabel>
-      <ul className="research__tasks">
+      <div className="research__tasks">
         {tasks.map((task) => (
-          <li key={task.id} className="research__task" data-testid="research-task">
-            <span className="research__task-title">{task.title}</span>
-            <span className={`research__task-result research__task-result--${task.result}`}>
-              {taskResultWord(task.result)}
-            </span>
-            <span className="research__task-found muted">
-              {task.summary ?? task.reason ?? task.goal}
-            </span>
-          </li>
+          <TaskRow key={task.id} task={task} />
         ))}
-      </ul>
+      </div>
     </section>
   );
 }
@@ -154,15 +230,16 @@ export function TreatmentsSection({
   );
 }
 
+/** Only real open questions wait here: a prompt with choices to answer. The
+ * "for now" assumption of each point lives under "WHAT I ASSUME FOR NOW". */
 export function OpenPointsSection({ points }: { points: ResearchOpenPoint[] }) {
   if (points.length === 0) return null;
   return (
     <section className="research__section" data-testid="research-open-points">
       <SectionLabel>STILL OPEN</SectionLabel>
-      {points.map((point) => (
-        <div key={point.prompt ?? ''} className="research__open-point">
+      {points.map((point, index) => (
+        <div key={point.prompt ?? index} className="research__open-point">
           <p>{point.prompt}</p>
-          {point.assumption !== null ? <p className="muted">For now: {point.assumption}</p> : null}
           {point.choices.length > 0 ? (
             <p className="muted">
               Choices: {point.choices.map((choice) => choice.label).join(' · ')}
@@ -170,6 +247,21 @@ export function OpenPointsSection({ points }: { points: ResearchOpenPoint[] }) {
           ) : null}
         </div>
       ))}
+    </section>
+  );
+}
+
+/** The assumptions standing in for answers, under a heading that says so. */
+export function AssumptionsSection({ assumptions }: { assumptions: string[] }) {
+  if (assumptions.length === 0) return null;
+  return (
+    <section className="research__section" data-testid="research-assumptions">
+      <SectionLabel>WHAT I ASSUME FOR NOW</SectionLabel>
+      <ul className="research__list">
+        {assumptions.map((assumption) => (
+          <li key={assumption}>{assumption}</li>
+        ))}
+      </ul>
     </section>
   );
 }

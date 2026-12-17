@@ -50,7 +50,9 @@ function questionOneLine(card: Card): string {
 function ideaOneLine(card: Card): string {
   const validated = validateCard(card);
   if (validated?.kind !== 'idea') return fallbackText(card);
-  return validated.payload.title ?? validated.payload.summary;
+  const { title, summary } = validated.payload;
+  if (title !== null && title !== '' && title !== 'Idea from the director') return title;
+  return summary;
 }
 
 interface PhoneMicProps {

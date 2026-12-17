@@ -27,7 +27,15 @@ export function ChannelSection() {
       </p>
     );
   }
-  if (form.query.isError) return <SectionState section="channel" error={form.query.error} />;
+  if (form.query.isError) {
+    return (
+      <SectionState
+        section="channel"
+        error={form.query.error}
+        onRetry={() => void form.query.refetch()}
+      />
+    );
+  }
   if (form.draft === null) return null;
 
   const data = form.draft;

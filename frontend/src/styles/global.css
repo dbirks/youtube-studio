@@ -34,16 +34,19 @@ h1 {
   font-weight: 600;
   line-height: 1.2;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 h2 {
   font-size: 17px;
   font-weight: 600;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 a {

@@ -80,6 +80,8 @@ export interface ResearchPage {
   treatments: ResearchTreatment[] | null;
   tasks: ResearchTask[];
   open_points: ResearchOpenPoint[] | null;
+  /** The "for now" assumptions, under "WHAT I ASSUME FOR NOW". */
+  assumptions?: string[] | null;
 }
 
 /** A page with nothing the director wrote yet (the empty state). */
@@ -90,6 +92,7 @@ export function isEmptyResearch(page: ResearchPage): boolean {
     page.mental_object === null &&
     page.treatments === null &&
     page.open_points === null &&
+    (page.assumptions ?? []).length === 0 &&
     page.claims.length === 0 &&
     page.sources.length === 0 &&
     page.tasks.length === 0

@@ -278,8 +278,15 @@ export default function PublishScreen() {
     return <PublishLoading />;
   }
 
-  if (pageQuery.isError) {
-    return <PublishError error={pageQuery.error} onRetry={() => void pageQuery.refetch()} />;
+  if (pageQuery.isError || (revisionId === null && project.isError)) {
+    const failedQuery = pageQuery.isError ? pageQuery : project;
+    return (
+      <PublishError
+        error={failedQuery.error}
+        projectId={projectId}
+        onRetry={() => void failedQuery.refetch()}
+      />
+    );
   }
 
   if (revisionId === null || page === null) {

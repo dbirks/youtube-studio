@@ -274,9 +274,10 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
         await json(route, { messages: [], has_more: false });
         return;
       }
-      // The backend returns messages newest first (contract); the fixture
-      // list is oldest first.
-      await json(route, { messages: [...data.messages].reverse(), has_more: false });
+      // The backend returns each page oldest-to-newest, the first page
+      // holding the newest messages (services/messages.py reverses the
+      // newest-first query); the fixture list is oldest first.
+      await json(route, { messages: data.messages, has_more: false });
       return;
     }
     if (path === '/api/captures') {
