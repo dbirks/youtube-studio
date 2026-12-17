@@ -1,5 +1,7 @@
 // Measure final render wall time with one job and with two jobs at once.
+
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../build/config.js";
@@ -15,8 +17,7 @@ fs.mkdirSync(path.join(spool, "cancel"), { recursive: true });
 const config = loadConfig({ configPath: path.join(root, "config.json"), cwd: root, env: {} });
 config.spool = spool;
 config.browser_cache =
-  process.env.PLAYWRIGHT_BROWSERS_PATH ||
-  path.join(process.env.HOME || "/home/david", ".cache", "ms-playwright");
+  process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), ".cache", "ms-playwright");
 
 const sceneSource = fs.readFileSync(path.join(root, "demos", "bars-units", "scene.ts"), "utf8");
 const markers = { start: 0, baseline: 300, bwrap: 800, container: 1300, done: 2000 };

@@ -1,8 +1,9 @@
 // Per-frame layout analysis: readability, safe area, overlap, occlusion, contrast, usage.
 
 import type { OverlayItem } from "../kit/overlay.js";
-import type { GeometryBlock } from "../kit/overlay-labels.js";
-import { polygonRectArea } from "../kit/polygon.js";
+import type { ArrowObstacle, GeometryBlock } from "../kit/overlay-labels.js";
+import { pointInPoly, polygonRectArea, rectPolyDistance } from "../kit/polygon.js";
+import { clippedSegmentLength, pointRectDistance } from "../kit/segment.js";
 import type { CaptionItem } from "../shared/captions.js";
 import { blendRgb, contrastRatio, hexToRgb } from "../shared/colors.js";
 import type { Palette, Rect } from "../shared/types.js";
@@ -24,6 +25,7 @@ export interface ReportTextItem {
   alpha: number;
   bgColor?: string;
   contrast?: number;
+  anchor?: { x: number; y: number };
 }
 
 export interface LayoutFrameReport {
@@ -44,6 +46,7 @@ export interface AnalyzeInput {
   overlayItems: OverlayItem[];
   captions: CaptionItem[];
   geometryBlocks: GeometryBlock[];
+  arrowObstacles: ArrowObstacle[];
   baseCtx: CanvasRenderingContext2D;
   compositeCtx: CanvasRenderingContext2D;
   palette: Palette;
@@ -91,7 +94,8 @@ function sampleContrast(
 }
 
 export function analyzeFrame(input: AnalyzeInput): LayoutFrameReport {
-  const { overlayItems, captions, geometryBlocks, baseCtx, compositeCtx, palette } = input;
+  const { overlayItems, captions, geometryBlocks, arrowObstacles, baseCtx, compositeCtx, palette } =
+    input;
   const items: ReportTextItem[] = [];
   for (const it of overlayItems) {
     items.push({
@@ -104,6 +108,7 @@ export function analyzeFrame(input: AnalyzeInput): LayoutFrameReport {
       alpha: it.alpha,
       bgColor: it.bgColor,
       contrast: 0,
+      anchor: it.anchor,
     });
   }
   for (const cap of captions) {
@@ -207,6 +212,71 @@ export function analyzeFrame(input: AnalyzeInput): LayoutFrameReport {
           message: `${item.id} label overlaps geometry ${geom.id} by ${area.toFixed(1)}px^2`,
         });
         break;
+      }
+    }
+  }
+  for (const item of items) {
+    if (item.kind !== "label") continue;
+    for (const arrow of arrowObstacles) {
+      let crossed = 0;
+      for (const seg of arrow.segments) {
+        crossed += clippedSegmentLength(
+          seg.x1,
+          seg.y1,
+          seg.x2,
+          seg.y2,
+          item.bounds,
+          seg.thickness / 2,
+        );
+      }
+      if (crossed > 1) {
+        problems.push({
+          code: "label_crossed_by_arrow",
+          item: item.id,
+          message: `${item.id} label is crossed by arrow ${arrow.id} (${crossed.toFixed(1)}px)`,
+        });
+        break;
+      }
+    }
+  }
+  {
+    const labels = items.filter((it) => it.kind === "label" && it.anchor && it.alpha > 0.5);
+    const owners = new Map<string, GeometryBlock>();
+    for (const label of labels) {
+      const a = label.anchor;
+      if (!a) continue;
+      let owner: GeometryBlock | null = null;
+      let bestArea = Number.POSITIVE_INFINITY;
+      for (const geom of geometryBlocks) {
+        if (!pointInPoly(geom.poly, a.x, a.y)) continue;
+        const area = (geom.rect.x2 - geom.rect.x1) * (geom.rect.y2 - geom.rect.y1);
+        if (area < bestArea) {
+          bestArea = area;
+          owner = geom;
+        }
+      }
+      if (owner) owners.set(label.id, owner);
+    }
+    const labelledBlocks = new Set<GeometryBlock>(owners.values());
+    for (const label of labels) {
+      const a = label.anchor;
+      if (!a) continue;
+      const own = owners.get(label.id) ?? null;
+      const ownDist = own
+        ? rectPolyDistance(own.poly, label.bounds)
+        : pointRectDistance(a.x, a.y, label.bounds);
+      let closer: { block: GeometryBlock; dist: number } | null = null;
+      for (const geom of geometryBlocks) {
+        if (geom === own || !labelledBlocks.has(geom)) continue;
+        const d = rectPolyDistance(geom.poly, label.bounds);
+        if (!closer || d < closer.dist) closer = { block: geom, dist: d };
+      }
+      if (closer && closer.dist < ownDist - 1) {
+        problems.push({
+          code: "label_nearer_other_object",
+          item: label.id,
+          message: `${label.id} box is ${closer.dist.toFixed(1)}px from labelled object ${closer.block.id} but ${ownDist.toFixed(1)}px from its own anchor ${own?.id ?? "point"}`,
+        });
       }
     }
   }

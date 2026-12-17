@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { createKit, defineScene as kitDefineScene } from "../kit/index.js";
 import type { OverlayItem } from "../kit/overlay.js";
-import type { GeometryBlock } from "../kit/overlay-labels.js";
+import type { ArrowObstacle, GeometryBlock } from "../kit/overlay-labels.js";
 import type { SceneDefinition, SceneKit, SceneUpdate } from "../kit/types.js";
 import {
   type CaptionCue,
@@ -35,6 +35,7 @@ interface RenderState {
   overlayItems: OverlayItem[];
   captions: CaptionItem[];
   geometryBlocks: GeometryBlock[];
+  arrowObstacles: ArrowObstacle[];
 }
 
 interface StudioApi {
@@ -218,6 +219,7 @@ async function boot(): Promise<void> {
       overlayItems: overlayResult.items,
       captions,
       geometryBlocks: overlayResult.geometryBlocks,
+      arrowObstacles: overlayResult.arrowObstacles,
     };
   }
 
@@ -292,6 +294,7 @@ async function boot(): Promise<void> {
         overlayItems: next.overlayItems,
         captions: next.captions,
         geometryBlocks: next.geometryBlocks,
+        arrowObstacles: next.arrowObstacles,
         baseCtx: baseCtx,
         compositeCtx: compositeCtx,
         palette,

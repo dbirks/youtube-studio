@@ -252,3 +252,151 @@ test("invalid job writes a failed result with invalid_job", async () => {
   assert.equal(result.mode, null);
   assert.deepEqual(fs.readdirSync(path.join(spool, "out", "bad-job")), ["result.json"]);
 });
+
+test("label_crossed_by_arrow flags locked labels on an arrow or connector, and a clear placement is not flagged", async () => {
+  const badScene = `import { defineScene } from "@studio/kit";
+export default defineScene((k) => {
+  const arrow = k.arrow([-0.8, 0, 0], [-0.8, 2, 0], { color: "accent", radius: 0.05, head: false });
+  const connector = k.connector([[-1.2, 1.5, 0], [1.2, 1.5, 0]], { color: "lavender", radius: 0.05, head: false });
+  k.label({ at: [-0.8, 1.1, 0], text: "arrow crossed", size: 36, locked: true, offset: [-143, -14] });
+  k.label({ at: [0.6, 1.5, 0], text: "connector crossed", size: 36, locked: true, offset: [-183, -14] });
+  k.fitCamera([arrow.object, connector.object], { padding: 0.32, dynamic: false });
+  return () => {};
+});
+`;
+  writeJob(spool, "arrow-cross-bad", { duration_ms: 1200, frames_ms: [500], scene: badScene });
+  const bad = await renderJob(config, "arrow-cross-bad");
+  assert.equal(bad.state, "done", JSON.stringify(bad.error));
+  const crossed = bad.layout_problems.filter((p) => p.code === "label_crossed_by_arrow");
+  assert.ok(crossed.length >= 2, JSON.stringify(bad.layout_problems));
+  assert.ok(crossed.some((p) => /arrow-/.test(p.message)));
+  assert.ok(crossed.some((p) => /arrow-/.test(p.message)));
+
+  const goodScene = `import { defineScene } from "@studio/kit";
+export default defineScene((k) => {
+  const arrow = k.arrow([-0.8, 0, 0], [-0.8, 2, 0], { color: "accent", radius: 0.05, head: false });
+  const connector = k.connector([[-1.2, 1.5, 0], [1.2, 1.5, 0]], { color: "lavender", radius: 0.05, head: false });
+  k.label({ at: [-0.8, 1.1, 0], text: "clear", size: 36, locked: true, offset: [-130, 0] });
+  k.label({ at: [0.6, 1.5, 0], text: "clear", size: 36, locked: true, offset: [-20, -70] });
+  k.fitCamera([arrow.object, connector.object], { padding: 0.32, dynamic: false });
+  return () => {};
+});
+`;
+  writeJob(spool, "arrow-cross-good", { duration_ms: 1200, frames_ms: [500], scene: goodScene });
+  const good = await renderJob(config, "arrow-cross-good");
+  assert.equal(good.state, "done", JSON.stringify(good.error));
+  assert.ok(
+    !good.layout_problems.some((p) => p.code === "label_crossed_by_arrow"),
+    JSON.stringify(good.layout_problems),
+  );
+});
+
+test("label_nearer_other_object flags a label closer to another labelled box than its own anchor", async () => {
+  const badScene = `import { defineScene } from "@studio/kit";
+export default defineScene((k) => {
+  const a = k.box({ at: [-2, 0, 0], size: [1, 1.4, 1], color: "lavender" });
+  const b = k.box({ at: [2, 0, 0], size: [1, 1.4, 1], color: "lavender" });
+  k.label({ at: () => b.top(), text: "beta", size: 36 });
+  k.label({ at: () => a.top(), text: "alpha", size: 36, locked: true, offset: [480, -10] });
+  k.fitCamera([a, b], { azimuth: 0, padding: 0.12, dynamic: false });
+  return () => {};
+});
+`;
+  writeJob(spool, "label-nearer-bad", { duration_ms: 1200, frames_ms: [500], scene: badScene });
+  const bad = await renderJob(config, "label-nearer-bad");
+  assert.equal(bad.state, "done", JSON.stringify(bad.error));
+  assert.ok(
+    bad.layout_problems.some((p) => p.code === "label_nearer_other_object"),
+    JSON.stringify(bad.layout_problems),
+  );
+
+  const goodScene = `import { defineScene } from "@studio/kit";
+export default defineScene((k) => {
+  const a = k.box({ at: [-2, 0, 0], size: [1, 1.4, 1], color: "lavender" });
+  const b = k.box({ at: [2, 0, 0], size: [1, 1.4, 1], color: "lavender" });
+  k.label({ at: () => a.top(), text: "alpha", size: 36 });
+  k.label({ at: () => b.top(), text: "beta", size: 36 });
+  k.fitCamera([a, b], { azimuth: 0, padding: 0.12, dynamic: false });
+  return () => {};
+});
+`;
+  writeJob(spool, "label-nearer-good", { duration_ms: 1200, frames_ms: [500], scene: goodScene });
+  const good = await renderJob(config, "label-nearer-good");
+  assert.equal(good.state, "done", JSON.stringify(good.error));
+  assert.equal(good.layout_problems.length, 0, JSON.stringify(good.layout_problems));
+});
+
+test("bars center value labels above their own horizontal baseline and keep largest highest", async () => {
+  const scene = `import { defineScene } from "@studio/kit";
+export default defineScene((k) => {
+  const bars = k.bars({
+    at: [-2.4, 0, -0.5],
+    items: [
+      { label: "baseline", value: 67.3, unit: "ms/frame", color: "muted" },
+      { label: "bwrap", value: 71.0, unit: "ms/frame", color: "lavender" },
+      { label: "container", value: 78.3, unit: "ms/frame", color: "accent" },
+    ],
+    maxHeight: 4.6,
+    spacing: 2.2,
+    barWidth: 1,
+    barDepth: 1,
+    labelSize: 36,
+    valueFormat: (item: { value: number; unit: string }) => item.value.toFixed(1) + " " + item.unit,
+  });
+  k.fitCamera([bars], { padding: 0.02, dynamic: false });
+  return () => {};
+});
+`;
+  writeJob(spool, "bars-layout", { duration_ms: 1200, frames_ms: [500], scene });
+  const result = await renderJob(config, "bars-layout");
+  assert.equal(result.state, "done", JSON.stringify(result.error));
+  assert.equal(result.layout_problems.length, 0, JSON.stringify(result.layout_problems));
+  const report = JSON.parse(
+    fs.readFileSync(path.join(spool, "out", "bars-layout", "report.json"), "utf8"),
+  );
+  const items = report.problem_frames[0].items;
+  const values = items.filter((it) => it.kind === "label" && /ms\/frame/.test(it.text));
+  assert.equal(values.length, 3);
+  for (const label of values) {
+    const centerX = (label.bounds.x1 + label.bounds.x2) / 2;
+    assert.ok(Math.abs(centerX - label.anchor.x) < 0.6, JSON.stringify(label));
+  }
+  const byText = new Map(values.map((it) => [it.text.split(" ")[0], it]));
+  const y673 = byText.get("67.3").anchor.y;
+  const y710 = byText.get("71.0").anchor.y;
+  const y783 = byText.get("78.3").anchor.y;
+  assert.ok(y783 < y710 && y710 < y673, `anchor y: ${y783} ${y710} ${y673}`);
+  const categories = items.filter(
+    (it) => it.kind === "label" && ["baseline", "bwrap", "container"].includes(it.text),
+  );
+  assert.equal(categories.length, 3);
+  for (const label of categories) {
+    assert.ok(Math.abs(label.anchor.y - categories[0].anchor.y) < 0.6, JSON.stringify(label));
+  }
+});
+
+test("an unbounded loop in update returns limit_cpu or render_timeout with an actionable message", async () => {
+  const local = testConfig(spool);
+  local.limits = { ...local.limits, cpu_seconds: 1, wall_timeout_ms: 5000, memory_mb: 1024 };
+  const scene = `import { defineScene } from "@studio/kit";
+export default defineScene((k) => {
+  const box = k.box({ at: [0, 0, 0], size: [0.8, 0.8, 0.8], color: "lavender" });
+  k.fitCamera([box], { padding: 0.32, dynamic: false });
+  return (t) => {
+    if (t >= 100) {
+      let x = 0;
+      for (;;) { x += Math.sqrt(x + 1); if (x > 1e15) x = 1; }
+    }
+  };
+});
+`;
+  writeJob(spool, "cpu-loop-test", { duration_ms: 1200, frames_ms: [500], scene });
+  const result = await renderJob(local, "cpu-loop-test");
+  assert.equal(result.state, "failed");
+  assert.ok(
+    ["limit_cpu", "render_timeout"].includes(result.error.code),
+    JSON.stringify(result.error),
+  );
+  assert.match(result.error.message, /loop|bound|termination|CPU/i);
+  assert.deepEqual(fs.readdirSync(path.join(spool, "out", "cpu-loop-test")), ["result.json"]);
+});

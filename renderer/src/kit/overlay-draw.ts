@@ -1,7 +1,12 @@
 // Draws scene-owned overlay content (panels, plain text, anchored labels) into a 2D canvas.
 import type { Palette, Rect } from "../shared/types.js";
 import type { OverlayItem, OverlayRegistry } from "./overlay.js";
-import { drawLabels, type GeometryBlock, type ProjectFn } from "./overlay-labels.js";
+import {
+  type ArrowObstacle,
+  drawLabels,
+  type GeometryBlock,
+  type ProjectFn,
+} from "./overlay-labels.js";
 import { drawPanels, drawTexts } from "./overlay-panels.js";
 
 export interface OverlayDrawResult {
@@ -12,6 +17,7 @@ export function drawOverlay(
   ctx: CanvasRenderingContext2D,
   registry: OverlayRegistry,
   geometryBlocks: GeometryBlock[],
+  arrowObstacles: ArrowObstacle[],
   captionBounds: Rect[],
   project: ProjectFn,
   palette: Palette,
@@ -30,6 +36,7 @@ export function drawOverlay(
     registry.labels,
     fixedBlocks,
     geometryBlocks,
+    arrowObstacles,
     captionBlocks,
     project,
     palette,

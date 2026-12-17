@@ -1,9 +1,10 @@
 // Higher-level shape helpers built on boxes: stacks of rows, small tables and real-data bars.
 import * as THREE from "three";
 import { clamp01 } from "../shared/math.js";
-import type { ColorInput, Vec3 } from "../shared/types.js";
+import { type ColorInput, SAFE_AREA, type Vec3 } from "../shared/types.js";
 import { type BoxHandleImpl, buildBox } from "./box.js";
 import type { KitContext } from "./context.js";
+import { fontString } from "./overlay-panels.js";
 import type {
   BarsHandle,
   BarsOptions,
@@ -122,6 +123,24 @@ export interface BarsHandleImpl extends BarsHandle {
   readonly object: THREE.Group;
 }
 
+let measureCanvas: HTMLCanvasElement | null = null;
+
+function measureLabelWidth(text: string, size: number): number {
+  if (typeof document !== "undefined") {
+    if (!measureCanvas) {
+      measureCanvas = document.createElement("canvas");
+      measureCanvas.width = 8;
+      measureCanvas.height = 8;
+    }
+    const c2d = measureCanvas.getContext("2d");
+    if (c2d) {
+      c2d.font = fontString("mono", 500, size);
+      return c2d.measureText(text).width;
+    }
+  }
+  return text.length * size * 0.61;
+}
+
 export function buildBars(ctx: KitContext, options: BarsOptions): BarsHandleImpl {
   const items = options.items;
   if (!items || items.length === 0) throw new Error("k.bars: items must not be empty");
@@ -132,24 +151,33 @@ export function buildBars(ctx: KitContext, options: BarsOptions): BarsHandleImpl
   const maxValue = Math.max(...items.map((it) => Math.max(0, it.value)), 1e-9);
   const at: Vec3 = [...options.at];
   const group = new THREE.Group();
+  group.position.set(at[0], at[1], at[2]);
   ctx.addObject(group);
   const baseline = options.baseline ?? true;
-  if (baseline) {
-    buildBox(
-      ctx,
-      {
-        at: [at[0] - 0.1, at[1] - 0.08, at[2] - 0.1],
-        size: [(items.length - 1) * spacing + barWidth + 0.2, 0.08, barDepth + 0.2],
-        color: "muted",
-        ink: true,
-        edges: false,
-      },
-      group,
-    );
-  }
+  const baselineHandle: BoxHandleImpl | null = baseline
+    ? buildBox(
+        ctx,
+        {
+          at: [-0.1, -0.08, -0.1],
+          size: [(items.length - 1) * spacing + barWidth + 0.2, 0.08, barDepth + 0.2],
+          color: "muted",
+          ink: true,
+          edges: false,
+        },
+        group,
+      )
+    : null;
   const bars: BoxHandleImpl[] = [];
   const valueLabels: import("./types.js").LabelHandle[] = [];
   const labelSize = options.labelSize ?? 36;
+  const valueTexts: string[] = [];
+  const topAnchor = (bar: BoxHandleImpl): (() => Vec3) => {
+    return () => {
+      bar.mesh.updateMatrixWorld(true);
+      const p = new THREE.Vector3(0.5, 1, 0).applyMatrix4(bar.mesh.matrixWorld);
+      return [p.x, p.y, p.z];
+    };
+  };
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const h = Math.max(0.001, (Math.max(0, item.value) / maxValue) * maxHeight);
@@ -157,7 +185,7 @@ export function buildBars(ctx: KitContext, options: BarsOptions): BarsHandleImpl
     const bar = buildBox(
       ctx,
       {
-        at: [at[0] + i * spacing, at[1], at[2]],
+        at: [i * spacing, 0, 0],
         size: [barWidth, h, barDepth],
         color,
         ink: true,
@@ -168,24 +196,32 @@ export function buildBars(ctx: KitContext, options: BarsOptions): BarsHandleImpl
     const valueText = options.valueFormat
       ? options.valueFormat(item)
       : `${item.value} ${item.unit}`;
+    valueTexts.push(valueText);
     valueLabels.push(
       ctx.overlay.addLabel({
-        at: () => bar.top(),
+        at: topAnchor(bar),
         text: valueText,
         size: labelSize,
         color: "text",
         prefer: "above",
         leader: false,
+        locked: true,
       }),
     );
-    // Anchor directly under the bar centre so the 2D label sits centered below its bar.
+    const baseAnchor = (): Vec3 => {
+      group.updateMatrixWorld(true);
+      const localX = bar.mesh.position.x + bar.mesh.scale.x / 2;
+      const p = new THREE.Vector3(localX, -0.08, barDepth + 0.1).applyMatrix4(group.matrixWorld);
+      return [p.x, p.y, p.z];
+    };
     ctx.overlay.addLabel({
-      at: [at[0] + i * spacing + barWidth / 2, at[1] - 0.2, at[2] + barDepth / 2],
+      at: baseAnchor,
       text: item.label,
       size: labelSize,
       color: "text",
       prefer: "below",
       leader: false,
+      locked: true,
     });
   }
   if (options.title) {
@@ -208,6 +244,56 @@ export function buildBars(ctx: KitContext, options: BarsOptions): BarsHandleImpl
       color: "muted",
     });
   }
+  const maxLabelWidth = Math.max(
+    ...items.map((it, i) =>
+      Math.max(measureLabelWidth(valueTexts[i], labelSize), measureLabelWidth(it.label, labelSize)),
+    ),
+  );
+  ctx.cameraHooks.push((camera, allowedWidthPx) => {
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+    const az = Math.atan2(-right.z, right.x);
+    group.rotation.y = az;
+    const halfWidth = Math.max(camera.right, 1e-6);
+    const pxPerWorld = ctx.width / (2 * halfWidth);
+    const depthWorld = barDepth + 0.2;
+    const availablePx = Math.max(
+      120,
+      allowedWidthPx - depthWorld * pxPerWorld * Math.abs(Math.sin(2 * az)),
+    );
+    const n = items.length;
+    if (n === 1) {
+      const widthPx = Math.min(barWidth * pxPerWorld, availablePx - 4);
+      bars[0].mesh.position.x = -widthPx / pxPerWorld / 2;
+      bars[0].mesh.scale.x = Math.max(0.001, widthPx / pxPerWorld);
+      if (baselineHandle) {
+        baselineHandle.mesh.position.x = -bars[0].mesh.scale.x / 2 - 0.1;
+        baselineHandle.mesh.scale.x = bars[0].mesh.scale.x + 0.2;
+      }
+      return;
+    }
+    const safeWidth = SAFE_AREA.x2 - SAFE_AREA.x1;
+    const gapPx = 8;
+    const byLabels = (safeWidth - maxLabelWidth - 4) / (n - 1);
+    const byChart = availablePx / (n - 1);
+    const baselineMarginPx = 0.2 * pxPerWorld;
+    let sepPx = Math.min(maxLabelWidth + gapPx, byLabels, byChart);
+    const minBarPx = Math.min(barWidth * pxPerWorld, 4);
+    if (availablePx - (n - 1) * sepPx - baselineMarginPx < minBarPx) {
+      sepPx = Math.max(0, (availablePx - minBarPx - baselineMarginPx) / (n - 1));
+    }
+    const maxBarPx = Math.max(0.5, availablePx - (n - 1) * sepPx - baselineMarginPx);
+    const barPx = Math.min(barWidth * pxPerWorld, maxBarPx);
+    const spacingWorld = sepPx / pxPerWorld;
+    const barWidthWorld = barPx / pxPerWorld;
+    for (let i = 0; i < n; i++) {
+      bars[i].mesh.position.x = (i - (n - 1) / 2) * spacingWorld - barWidthWorld / 2;
+      bars[i].mesh.scale.x = barWidthWorld;
+    }
+    if (baselineHandle) {
+      baselineHandle.mesh.position.x = -((n - 1) / 2) * spacingWorld - barWidthWorld / 2 - 0.1;
+      baselineHandle.mesh.scale.x = (n - 1) * spacingWorld + barWidthWorld + 0.2;
+    }
+  });
   const maxValuesByIndex = bars.map((b) => b.mesh.scale.y);
   const handle: BarsHandleImpl = {
     object: group,

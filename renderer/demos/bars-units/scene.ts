@@ -23,7 +23,7 @@ export default defineScene((k) => {
   });
   const targets = bars.bars.map((bar) => bar.mesh.scale.y);
 
-  k.fitCamera([bars], { padding: 0.29, dynamic: false });
+  k.fitCamera([bars], { padding: 0.02, dynamic: false });
 
   return () => {
     const marks = ["baseline", "bwrap", "container"];

@@ -14,12 +14,12 @@ import type { Rect, Vec3 } from "../shared/types.js";
 import { buildArrow } from "./arrows.js";
 import { buildBox } from "./box.js";
 import { type CameraFitter, createCameraFitter } from "./camera.js";
-import type { GeometryEntry, KitContext } from "./context.js";
+import type { ArrowEntry, GeometryEntry, KitContext } from "./context.js";
 import { buildGround } from "./ground.js";
 import { buildCells } from "./instanced-cells.js";
 import { type OverlayItem, OverlayRegistry } from "./overlay.js";
 import { drawOverlay } from "./overlay-draw.js";
-import type { GeometryBlock } from "./overlay-labels.js";
+import type { ArrowObstacle, GeometryBlock } from "./overlay-labels.js";
 import { convexHull, type Point2 } from "./polygon.js";
 import { createResources, type Resources } from "./resources.js";
 import { buildBars, buildRows, buildTable } from "./shapes.js";
@@ -59,7 +59,7 @@ export interface KitRuntime {
     ctx: CanvasRenderingContext2D,
     tMs: number,
     captionBounds: Rect[],
-  ): { items: OverlayItem[]; geometryBlocks: GeometryBlock[] };
+  ): { items: OverlayItem[]; geometryBlocks: GeometryBlock[]; arrowObstacles: ArrowObstacle[] };
   project(p: Vec3): { x: number; y: number };
   currentTime(): number;
   dispose(): void;
@@ -77,6 +77,8 @@ function makeContext(options: SceneKitOptions): KitContext {
   scene.background = null;
   let idCounter = 0;
   const geometryEntries: GeometryEntry[] = [];
+  const arrowEntries: ArrowEntry[] = [];
+  const cameraHooks: ((camera: THREE.OrthographicCamera, allowedWidthPx: number) => void)[] = [];
   const palette = options.palette;
   const overlay = new OverlayRegistry(palette, (prefix) => `${prefix}-${++idCounter}`);
   const nextId = (prefix: string): string => `${prefix}-${++idCounter}`;
@@ -92,6 +94,8 @@ function makeContext(options: SceneKitOptions): KitContext {
     markers: options.markers,
     cues: options.cues,
     geometryEntries,
+    arrowEntries,
+    cameraHooks,
     overlay,
     currentT: 0,
     nextId,
@@ -134,21 +138,37 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     const tmp = new THREE.Box3();
     const v = new THREE.Vector3();
     for (const entry of ctx.geometryEntries) {
-      if (entry.bounds) tmp.copy(entry.bounds());
-      else {
-        entry.object.updateMatrixWorld(true);
-        tmp.setFromObject(entry.object);
-      }
-      if (tmp.isEmpty()) continue;
       const corners: Point2[] = [];
-      for (const cx of [tmp.min.x, tmp.max.x]) {
-        for (const cy of [tmp.min.y, tmp.max.y]) {
-          for (const cz of [tmp.min.z, tmp.max.z]) {
-            const p = projectPoint([cx, cy, cz] as Vec3);
-            corners.push([p.x, p.y]);
+      entry.object.updateMatrixWorld(true);
+      const mesh = entry.object as THREE.Mesh;
+      if (!entry.bounds && mesh.geometry) {
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        const bb = mesh.geometry.boundingBox;
+        if (!bb || bb.isEmpty()) continue;
+        for (const cx of [bb.min.x, bb.max.x]) {
+          for (const cy of [bb.min.y, bb.max.y]) {
+            for (const cz of [bb.min.z, bb.max.z]) {
+              v.set(cx, cy, cz).applyMatrix4(mesh.matrixWorld);
+              const p = projectPoint([v.x, v.y, v.z] as Vec3);
+              corners.push([p.x, p.y]);
+            }
+          }
+        }
+      } else {
+        if (entry.bounds) tmp.copy(entry.bounds());
+        else tmp.setFromObject(entry.object);
+        if (tmp.isEmpty()) continue;
+        for (const cx of [tmp.min.x, tmp.max.x]) {
+          for (const cy of [tmp.min.y, tmp.max.y]) {
+            for (const cz of [tmp.min.z, tmp.max.z]) {
+              v.set(cx, cy, cz);
+              const p = projectPoint([v.x, v.y, v.z] as Vec3);
+              corners.push([p.x, p.y]);
+            }
           }
         }
       }
+      if (corners.length === 0) continue;
       const hull = convexHull(corners);
       let x1 = Infinity;
       let y1 = Infinity;
@@ -160,14 +180,47 @@ export function createKit(options: SceneKitOptions): CreatedKit {
         x2 = Math.max(x2, p[0]);
         y2 = Math.max(y2, p[1]);
       }
-      void v;
       blocks.push({ id: entry.id, rect: { x1, y1, x2, y2 }, poly: hull });
     }
     return blocks;
   }
 
+  function arrowObstacles(): ArrowObstacle[] {
+    camera.updateMatrixWorld(true);
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+    const obstacles: ArrowObstacle[] = [];
+    for (const entry of ctx.arrowEntries) {
+      const segments: ArrowObstacle["segments"] = [];
+      for (const seg of entry.worldSegments()) {
+        const pFrom = projectPoint(seg.from);
+        const pTo = projectPoint(seg.to);
+        const pRadius = projectPoint([
+          seg.from[0] + right.x * seg.radius,
+          seg.from[1] + right.y * seg.radius,
+          seg.from[2] + right.z * seg.radius,
+        ] as Vec3);
+        const thickness = 2 * Math.hypot(pRadius.x - pFrom.x, pRadius.y - pFrom.y);
+        segments.push({ x1: pFrom.x, y1: pFrom.y, x2: pTo.x, y2: pTo.y, thickness });
+      }
+      if (segments.length > 0) obstacles.push({ id: entry.id, segments });
+    }
+    return obstacles;
+  }
+
+  function runCameraHooks(): void {
+    const allowed = fitter.allowedWidthPx();
+    for (const hook of ctx.cameraHooks) hook(camera, allowed);
+  }
+
+  function fitAndHook(): void {
+    fitter.fit();
+    runCameraHooks();
+    fitter.refit();
+  }
+
   const fitCamera = (targets: FitTarget | FitTarget[], opts: FitCameraOptions = {}): void => {
     fitter.setTargets(targets, opts);
+    fitAndHook();
     autoFitInstalled = true;
   };
 
@@ -178,8 +231,10 @@ export function createKit(options: SceneKitOptions): CreatedKit {
         ctx.geometryEntries.map((e) => e.object),
         { dynamic: true },
       );
+      fitAndHook();
+      return;
     }
-    fitter.fit();
+    if (fitter.isDynamic()) fitAndHook();
   }
 
   const kit: SceneKit = {
@@ -295,18 +350,20 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       ctx2d: CanvasRenderingContext2D,
       _tMs: number,
       captionBounds: Rect[],
-    ): { items: OverlayItem[]; geometryBlocks: GeometryBlock[] } {
+    ): { items: OverlayItem[]; geometryBlocks: GeometryBlock[]; arrowObstacles: ArrowObstacle[] } {
       camera.updateMatrixWorld(true);
       const blocks = geometryBlocks();
+      const arrows = arrowObstacles();
       const result = drawOverlay(
         ctx2d,
         ctx.overlay,
         blocks,
+        arrows,
         captionBounds,
         projectPoint,
         ctx.palette,
       );
-      return { items: result.items, geometryBlocks: blocks };
+      return { items: result.items, geometryBlocks: blocks, arrowObstacles: arrows };
     },
     dispose(): void {
       ctx.resources.dispose();

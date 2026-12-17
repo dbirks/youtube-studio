@@ -20,6 +20,7 @@ export interface LabelRecord {
   offset: [number, number] | null;
   prefer: "auto" | "above" | "below" | "left" | "right";
   leader: boolean;
+  locked: boolean;
   alpha: number;
   visible: boolean;
 }
@@ -63,6 +64,7 @@ export interface OverlayItem {
   color: string;
   alpha: number;
   bgColor?: string;
+  anchor?: { x: number; y: number };
 }
 
 function cloneAnchor(at: LabelOptions["at"]): LabelOptions["at"] {
@@ -91,6 +93,7 @@ export class OverlayRegistry {
       offset: options.offset ?? null,
       prefer: options.prefer ?? "auto",
       leader: options.leader ?? true,
+      locked: options.locked ?? false,
       alpha: options.alpha ?? 1,
       visible: options.visible ?? true,
     };

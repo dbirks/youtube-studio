@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../build/config.js";
@@ -10,8 +11,7 @@ export function testConfig(spool) {
   const config = loadConfig({ configPath: path.join(root, "config.json"), cwd: root, env: {} });
   config.spool = spool;
   config.browser_cache =
-    process.env.PLAYWRIGHT_BROWSERS_PATH ||
-    path.join(process.env.HOME || "/home/david", ".cache", "ms-playwright");
+    process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), ".cache", "ms-playwright");
   return config;
 }
 

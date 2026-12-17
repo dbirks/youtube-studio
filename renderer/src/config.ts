@@ -1,5 +1,7 @@
 // Renderer configuration and sandbox limits (loaded from JSON + optional env overrides).
+
 import fs from "node:fs";
+import * as os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -92,7 +94,7 @@ export function loadConfig(
     env.RENDERER_BROWSER_DIR ??
     fileConfig.browser_cache ??
     env.PLAYWRIGHT_BROWSERS_PATH ??
-    path.join(process.env.HOME ?? "/home/david", ".cache", "ms-playwright");
+    path.join(os.homedir(), ".cache", "ms-playwright");
   return {
     spool,
     limits: mergedLimits,

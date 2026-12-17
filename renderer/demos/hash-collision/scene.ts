@@ -38,15 +38,22 @@ export default defineScene((k) => {
   });
 
   const boxes = TOKENS.map((tok) =>
-    k.box({ at: [tok.x, 7.4, -1.8], size: [1.4, 1.2, 1.4], color: "lavender" }),
+    k.box({ at: [tok.x, 7.4, 2.2], size: [1.4, 1.2, 1.4], color: "lavender" }),
   );
   const arrows = TOKENS.map((tok, i) => {
-    const target = stack.slab(tok.row).center();
-    return k.arrow(
-      [tok.x + 0.7, 7.4, -0.7],
-      [tok.row === 2 ? (i === 0 ? -0.4 : 0.4) : 0, target[1], 2.0],
-      { color: tok.color, radius: 0.045, headRadius: 0.14, headLength: 0.32 },
-    );
+    const slab = stack.slab(tok.row);
+    const target =
+      tok.row === 2 && i === 0
+        ? slab.edge("left")
+        : tok.row === 2
+          ? slab.edge("front")
+          : slab.edge("right");
+    return k.arrow(boxes[i].edge("bottom"), target, {
+      color: tok.color,
+      radius: 0.045,
+      headRadius: 0.14,
+      headLength: 0.32,
+    });
   });
   for (const tok of TOKENS) {
     k.label({

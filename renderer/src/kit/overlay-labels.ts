@@ -3,12 +3,26 @@ import type { Palette, Rect, Vec3 } from "../shared/types.js";
 import { SAFE_AREA } from "../shared/types.js";
 import type { LabelRecord, OverlayItem } from "./overlay.js";
 import { fontString } from "./overlay-panels.js";
-import { type Point2, polygonRectArea } from "./polygon.js";
+import { type Point2, pointInPoly, polygonRectArea } from "./polygon.js";
+import { clippedSegmentLength } from "./segment.js";
 
 export interface GeometryBlock {
   id: string;
   rect: Rect;
   poly: Point2[];
+}
+
+export interface ArrowObstacleSegment {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  thickness: number;
+}
+
+export interface ArrowObstacle {
+  id: string;
+  segments: ArrowObstacleSegment[];
 }
 
 export interface Block {
@@ -37,7 +51,7 @@ function candidateOffsets(
   preferred: [number, number] | null,
   prefer: "auto" | "above" | "below" | "left" | "right",
 ): [number, number][] {
-  const gaps = [14, 28, 42, 58, 76, 96, 120, 148, 180, 214];
+  const gaps = [14, 28, 40, 42, 58, 76, 96, 120, 148, 180, 214];
   const above = gaps.map((g): [number, number] => [-w / 2, -h - g]);
   const below = gaps.map((g): [number, number] => [-w / 2, g]);
   const left = gaps.map((g): [number, number] => [-w - g, -h / 2]);
@@ -60,10 +74,65 @@ function candidateOffsets(
   }
   return list;
 }
+function lockedOffset(
+  w: number,
+  h: number,
+  preferred: [number, number] | null,
+  prefer: "auto" | "above" | "below" | "left" | "right",
+): [number, number] {
+  if (preferred) return [preferred[0], preferred[1]];
+  const gap = 14;
+  if (prefer === "below") return [-w / 2, gap];
+  if (prefer === "left") return [-w - gap, -h / 2];
+  if (prefer === "right") return [gap, -h / 2];
+  return [-w / 2, -h - gap];
+}
+
 function nearestOnRect(anchor: { x: number; y: number }, rect: Rect): { x: number; y: number } {
   return {
     x: Math.min(Math.max(anchor.x, rect.x1), rect.x2),
     y: Math.min(Math.max(anchor.y, rect.y1), rect.y2),
+  };
+}
+
+function leaderEnd(
+  from: { x: number; y: number },
+  anchor: { x: number; y: number },
+  geometryBlocks: GeometryBlock[],
+): { x: number; y: number } | null {
+  let bestT = 1;
+  for (const geom of geometryBlocks) {
+    if (pointInPoly(geom.poly, from.x, from.y)) return null;
+    if (!pointInPoly(geom.poly, anchor.x, anchor.y)) continue;
+    let lo = 0;
+    let hi = 1;
+    let entered = false;
+    for (let i = 1; i <= 48; i++) {
+      const t = i / 48;
+      const x = from.x + (anchor.x - from.x) * t;
+      const y = from.y + (anchor.y - from.y) * t;
+      if (pointInPoly(geom.poly, x, y)) {
+        lo = (i - 1) / 48;
+        hi = t;
+        entered = true;
+        break;
+      }
+    }
+    if (!entered) continue;
+    for (let i = 0; i < 16; i++) {
+      const mid = (lo + hi) / 2;
+      const x = from.x + (anchor.x - from.x) * mid;
+      const y = from.y + (anchor.y - from.y) * mid;
+      if (pointInPoly(geom.poly, x, y)) hi = mid;
+      else lo = mid;
+    }
+    const entryT = hi;
+    if (entryT < bestT) bestT = entryT;
+  }
+  if (bestT >= 1) return anchor;
+  return {
+    x: from.x + (anchor.x - from.x) * bestT,
+    y: from.y + (anchor.y - from.y) * bestT,
   };
 }
 
@@ -72,6 +141,7 @@ export function drawLabels(
   records: LabelRecord[],
   fixedBlocks: Block[],
   geometryBlocks: GeometryBlock[],
+  arrowObstacles: ArrowObstacle[],
   captionBlocks: Block[],
   project: ProjectFn,
   palette: Palette,
@@ -91,7 +161,9 @@ export function drawLabels(
     const anchorWorld = typeof record.at === "function" ? record.at() : record.at;
     const anchor = project([anchorWorld[0], anchorWorld[1], anchorWorld[2]] as Vec3);
     if (!Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) continue;
-    const offsets = candidateOffsets(width, height, record.offset, record.prefer);
+    const offsets = record.locked
+      ? [lockedOffset(width, height, record.offset, record.prefer)]
+      : candidateOffsets(width, height, record.offset, record.prefer);
     let best: Rect = { x1: 0, y1: 0, x2: 0, y2: 0 };
     let bestScore = Number.POSITIVE_INFINITY;
     for (let idx = 0; idx < offsets.length; idx++) {
@@ -112,6 +184,20 @@ export function drawLabels(
         const area = polygonRectArea(geom.poly, rect);
         if (area > 0.5) score += area * 50;
       }
+      for (const arrow of arrowObstacles) {
+        let crossed = 0;
+        for (const seg of arrow.segments) {
+          crossed += clippedSegmentLength(
+            seg.x1,
+            seg.y1,
+            seg.x2,
+            seg.y2,
+            rect,
+            seg.thickness / 2 + 4,
+          );
+        }
+        if (crossed > 0.5) score += 1e6 + crossed * 100;
+      }
       if (score < bestScore) {
         bestScore = score;
         best = rect;
@@ -123,19 +209,33 @@ export function drawLabels(
       ctx.globalAlpha = record.alpha;
       if (record.leader) {
         const target = nearestOnRect(anchor, best);
+        const anchorInside =
+          anchor.x >= best.x1 && anchor.x <= best.x2 && anchor.y >= best.y1 && anchor.y <= best.y2;
         const dist = Math.hypot(target.x - anchor.x, target.y - anchor.y);
-        if (dist > 4) {
-          ctx.strokeStyle = palette.resolve("muted");
-          ctx.lineWidth = 2.2;
-          ctx.beginPath();
-          ctx.moveTo(anchor.x, anchor.y);
-          ctx.lineTo(target.x, target.y);
-          ctx.stroke();
+        if (!anchorInside && dist > 40) {
+          let blocked = false;
+          for (const block of textBlocks) {
+            if (clippedSegmentLength(target.x, target.y, anchor.x, anchor.y, block.rect, 0) > 0.5) {
+              blocked = true;
+              break;
+            }
+          }
+          const end = leaderEnd(target, anchor, geometryBlocks);
+          if (!blocked && end) {
+            ctx.strokeStyle = palette.resolve("muted");
+            ctx.lineWidth = 2.2;
+            ctx.lineCap = "butt";
+            ctx.beginPath();
+            ctx.moveTo(target.x, target.y);
+            ctx.lineTo(end.x, end.y);
+            ctx.stroke();
+            ctx.lineCap = "round";
+            ctx.fillStyle = palette.resolve("lavender");
+            ctx.beginPath();
+            ctx.arc(end.x, end.y, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
-        ctx.fillStyle = palette.resolve("lavender");
-        ctx.beginPath();
-        ctx.arc(anchor.x, anchor.y, 3.2, 0, Math.PI * 2);
-        ctx.fill();
       }
       ctx.font = fontString(record.font, record.weight, record.size);
       ctx.textAlign = "left";
@@ -152,6 +252,7 @@ export function drawLabels(
       fontSize: record.size,
       color,
       alpha: record.alpha,
+      anchor: { x: anchor.x, y: anchor.y },
     };
     items.push(item);
     const block: Block = { id: record.id, rect: best };

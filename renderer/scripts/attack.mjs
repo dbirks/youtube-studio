@@ -4,6 +4,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../build/config.js";
@@ -49,8 +50,7 @@ const hostIpValue = hostIp();
 
 const baseConfig = loadConfig({ configPath: path.join(root, "config.json"), cwd: root, env: {} });
 baseConfig.browser_cache =
-  process.env.PLAYWRIGHT_BROWSERS_PATH ||
-  path.join(process.env.HOME || "/home/david", ".cache", "ms-playwright");
+  process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), ".cache", "ms-playwright");
 
 function makeConfig(label, overrides = {}, top = {}) {
   const cfg = {
@@ -421,6 +421,13 @@ export default defineScene((k) => {
     "infinite loop scene is killed/failed, not completed",
     res.state === "failed" && res.error?.code !== "invalid_job",
     `${res.error?.code ?? res.state} in ${wall} ms`,
+  );
+  check(
+    "infinite loop returns limit_cpu or render_timeout with an actionable message",
+    res.state === "failed" &&
+      ["limit_cpu", "render_timeout"].includes(res.error?.code) &&
+      /loop|bound|termination/i.test(res.error?.message ?? ""),
+    `${res.error?.code ?? res.state}: ${res.error?.message?.split("\n")[0] ?? ""}`,
   );
   check(
     "infinite loop produced no output artifacts",

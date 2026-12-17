@@ -174,8 +174,15 @@ function classifyError(err: unknown): { code: string; message: string; sceneLine
   if (/scene runtime error/i.test(message)) return { code: "scene_runtime_error", message };
   if (/scene (build|contract|boot) error/i.test(message))
     return { code: "scene_boot_error", message };
-  if (/Target page, context or browser has been closed/i.test(message)) {
-    return { code: "browser_closed", message: firstLine(message) };
+  if (
+    /Target crashed|Execution context was destroyed|page crashed|Target page, context or browser has been closed/i.test(
+      message,
+    )
+  ) {
+    return {
+      code: "limit_cpu",
+      message: `the scene page was terminated while running scene code (often an unbounded loop in update(t_ms), setProgress or scene build); bound the iteration or add a termination condition — ${firstLine(message)}`,
+    };
   }
   return { code: "render_failed", message };
 }

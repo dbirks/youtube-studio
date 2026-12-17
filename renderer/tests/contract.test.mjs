@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { compileScene } from "../build/compile.js";
 import { readJobInput, sha256File, validateJob } from "../build/job.js";
+import { layoutCaptions } from "../build/shared/captions.js";
 import { makeSpool, root, simpleScene, writeJob } from "./helpers.mjs";
 
 test("compile accepts a typed scene importing kit and three", () => {
@@ -152,4 +153,96 @@ test("readJobInput hashes every input file and is stable across calls", () => {
   assert.equal(read.hashes.assets["b.txt"], sha256File(path.join(dir, "assets/b.txt")));
   assert.equal(readJobInput(dir, "j1").inputSha256, read.inputSha256);
   fs.rmSync(path.join(root, "out", "test-spool", "hash"), { recursive: true, force: true });
+});
+
+test("captions balance two-line wraps by width without orphaning the last word", () => {
+  const fakeCtx = {
+    font: "",
+    measureText(text) {
+      const size = Number(this.font.match(/(\d+)px/)?.[1] ?? 60);
+      return {
+        width: text.length * size * 0.5,
+        actualBoundingBoxAscent: size * 0.8,
+        actualBoundingBoxDescent: size * 0.2,
+      };
+    },
+  };
+  const palette = {
+    bg: "#000000",
+    text: "#ffffff",
+    muted: "#888888",
+    ink: "#111111",
+    lavender: "#aaaaff",
+    accent: "#ffaa00",
+  };
+  for (const text of [
+    "Units matter: milliseconds per frame.",
+    "One arrow reaches only one layer.",
+    "One column can feed every layer.",
+    "Row 59 fills left to right: 28 cells.",
+  ]) {
+    const items = layoutCaptions(fakeCtx, [{ start_ms: 0, end_ms: 2000, text }], 500, palette);
+    assert.equal(items.length, 1, text);
+    assert.equal(items[0].lines.length, 2, `${text} -> ${JSON.stringify(items[0].lines)}`);
+    for (const line of items[0].lines) {
+      assert.ok(line.split(/\s+/).length >= 2, `${text} orphan: ${JSON.stringify(items[0].lines)}`);
+    }
+    const widths = items[0].lines.map((line) => line.length);
+    const widest = widths.reduce((a, b) => Math.max(a, b), 0);
+    assert.ok(Math.abs(widths[0] - widths[1]) <= widest * 0.45, JSON.stringify(items[0].lines));
+  }
+});
+
+test("a caption is fully visible while it is spoken and never overlaps the next cue", () => {
+  const fakeCtx = {
+    font: "",
+    measureText(text) {
+      const size = Number(this.font.match(/(\d+)px/)?.[1] ?? 60);
+      return {
+        width: text.length * size * 0.6,
+        actualBoundingBoxAscent: size * 0.8,
+        actualBoundingBoxDescent: size * 0.2,
+      };
+    },
+  };
+  const palette = {
+    bg: "#000000",
+    text: "#ffffff",
+    muted: "#888888",
+    ink: "#111111",
+    lavender: "#aaaaff",
+    accent: "#ffaa00",
+  };
+  const cues = [
+    { start_ms: 0, end_ms: 1000, text: "first cue" },
+    { start_ms: 1300, end_ms: 2000, text: "second cue" },
+    { start_ms: 2000, end_ms: 2800, text: "third cue" },
+  ];
+  const alpha = (tMs, text) => {
+    const item = layoutCaptions(fakeCtx, cues, tMs, palette).find((i) => i.text === text);
+    return item ? item.alpha : 0;
+  };
+  assert.equal(alpha(120, "first cue"), 1);
+  assert.equal(alpha(999, "first cue"), 1);
+  assert.ok(alpha(1075, "first cue") < 1 && alpha(1075, "first cue") > 0);
+  assert.equal(alpha(1150, "first cue"), 0);
+  assert.equal(alpha(1420, "second cue"), 1);
+  assert.equal(alpha(1999, "second cue"), 1);
+  // a cue that follows directly replaces the text at once: no blink, no double text
+  assert.equal(alpha(2000, "second cue"), 0);
+  assert.equal(alpha(2000, "third cue"), 1);
+  // overlapping cues: the previous cue is cut off before the fade can overlap the next
+  const overlap = [
+    { start_ms: 0, end_ms: 1000, text: "before overlap" },
+    { start_ms: 800, end_ms: 1600, text: "after overlap" },
+  ];
+  const overlapItems = layoutCaptions(fakeCtx, overlap, 850, palette);
+  assert.deepEqual(
+    overlapItems.map((i) => i.text),
+    ["after overlap"],
+  );
+  assert.equal(
+    layoutCaptions(fakeCtx, overlap, 799, palette).map((i) => i.text)[0],
+    "before overlap",
+  );
 });

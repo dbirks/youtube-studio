@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { clamp01 } from "../shared/math.js";
 import type { ColorInput, Vec3 } from "../shared/types.js";
-import type { KitContext } from "./context.js";
+import type { ArrowEntry, ArrowWorldSegment, KitContext } from "./context.js";
 import type { ArrowHandle, ArrowOptions } from "./types.js";
 
 interface Segment {
@@ -140,6 +140,36 @@ export function buildArrow(
   }
   applyProgress();
 
+  function worldSegments(): ArrowWorldSegment[] {
+    if (!group.visible) return [];
+    const limit = totalLength * clamp01(progress);
+    const out: ArrowWorldSegment[] = [];
+    for (const seg of segments) {
+      const visibleLen = Math.max(0, Math.min(limit, seg.startCum + seg.length) - seg.startCum);
+      if (visibleLen <= 1e-6) continue;
+      const dir = seg.end.clone().sub(seg.start).normalize();
+      const end = seg.start.clone().addScaledVector(dir, visibleLen);
+      out.push({
+        from: [seg.start.x, seg.start.y, seg.start.z],
+        to: [end.x, end.y, end.z],
+        radius,
+      });
+    }
+    if (head?.visible && segments.length > 0) {
+      const last = segments[segments.length - 1];
+      const lastVisibleEnd = last.end;
+      const dir = last.end.clone().sub(last.start).normalize();
+      const base = lastVisibleEnd.clone().addScaledVector(dir, -headLengthActual);
+      // Approximate the cone head as a thicker segment ending at the tip.
+      out.push({
+        from: [base.x, base.y, base.z],
+        to: [lastVisibleEnd.x, lastVisibleEnd.y, lastVisibleEnd.z],
+        radius: headRadius,
+      });
+    }
+    return out;
+  }
+
   const handle: ArrowHandleImpl = {
     object: group,
     setProgress(next: number) {
@@ -166,5 +196,12 @@ export function buildArrow(
       return handle;
     },
   };
+  const id = ctx.nextId("arrow");
+  const entry: ArrowEntry = {
+    id,
+    object: group,
+    worldSegments,
+  };
+  ctx.arrowEntries.push(entry);
   return handle;
 }

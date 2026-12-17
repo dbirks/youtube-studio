@@ -1,8 +1,22 @@
 import type * as THREE from "three";
 import type { CaptionCue } from "../shared/captions.js";
-import type { Palette } from "../shared/types.js";
+import type { Palette, Vec3 } from "../shared/types.js";
 import type { OverlayRegistry } from "./overlay.js";
 import type { Resources } from "./resources.js";
+
+export interface ArrowWorldSegment {
+  from: Vec3;
+  to: Vec3;
+  radius: number;
+}
+
+export interface ArrowEntry {
+  id: string;
+  object: THREE.Object3D;
+  worldSegments(): ArrowWorldSegment[];
+}
+
+export type CameraHook = (camera: THREE.OrthographicCamera, allowedWidthPx: number) => void;
 
 export interface GeometryEntry {
   id: string;
@@ -23,6 +37,8 @@ export interface KitContext {
   readonly markers: Record<string, number>;
   readonly cues: CaptionCue[];
   readonly geometryEntries: GeometryEntry[];
+  readonly arrowEntries: ArrowEntry[];
+  readonly cameraHooks: CameraHook[];
   readonly overlay: OverlayRegistry;
   currentT: number;
   nextId(prefix: string): string;

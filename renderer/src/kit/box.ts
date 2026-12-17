@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { bandsFor, createPalette } from "../shared/colors.js";
 import type { ColorInput, Palette, Vec3 } from "../shared/types.js";
 import type { KitContext } from "./context.js";
-import type { BoxHandle, BoxOptions } from "./types.js";
+import type { BoxEdge, BoxHandle, BoxOptions } from "./types.js";
 
 export interface BoxHandleImpl extends BoxHandle {
   readonly object: THREE.Mesh;
@@ -94,6 +94,11 @@ export function buildBox(
   }
 
   const resolveColor = (color: ColorInput) => palette.resolve(color);
+  const localPoint = (x: number, y: number, z: number): Vec3 => {
+    mesh.updateMatrixWorld(true);
+    const p = new THREE.Vector3(x, y, z).applyMatrix4(mesh.matrixWorld);
+    return [p.x, p.y, p.z];
+  };
   let visible = true;
   const handle: BoxHandleImpl = {
     object: mesh,
@@ -140,18 +145,17 @@ export function buildBox(
       return handle;
     },
     center(): Vec3 {
-      return [
-        mesh.position.x + mesh.scale.x / 2,
-        mesh.position.y + mesh.scale.y / 2,
-        mesh.position.z + mesh.scale.z / 2,
-      ];
+      return localPoint(0.5, 0.5, 0.5);
     },
     top(): Vec3 {
-      return [
-        mesh.position.x + mesh.scale.x / 2,
-        mesh.position.y + mesh.scale.y,
-        mesh.position.z + mesh.scale.z / 2,
-      ];
+      return localPoint(0.5, 1, 0.5);
+    },
+    edge(side: BoxEdge): Vec3 {
+      // Visible faces on the front (+z) side; left/right are the front-face vertical edges.
+      if (side === "front") return localPoint(0.5, 0.5, 1);
+      if (side === "bottom") return localPoint(0.5, 0, 1);
+      if (side === "left") return localPoint(0, 0.5, 1);
+      return localPoint(1, 0.5, 1);
     },
   };
   void visible;

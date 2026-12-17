@@ -74,3 +74,7 @@ Decisions made while building without David present, and what was observed. Newe
 - Production is split: `produce-media` (no language model: voice, timing, render, checks) goes to Qwen4 next; `produce-creative` (script, scene code, looking at frames, revisions) goes to DeepSeek after the director is reviewed.
 - Compare, Versions and Library screens are built and close to the designs (68 browser tests pass). Run against the real server, they showed what mocked data had hidden: the library cards were empty and one filter was refused, because the contract did not
   define that format. The server side is fixed; `screens-d` fixes the rest and adds a browser test that uses the real server without mocks.
+- **Renderer pictures fixed (DeepSeek).** Bars stand on one level, arrows end at what they point to, labels stay with their object, and the layout check now catches these faults (25 tests, 41 of 41 attack checks). I changed captions so they stay fully
+  visible while the words are spoken.
+- **Capture is not accepted yet.** Its 13 tests pass, but I showed four ways a note gets stuck (8 of 8 new tests fail): recorded with no connection, the same after closing the tab, full browser storage, and losing the connection on Home before
+  tapping the mic. On a phone, old interrupted recordings also push Stop off the screen. DeepSeek is repairing this now.

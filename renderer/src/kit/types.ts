@@ -25,6 +25,8 @@ export interface BoxOptions {
   opacity?: number;
 }
 
+export type BoxEdge = "left" | "right" | "front" | "bottom";
+
 export interface BoxHandle {
   readonly object: THREE.Object3D;
   readonly mesh: THREE.Mesh;
@@ -36,6 +38,7 @@ export interface BoxHandle {
   setHeight(h: number): this;
   center(): Vec3;
   top(): Vec3;
+  edge(side: BoxEdge): Vec3;
 }
 
 export interface RowsOptions {
@@ -152,6 +155,8 @@ export interface LabelOptions {
   offset?: [number, number];
   prefer?: "auto" | "above" | "below" | "left" | "right";
   leader?: boolean;
+  /** Keep the label at its preferred/offset position; do not relocate it during collision avoidance. */
+  locked?: boolean;
   alpha?: number;
   visible?: boolean;
   id?: string;

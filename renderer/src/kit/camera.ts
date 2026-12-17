@@ -52,8 +52,10 @@ function boundsOf(targets: FitTarget | FitTarget[]): THREE.Box3 {
 
 export interface CameraFitter {
   fit(): void;
+  refit(): void;
   setTargets(targets: FitTarget | FitTarget[], options?: FitCameraOptions): void;
   isDynamic(): boolean;
+  allowedWidthPx(): number;
   getTargets(): FitTarget | FitTarget[] | null;
 }
 
@@ -65,6 +67,8 @@ export function createCameraFitter(
   let targets: FitTarget | FitTarget[] | null = null;
   let options: FitCameraOptions = {};
   let dynamic = true;
+  let settled = false;
+  let allowedWidth = 900;
 
   camera.near = 0.1;
   camera.far = 400;
@@ -121,6 +125,7 @@ export function createCameraFitter(
     const safeH = SAFE_AREA.y2 - SAFE_AREA.y1;
     const allowedHalfW = Math.max((safeW / 2) * (1 - pad), 1);
     const allowedHalfH = Math.max((safeH / 2) * (1 - pad), 1);
+    allowedWidth = allowedHalfW * 2;
     // Keep the orthographic aspect fixed (halfW/halfH = width/height): one pixel density
     // fits the projected world bounds into the safe-area box without distorting the scene.
     const fitK = Math.max(
@@ -152,16 +157,25 @@ export function createCameraFitter(
 
   return {
     fit(): void {
+      if (settled && !dynamic) return;
       apply();
+      settled = true;
+    },
+    refit(): void {
+      apply();
+      settled = true;
     },
     setTargets(nextTargets: FitTarget | FitTarget[], nextOptions: FitCameraOptions = {}): void {
       targets = nextTargets;
       options = nextOptions;
       dynamic = options.dynamic ?? true;
-      apply();
+      settled = false;
     },
     isDynamic(): boolean {
       return dynamic;
+    },
+    allowedWidthPx(): number {
+      return allowedWidth;
     },
     getTargets(): FitTarget | FitTarget[] | null {
       return targets;

@@ -333,7 +333,10 @@ export async function runSandboxed(
       return;
     }
     if (elapsed > config.limits.wall_timeout_ms) {
-      killTree("render_timeout", `wall timeout ${config.limits.wall_timeout_ms} ms exceeded`);
+      killTree(
+        "render_timeout",
+        `job exceeded wall timeout ${config.limits.wall_timeout_ms} ms; if scene code runs an unbounded loop in update(t_ms) or setProgress, bound the iteration or add a termination condition`,
+      );
       return;
     }
     const rss = processTreeRssBytes(child.pid);

@@ -56,8 +56,7 @@ export default defineScene((k) => {
     number,
   ];
   const fanArrows = stackA.slabs.map((slab) => {
-    const y = slab.center()[1];
-    return k.arrow(fromPoint, [STACK.x - 0.22, y, STACK.z + STACK.depth + 0.14], {
+    return k.arrow(fromPoint, slab.edge("left"), {
       color: "lavender",
       radius: 0.042,
       headRadius: 0.125,
@@ -70,11 +69,7 @@ export default defineScene((k) => {
     number,
     number,
   ];
-  const bTo = [STACK.x - 0.22, targetB.center()[1], GROUP_B_Z + STACK.depth + 0.14] as [
-    number,
-    number,
-    number,
-  ];
+  const bTo = targetB.edge("left");
   const singleArrow = k.arrow(bFrom, bTo, {
     color: "accent",
     radius: 0.042,
@@ -82,21 +77,29 @@ export default defineScene((k) => {
     headLength: 0.29,
   });
   const midB = (): [number, number, number] => [
-    (bFrom[0] + bTo[0]) / 2,
-    (bFrom[1] + bTo[1]) / 2,
-    (bFrom[2] + bTo[2]) / 2,
+    bFrom[0] + (bTo[0] - bFrom[0]) * 0.53,
+    bFrom[1] + (bTo[1] - bFrom[1]) * 0.53,
+    bFrom[2] + (bTo[2] - bFrom[2]) * 0.53,
   ];
 
   k.label({ at: () => sourceA.top(), text: "one column", size: 36, color: "text" });
   k.label({ at: () => stackA.top(), text: "every layer", size: 36, color: "text" });
   k.label({ at: () => sourceB.top(), text: "one column", size: 36, color: "text" });
   k.label({
-    at: () => [STACK.x + STACK.width / 2, targetB.center()[1], GROUP_B_Z + STACK.depth],
+    at: () => targetB.edge("right"),
     text: "one layer",
     size: 36,
     color: "text",
+    prefer: "right",
   });
-  const arrowLabel = k.label({ at: midB, text: "one arrow", size: 36, color: "text", alpha: 0 });
+  const arrowLabel = k.label({
+    at: midB,
+    text: "arrow",
+    size: 34,
+    color: "text",
+    prefer: "above",
+    alpha: 0,
+  });
 
   k.fitCamera([sourceA, stackA, sourceB, stackB], {
     azimuth: 10,

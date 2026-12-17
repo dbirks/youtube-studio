@@ -515,7 +515,10 @@ export async function renderJob(
     resetStaging(staging);
     const signal = sandboxResult.signal;
     const code = signal === "SIGXCPU" || signal === "SIGKILL" ? "limit_cpu" : "render_failed";
-    const message = `${code}: worker exit ${sandboxResult.exitCode ?? "null"} signal ${signal ?? "none"}\n${sandboxResult.stderr.slice(-800)}`;
+    const message =
+      code === "limit_cpu"
+        ? `sandbox process exceeded the ${config.limits.cpu_seconds}s CPU limit while running scene code (often an unbounded loop in update(t_ms), setProgress or scene build); bound the iteration or add a termination condition; worker exit ${sandboxResult.exitCode ?? "null"} signal ${signal ?? "none"}\n${sandboxResult.stderr.slice(-800)}`
+        : `${code}: worker exit ${sandboxResult.exitCode ?? "null"} signal ${signal ?? "none"}\n${sandboxResult.stderr.slice(-800)}`;
     const result = failStaged(
       staging,
       jobId,
