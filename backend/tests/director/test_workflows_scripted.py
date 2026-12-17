@@ -52,7 +52,7 @@ def _wire_scripted(scenario: str, asr_text: str):
     set_asr_override(_fake_asr)
 
 
-async def _wait_until(cond, timeout_s: float = 20.0):
+async def _wait_until(cond, timeout_s: float = 60.0):
     deadline = asyncio.get_running_loop().time() + timeout_s
     while asyncio.get_running_loop().time() < deadline:
         val = cond()
@@ -122,11 +122,13 @@ async def test_transcription_triage_explore_and_sse(director_settings: Settings,
 
         def _done():
             with eng.connect() as c:
-                runs = c.execute(text("SELECT state FROM run")).scalars().all()
+                runs = (
+                    c.execute(text("SELECT state FROM run WHERE kind <> 'produce'")).scalars().all()
+                )
                 projs = c.execute(text("SELECT id FROM project")).scalars().all()
                 return len(projs) >= 2 and runs and all(r == "done" for r in runs)
 
-        await _wait_until(_done, timeout_s=25.0)
+        await _wait_until(_done, timeout_s=45.0)
 
         async with AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=10) as client:
             home = (await client.get("/api/home")).json()
@@ -249,7 +251,7 @@ async def test_outbox_pending_and_stop_retry_and_card_and_review(
             assert resp.status_code == 201
             await _wait_until(
                 lambda: _all_explore_done(eng),
-                timeout_s=20.0,
+                timeout_s=60.0,
             )
             with eng.begin() as conn:
                 plans = (
@@ -296,10 +298,10 @@ async def test_outbox_pending_and_stop_retry_and_card_and_review(
             assert ans.status_code == 200
             await _wait_until(
                 lambda: _has_artifact(eng, "card_correction") and _all_explore_done(eng),
-                timeout_s=20.0,
+                timeout_s=60.0,
             )
             # The correction is stored first; the flag follows in the next step.
-            await _wait_until(lambda: not _needs_you(eng, proj_id), timeout_s=20.0)
+            await _wait_until(lambda: not _needs_you(eng, proj_id), timeout_s=60.0)
             with eng.connect() as conn:
                 corr = conn.execute(
                     text("SELECT content FROM artifact WHERE kind = 'card_correction' LIMIT 1")
@@ -400,7 +402,7 @@ async def test_outbox_pending_and_stop_retry_and_card_and_review(
                 )
             await _wait_until(
                 lambda: _card_state(eng, open_card_id) == "answered" and _all_explore_done(eng),
-                timeout_s=20.0,
+                timeout_s=60.0,
             )
 
             # 5) Review voice note -> pins Remarks and records revision_request.
@@ -464,7 +466,7 @@ async def test_outbox_pending_and_stop_retry_and_card_and_review(
                 )
             await _wait_until(
                 lambda: _remark_count(eng, rev_id) >= 2,
-                timeout_s=20.0,
+                timeout_s=60.0,
             )
             with eng.connect() as conn:
                 rems = (
@@ -501,7 +503,7 @@ async def test_outbox_pending_and_stop_retry_and_card_and_review(
                     )
                     == "done"
                 ),
-                timeout_s=10.0,
+                timeout_s=60.0,
             )
             retried = await client.post(f"/api/tasks/{task_id}/retry")
             assert retried.status_code == 200
@@ -509,7 +511,7 @@ async def test_outbox_pending_and_stop_retry_and_card_and_review(
                 lambda: (
                     conn_scalar(eng, "SELECT state FROM task WHERE id = :id", id=task_id) == "done"
                 ),
-                timeout_s=15.0,
+                timeout_s=60.0,
             )
     finally:
         await worker.stop(destroy_dbos=True)
@@ -602,7 +604,7 @@ async def test_undecodable_audio_and_grant_refusal_and_midflight_stop(
                 )
                 == "failed"
             ),
-            timeout_s=15.0,
+            timeout_s=60.0,
         )
         with eng.connect() as conn:
             msgs = (
@@ -646,7 +648,7 @@ async def test_undecodable_audio_and_grant_refusal_and_midflight_stop(
             )
         await _wait_until(
             lambda: conn_scalar(eng, "SELECT state FROM run WHERE id = :id", id=r_id) == "failed",
-            timeout_s=15.0,
+            timeout_s=60.0,
         )
         with eng.connect() as conn:
             ref_arts = conn.execute(

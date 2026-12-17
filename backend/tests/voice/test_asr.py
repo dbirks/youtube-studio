@@ -8,6 +8,7 @@ import numpy as np
 
 from studio.voice import audio
 from studio.voice.asr import (
+    merge_chunk_texts,
     parse_transcription,
     reconcile_chunks,
     transcribe,
@@ -202,3 +203,171 @@ async def test_transcribe_long_audio_chunks_and_keeps_tail(tmp_path):
     # Every chunk's unique number appears in the reconciled words.
     numbers = [w.text for w in result.words if w.text.isdigit()]
     assert len(set(numbers)) >= result.chunk_count - 1
+
+
+def test_merge_chunk_texts_keeps_overlap_once():
+    previous = "the quick brown fox jumps over the lazy dog"
+    following = "the lazy dog runs far away"
+    merged, issues = merge_chunk_texts(previous, following)
+    assert issues == []
+    assert merged == "the quick brown fox jumps over the lazy dog runs far away"
+    assert merged.count(" lazy ") == 1  # overlap words kept exactly once
+
+
+def test_merge_chunk_texts_flags_when_nothing_matches():
+    previous = "alpha beta gamma"
+    following = "delta epsilon zeta"
+    merged, issues = merge_chunk_texts(previous, following)
+    assert merged == "alpha beta gamma delta epsilon zeta"  # nothing dropped
+    assert issues  # ...but possible duplication is reported
+
+
+def test_merge_chunk_texts_misheard_overlap_keeps_doubtful_words():
+    previous = "we discuss per layer embeddings now"
+    following = "per layer embeddings now and beyond"
+    merged, issues = merge_chunk_texts(previous, following)
+    assert issues == []
+    assert merged.count("embeddings") == 1  # the matched block is kept once
+    assert "beyond" in merged
+
+
+def test_merge_chunk_texts_single_token_overlap_is_not_matched():
+    # A one-token coincidence must not drop words; both sides survive.
+    previous = "because the"
+    following = "the data shows"
+    merged, issues = merge_chunk_texts(previous, following)
+    assert merged == "because the the data shows"
+    assert issues
+
+
+def test_merge_chunk_texts_empty_sides():
+    assert merge_chunk_texts("", "hello there")[0] == "hello there"
+    assert merge_chunk_texts("hello there", "")[0] == "hello there"
+
+
+def _word_list(texts_with_times: list[tuple[str, float]]) -> list[dict]:
+    return [{"word": w, "start": t, "end": t + 0.3} for w, t in texts_with_times]
+
+
+def _text_only_response(text: str) -> dict:
+    """A qwen3-asr-style response: text and segments, no words at all."""
+    return {
+        "text": text,
+        "duration": 8.0,
+        "segments": [{"text": text, "start": 0.0, "end": 7.5}],
+    }
+
+
+async def test_transcribe_chunks_without_words_keep_text(tmp_path):
+    # The live failure: a >600 s note on qwen3-asr (no word list) returned ''.
+    pcm = _pcm_with_silences()  # 25 s; max_chunk_s=8 -> chunks (0,8),(7,16),(15,25)
+    wav_path = tmp_path / "long-note.wav"
+    audio.write_wav(wav_path, pcm, RATE)
+    texts = [
+        "alpha beta gamma delta",
+        "gamma delta epsilon zulu",
+        "epsilon zulu echo foxtrot",
+    ]
+    client = _client_with_chunk_responses([_text_only_response(t) for t in texts])
+    result = await transcribe(
+        client, wav_path, model="qwen3-asr-1-7b", max_chunk_s=8.0, overlap_s=1.0
+    )
+    assert result.chunked and result.chunk_count == 3
+    assert result.words == []  # the model gave no words
+    assert result.text  # never empty when the service returned text
+    for word in ("alpha", "beta", "gamma", "delta", "epsilon", "zulu", "echo", "foxtrot"):
+        assert result.text.count(word) == 1, f"{word!r} duplicated or lost"
+    # Segments in the overlap zone are not reported twice.
+    seg_texts = [s.text for s in result.segments]
+    assert seg_texts == [texts[0]]
+    assert result.reconciliation_issues == []
+
+
+async def test_transcribe_mixed_word_and_text_only_chunks_keep_all_text(tmp_path):
+    pcm = _pcm_with_silences()
+    wav_path = tmp_path / "mixed-note.wav"
+    audio.write_wav(wav_path, pcm, RATE)
+    responses = [
+        {
+            **_text_only_response("one two three four"),
+            "words": _word_list([("one", 0.2), ("two", 0.6), ("three", 1.0), ("four", 1.4)]),
+        },
+        _text_only_response("three four five six"),  # text only, no words
+        {
+            **_text_only_response("five six seven eight"),
+            "words": _word_list([("five", 0.2), ("six", 0.6), ("seven", 1.0), ("eight", 1.4)]),
+        },
+    ]
+    client = _client_with_chunk_responses(responses)
+    result = await transcribe(
+        client, wav_path, model="qwen3-asr-1-7b", max_chunk_s=8.0, overlap_s=1.0
+    )
+    assert result.chunked
+    for word in ("one", "two", "three", "four", "five", "six", "seven", "eight"):
+        assert result.text.count(word) == 1, f"{word!r} duplicated or lost"
+    # Words survive only where the model gave them, with absolute times:
+    # chunk 0 starts at 0.0, chunk 2 at 15.0 s.
+    assert [w.text for w in result.words] == [
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+    ]
+    assert result.words[4].start_s == 15.2  # "five" = chunk-2 local 0.2 + 15.0
+
+
+async def test_transcribe_overlap_end_is_previous_chunk_end(tmp_path, monkeypatch):
+    # The overlap zone ends where the previous chunk ended; passing the whole
+    # new chunk as the zone would let later words be matched away.
+    from studio.voice import asr as asr_mod
+
+    seen: list[tuple[float, float]] = []
+    real_reconcile = asr_mod.reconcile_chunks
+
+    def spy(previous, following, *, overlap_start_s, overlap_end_s):
+        seen.append((overlap_start_s, overlap_end_s))
+        return real_reconcile(
+            previous, following, overlap_start_s=overlap_start_s, overlap_end_s=overlap_end_s
+        )
+
+    monkeypatch.setattr(asr_mod, "reconcile_chunks", spy)
+    pcm = _pcm_with_silences()
+    wav_path = tmp_path / "zone-note.wav"
+    audio.write_wav(wav_path, pcm, RATE)
+    responses = [
+        {
+            **_text_only_response(f"chunk {i} words"),
+            "words": _word_list([(f"w{i}", 0.2), ("tail", 0.5)]),
+        }
+        for i in range(3)
+    ]
+    client = _client_with_chunk_responses(responses)
+    await transcribe(client, wav_path, model="qwen3-asr-1-7b", max_chunk_s=8.0, overlap_s=1.0)
+    # Chunks are (0,8),(7,16),(15,25): zones are [7,8] and [15,16].
+    assert seen == [(7.0, 8.0), (15.0, 16.0)]
+
+
+def test_reconcile_overlap_end_difference_shown():
+    """overlap_end_s must be the previous chunk's end, not the new chunk's end.
+
+    With the correct zone [9.0, 10.0], the previous chunk's "zig" stays (flagged)
+    and the outside "zig" at 12.0 s is new speech. With the wrong zone (the whole
+    new chunk), the outside "zig" swallows the previous copy silently.
+    """
+    from studio.voice.align import AsrWord
+
+    previous = [AsrWord("zig", 9.2, 9.6)]  # ends inside the overlap zone
+    following = [AsrWord("zag", 9.1, 9.5), AsrWord("zig", 12.0, 12.4)]
+    merged, issues = reconcile_chunks(previous, following, overlap_start_s=9.0, overlap_end_s=10.0)
+    texts = [w.text for w in merged]
+    assert texts.count("zig") == 2  # overlap copy kept + the later real occurrence
+    assert "zag" in texts
+    assert issues  # doubtful unmatched overlap words flagged
+    merged_bad, _issues_bad = reconcile_chunks(
+        previous, following, overlap_start_s=9.0, overlap_end_s=20.0
+    )
+    assert [w.text for w in merged_bad].count("zig") == 1  # previous copy matched away

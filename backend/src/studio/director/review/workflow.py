@@ -246,13 +246,96 @@ def _format_prompt(
     )
 
 
+#: Word times are best-effort. After the primary model, the word-times model
+#: is asked once, then retried at most this many more times with a short wait.
+#: When nothing usable comes back, moments estimate from position; the review
+#: never fails over timings.
+WORD_TIME_EXTRA_ATTEMPTS = 2
+WORD_TIME_RETRY_WAIT_S = 2.0
+
+
+def _word_dicts(result: Any) -> list[dict[str, Any]]:
+    return [{"word": w.text, "start": w.start_s, "end": w.end_s} for w in result.words]
+
+
+def _words_have_times(words: list[dict[str, Any]]) -> bool:
+    """True when at least one word carries a non-zero time.
+
+    A response whose words are all 0.0/0.0 provides no timing information and
+    must be treated like "no words".
+    """
+    for w in words:
+        try:
+            if float(w.get("start") or 0.0) > 0.0 or float(w.get("end") or 0.0) > 0.0:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
+async def _fetch_word_times(
+    client: InferenceClient,
+    audio_path: Path,
+    models_cfg: Any,
+) -> tuple[list[dict[str, Any]], str]:
+    """Word-level timings: primary ASR model, then the word-times model.
+
+    An exception or unusable (all-zero) times from the primary model must not
+    stop the word-times model from being asked. The word-times model gets one
+    ask plus ``WORD_TIME_EXTRA_ATTEMPTS`` retries with a short wait. When
+    nothing usable comes back, empty words and source ``none`` are returned so
+    moments estimate from position.
+    """
+    try:
+        words = _word_dicts(
+            await transcribe(client, audio_path, model=models_cfg.asr_model, word_times=True)
+        )
+        if _words_have_times(words):
+            return words, "word"
+        logger.warning(
+            "primary ASR model %s returned no usable word times (%d words)",
+            models_cfg.asr_model,
+            len(words),
+        )
+    except Exception as exc:  # noqa: BLE001 - timings are best-effort
+        logger.warning("primary ASR model %s failed: %s", models_cfg.asr_model, exc)
+    if models_cfg.asr_word_model in ("", models_cfg.asr_model):
+        logger.warning("no separate word-times model configured; moments will estimate")
+        return [], "none"
+    attempts = WORD_TIME_EXTRA_ATTEMPTS + 1
+    for attempt in range(attempts):
+        try:
+            words = _word_dicts(
+                await transcribe(
+                    client, audio_path, model=models_cfg.asr_word_model, word_times=True
+                )
+            )
+            if _words_have_times(words):
+                return words, "word_model"
+            logger.warning(
+                "word-times model attempt %d/%d returned no usable times",
+                attempt + 1,
+                attempts,
+            )
+        except Exception as exc:  # noqa: BLE001 - timings are best-effort
+            logger.warning("word-times model attempt %d failed: %s", attempt + 1, exc)
+        if attempt < WORD_TIME_EXTRA_ATTEMPTS:
+            await asyncio.sleep(WORD_TIME_RETRY_WAIT_S)
+    logger.warning(
+        "word times unavailable after %d attempts; moments will estimate from position",
+        attempts,
+    )
+    return [], "none"
+
+
 @DBOS.step(name="director.review.timing", preemptible=True)
 async def step_review_timing(capture_id_str: str, message_id_str: str) -> str:
     """Word-level timings for moments: from ASR if the model gives them, else none.
 
     The accurate ASR model usually returns segment times only, so this asks it
-    for word times first and falls back to the dedicated word-times model. When
-    neither provides words, moments estimate from position and say so.
+    for word times first and falls back to the dedicated word-times model, with
+    retries. When neither provides usable words, moments estimate from position
+    and say so; this step never fails the review.
     """
     cfg = get_runtime_settings()
     models_cfg, _ = await asyncio.to_thread(load_runtime_config, cfg)
@@ -279,8 +362,8 @@ async def step_review_timing(capture_id_str: str, message_id_str: str) -> str:
 
         if _triage_steps._ASR_OVERRIDE is not None:
             result = await _triage_steps._ASR_OVERRIDE(audio_path, models_cfg.asr_model)
-            words = [{"word": w.text, "start": w.start_s, "end": w.end_s} for w in result.words]
-            source = "word" if words else "none"
+            words = _word_dicts(result)
+            source = "word" if _words_have_times(words) else "none"
         elif models_cfg.base_url:
             async with InferenceClient(
                 models_cfg.base_url,
@@ -289,23 +372,7 @@ async def step_review_timing(capture_id_str: str, message_id_str: str) -> str:
                 connect_timeout_s=cfg.inference_connect_timeout_s,
                 max_retries=cfg.inference_max_retries,
             ) as client:
-                result = await transcribe(
-                    client, audio_path, model=models_cfg.asr_model, word_times=True
-                )
-                words = [{"word": w.text, "start": w.start_s, "end": w.end_s} for w in result.words]
-                source = "word" if words else "none"
-                if not words and models_cfg.asr_word_model not in ("", models_cfg.asr_model):
-                    try:
-                        result2 = await transcribe(
-                            client, audio_path, model=models_cfg.asr_word_model, word_times=True
-                        )
-                        words = [
-                            {"word": w.text, "start": w.start_s, "end": w.end_s}
-                            for w in result2.words
-                        ]
-                        source = "word_model" if words else "none"
-                    except Exception as exc:  # noqa: BLE001 - timings are best-effort
-                        logger.warning("word-times model failed, moments will estimate: %s", exc)
+                words, source = await _fetch_word_times(client, audio_path, models_cfg)
     hooks.record_marker("review.after_timing", {"capture_id": capture_id_str})
     return json.dumps({"words": words, "source": source})
 

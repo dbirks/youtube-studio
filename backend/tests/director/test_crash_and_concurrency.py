@@ -181,7 +181,9 @@ def test_sigkill_in_each_step_and_restart_no_duplicates(
 
         def _is_done(e):
             with e.connect() as c:
-                runs = c.execute(text("SELECT state FROM run")).scalars().all()
+                runs = (
+                    c.execute(text("SELECT state FROM run WHERE kind <> 'produce'")).scalars().all()
+                )
                 tjob = c.execute(
                     text("SELECT state FROM transcription_job WHERE capture_id = :cid"),
                     {"cid": cap_id},
@@ -259,7 +261,9 @@ def test_two_workers_racing_exactly_once(database_url: str, tmp_path: Path, dbos
         def _all_done(e):
             with e.connect() as c:
                 tjobs = c.execute(text("SELECT state FROM transcription_job")).scalars().all()
-                runs = c.execute(text("SELECT state FROM run")).scalars().all()
+                runs = (
+                    c.execute(text("SELECT state FROM run WHERE kind <> 'produce'")).scalars().all()
+                )
                 return (
                     len(tjobs) == 3
                     and all(s == "done" for s in tjobs)
@@ -268,12 +272,38 @@ def test_two_workers_racing_exactly_once(database_url: str, tmp_path: Path, dbos
                 )
 
         _wait_db(eng, _all_done, timeout_s=35.0)
+
+        # Finished research hands over to production: four videos per project,
+        # each queued exactly once although two workers sweep at the same time.
+        def _handed_over(e):
+            with e.connect() as c:
+                return (
+                    c.execute(
+                        text(
+                            "SELECT count(*) FROM director_effect "
+                            "WHERE key LIKE 'produce_handoff:%'"
+                        )
+                    ).scalar_one()
+                    == 3
+                )
+
+        _wait_db(eng, _handed_over, timeout_s=30.0)
         with eng.connect() as conn:
             owner_cnt = conn.execute(
                 text("SELECT count(*) FROM message WHERE role = 'owner'")
             ).scalar_one()
             assert owner_cnt == 3
             assert conn.execute(text("SELECT count(*) FROM project")).scalar_one() == 3
+            per_project = conn.execute(
+                text("SELECT project_id, count(*) FROM run WHERE kind = 'produce' GROUP BY 1")
+            ).all()
+            assert [cnt for _pid, cnt in per_project] == [4, 4, 4]
+            for table, where in (
+                ("revision", "true"),
+                ("job_outbox", "job_type = 'start_produce'"),
+            ):
+                cnt = conn.execute(text(f"SELECT count(*) FROM {table} WHERE {where}")).scalar_one()
+                assert cnt == 12, table
             msg_created = conn.execute(
                 text(
                     "SELECT entity_id, count(*) FROM event "

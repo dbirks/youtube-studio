@@ -320,7 +320,9 @@ async def test_live_kokoro_capture_director_and_two_sigkills(
                     text("SELECT state FROM transcription_job WHERE capture_id = :cid"),
                     {"cid": uuid.UUID(capture_id)},
                 ).scalar_one()
-                runs = conn.execute(text("SELECT id, kind, state, error FROM run")).all()
+                runs = conn.execute(
+                    text("SELECT id, kind, state, error FROM run WHERE kind <> 'produce'")
+                ).all()
                 task_counts = conn.execute(
                     text("SELECT state, count(*) FROM task GROUP BY state")
                 ).all()
@@ -437,7 +439,9 @@ async def test_live_lookup_table_note_brief(
         last_log = 0.0
         while time.time() < deadline:
             with eng.connect() as conn:
-                runs = conn.execute(text("SELECT id, kind, state, error FROM run")).all()
+                runs = conn.execute(
+                    text("SELECT id, kind, state, error FROM run WHERE kind <> 'produce'")
+                ).all()
                 task_counts = conn.execute(
                     text("SELECT state, count(*) FROM task GROUP BY state")
                 ).all()

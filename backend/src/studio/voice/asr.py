@@ -18,6 +18,11 @@ overlap so boundary words survive imperfect silence detection, each chunk is
 transcribed, times are offset back onto the original timeline, and the overlap
 zone is reconciled. The final chunk always ends at the end of the audio: the
 tail is never dropped.
+
+Some models return no word list at all (segment times only, or neither). The
+result text is therefore merged from the chunks' own text across the overlap on
+normalized tokens, so a wordless chunk still contributes its full text: when
+any chunk returned text, the result text is never empty.
 """
 
 from __future__ import annotations
@@ -117,6 +122,60 @@ async def _transcribe_file(
     return raw
 
 
+def _canonical_token_keys(tokens: list[str]) -> list[str]:
+    """Canonical match keys for surface tokens.
+
+    Tokens that normalize to nothing (punctuation, fragments) get a unique key
+    so they never match anything and are always kept.
+    """
+    keys: list[str] = []
+    for index, token in enumerate(tokens):
+        normalized = normalize(token)
+        keys.append(normalized[0].canonical if normalized else f"\x00unmatched-{index}")
+    return keys
+
+
+def merge_chunk_texts(
+    previous: str,
+    following: str,
+    *,
+    window_tokens: int = 40,
+    min_match_tokens: int = 2,
+) -> tuple[str, list[str]]:
+    """Merge two consecutive chunks' texts across their speech overlap.
+
+    The overlap zone is the tail of *previous* against the head of *following*.
+    Canonical tokens (via ``normalize``) are matched between the last
+    *window_tokens* of *previous* and the first *window_tokens* of *following*:
+    equal blocks of at least *min_match_tokens* tokens are kept once, as the
+    previous chunk's copy, and unmatched tokens on either side are kept, so
+    doubtful words survive. When nothing matches at all, both texts are kept in
+    full and an issue is reported (possible duplicated speech).
+    """
+    previous = (previous or "").strip()
+    following = (following or "").strip()
+    if not previous:
+        return following, []
+    if not following:
+        return previous, []
+    prev_tokens = previous.split()
+    new_tokens = following.split()
+    prev_keys = _canonical_token_keys(prev_tokens[-window_tokens:])
+    new_keys = _canonical_token_keys(new_tokens[:window_tokens])
+    matcher = SequenceMatcher(None, prev_keys, new_keys, autojunk=False)
+    matched_new: set[int] = set()
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal" and (i2 - i1) >= min_match_tokens:
+            matched_new.update(range(j1, j2))
+    if not matched_new:
+        return " ".join(prev_tokens + new_tokens), [
+            "no overlap match between consecutive chunk texts; "
+            "possible duplicated speech, both sides kept"
+        ]
+    merged = prev_tokens + [t for j, t in enumerate(new_tokens) if j not in matched_new]
+    return " ".join(merged), []
+
+
 def _offset_words(words: list[AsrWord], offset_s: float) -> list[AsrWord]:
     return [
         AsrWord(
@@ -172,7 +231,9 @@ def reconcile_chunks(
                 head.append(zone_word)
             else:
                 head.append(prev_word)
-                matched_zone.add(zone_index)
+            # The zone copy is consumed either way; without this mark the final
+            # unmatched-zone pass would append the chosen word a second time.
+            matched_zone.add(zone_index)
             keep_tail_indices.add(prev_index)
     for index, word in enumerate(tail):
         if index not in keep_tail_indices:
@@ -210,6 +271,11 @@ async def transcribe(
     words: list[AsrWord] = []
     segments: list[AsrSegment] = []
     issues: list[str] = []
+    merged_text = ""
+    prev_end_s = 0.0
+    # The overlap carries about overlap_s seconds of speech (~3 words/s); the
+    # window is generous so a misheard boundary still matches.
+    text_window = max(32, int(overlap_s * 8))
     with tempfile.TemporaryDirectory(prefix="studio-asr-") as tmp:
         for index, (start_s, end_s) in enumerate(chunks):
             first = int(start_s * ANALYSIS_RATE)
@@ -220,29 +286,49 @@ async def transcribe(
             raw = await _transcribe_file(client, chunk_path, model, word_times)
             raws.append(raw)
             part = parse_transcription(raw, model, duration_s=end_s - start_s)
+            # A chunk with no word list (segment-times-only models) still has
+            # text; keep it so the result text never loses a chunk.
+            chunk_text = part.text.strip() or " ".join(w.text for w in part.words)
             if index == 0:
+                merged_text = chunk_text
                 words = _offset_words(part.words, start_s)
                 segments = [
                     AsrSegment(text=s.text, start_s=s.start_s + start_s, end_s=s.end_s + start_s)
                     for s in part.segments
                 ]
-                continue
-            new_words = _offset_words(part.words, start_s)
-            words, chunk_issues = reconcile_chunks(
-                words, new_words, overlap_start_s=start_s, overlap_end_s=end_s
-            )
-            issues.extend(chunk_issues)
-            segments.extend(
-                [
-                    AsrSegment(text=s.text, start_s=s.start_s + start_s, end_s=s.end_s + start_s)
-                    for s in part.segments
-                ]
-            )
-    if len(chunks) == 1:
-        text = str(raws[0].get("text", "")) if raws else ""
-    else:
-        # Chunked: text is reconstructed from the reconciled word list.
-        text = " ".join(w.text for w in words)
+            else:
+                merged_text, text_issues = merge_chunk_texts(
+                    merged_text, chunk_text, window_tokens=text_window
+                )
+                issues.extend(text_issues)
+                new_words = _offset_words(part.words, start_s)
+                if new_words and words:
+                    words, chunk_issues = reconcile_chunks(
+                        words,
+                        new_words,
+                        overlap_start_s=start_s,
+                        # The overlap zone ends where the PREVIOUS chunk ended,
+                        # not at the end of this chunk; words after it are new
+                        # speech and must never be matched away.
+                        overlap_end_s=prev_end_s,
+                    )
+                    issues.extend(chunk_issues)
+                elif new_words:
+                    words = new_words
+                # Segments starting inside the overlap zone were already
+                # reported by the previous chunk; keeping them again would
+                # duplicate them. Times stay absolute.
+                segments.extend(
+                    [
+                        AsrSegment(
+                            text=s.text, start_s=s.start_s + start_s, end_s=s.end_s + start_s
+                        )
+                        for s in part.segments
+                        if s.start_s + start_s >= prev_end_s - 1e-6
+                    ]
+                )
+            prev_end_s = end_s
+    text = merged_text
     total_raw: dict = {
         "text": text,
         "words": [

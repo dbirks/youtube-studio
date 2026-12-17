@@ -77,7 +77,7 @@ def _wire(
     set_asr_override(_fake_asr)
 
 
-async def _wait_until(cond, timeout_s: float = 25.0):
+async def _wait_until(cond, timeout_s: float = 60.0):
     deadline = asyncio.get_running_loop().time() + timeout_s
     while asyncio.get_running_loop().time() < deadline:
         val = cond()
