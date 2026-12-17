@@ -31,3 +31,5 @@ Decisions made while building without David present, and what was observed. Newe
   Qwen4 ships the Engram-style n-gram lookup but calls it `PLELayer`, which explains the mixed-up names. Rechecked: Qwen4-35B-A3B `ngram_size` 3, one layer
   (2 of 40), about 41 GB table, 4,096 bytes read per token; DeepSeek-V4.1-Flash n-grams up to 4, layers 1 and 14 (from 0), 196.6B parameters; Gemma 4 E2B 256 per layer
   x 35 layers. Benefit numbers are not rechecked yet; the fact-check covers them.
+- **YouTube API research merged (docs only, the API was never called).** The publisher must always send an explicit privacy value, must never schedule in the past,
+  and must never re-upload by itself when the outcome is unknown.
