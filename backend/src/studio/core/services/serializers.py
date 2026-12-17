@@ -106,6 +106,7 @@ def revision_summary_dict(rev: Revision) -> dict:
         "detail": rev.detail,
         "error": rev.error,
         "duration_ms": rev.duration_ms,
+        "poster_url": (f"/api/media/{rev.poster_artifact_id}" if rev.poster_artifact_id else None),
         "ready_at": opt_rfc3339(rev.ready_at),
         "change_summary": rev.change_summary,
         "cause_quote": rev.cause_quote,

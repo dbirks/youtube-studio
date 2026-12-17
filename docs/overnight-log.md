@@ -72,3 +72,5 @@ Decisions made while building without David present, and what was observed. Newe
   how "Qwen" and "Engram" sound; software only checks that they are recognised.
 - **Publisher review (Hydrogen): 24 more confirmed bugs** in code whose 102 tests all passed, six of them critical (a paused upload waking up and uploading twice, the token sent to the wrong port). Three repair tasks are queued; the publisher is not merged.
 - Production is split: `produce-media` (no language model: voice, timing, render, checks) goes to Qwen4 next; `produce-creative` (script, scene code, looking at frames, revisions) goes to DeepSeek after the director is reviewed.
+- Compare, Versions and Library screens are built and close to the designs (68 browser tests pass). Run against the real server, they showed what mocked data had hidden: the library cards were empty and one filter was refused, because the contract did not
+  define that format. The server side is fixed; `screens-d` fixes the rest and adds a browser test that uses the real server without mocks.

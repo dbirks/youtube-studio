@@ -87,18 +87,32 @@ class CardActionRequest(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)
 
 
+class LibraryProjectOut(BaseModel):
+    id: str
+    title: str
+    meta: str
+    poster_url: str | None
+    action_label: str
+    action_href: str
+    action_external: bool
+    category: Literal["published", "draft", "research"]
+
+
 class LibraryHitOut(BaseModel):
-    kind: str
+    kind: Literal["research", "voice_note", "script", "claim"]
     project_id: str
     title: str
     before: str
     match: str
     after: str
     where: str
+    revision_id: str | None = None
+    candidate_id: str | None = None
+    at_ms: int | None = None
 
 
 class LibraryResponse(BaseModel):
-    projects: list[ProjectOut]
+    projects: list[LibraryProjectOut]
     hits: list[LibraryHitOut]
 
 

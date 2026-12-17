@@ -660,7 +660,7 @@ async def _seed_remaining(session: AsyncSession, ctx: dict) -> dict:
             payload={
                 "title": "Sample: Why a long prompt delays the first token",
                 "summary": "Prefill is one big parallel pass, decode is many small ones.",
-                "source": "from your Dec 12 note",
+                "source": "Dec 12 note",
             },
         ),
         Card(

@@ -80,6 +80,7 @@ class RevisionSummaryOut(BaseModel):
     detail: str
     error: str | None
     duration_ms: int | None
+    poster_url: str | None
     ready_at: str | None
     change_summary: str
     cause_quote: str | None

@@ -14,7 +14,6 @@ from studio.core.models import (
     Revision,
     Transcript,
 )
-from studio.core.services.serializers import project_dict
 from studio.errors import ApiError
 
 _START_SEL = "\x01M\x02"
@@ -23,7 +22,7 @@ _HEADLINE_OPTS = (
     f"StartSel={_START_SEL}, StopSel={_STOP_SEL}, "
     "MaxFragments=1, MaxWords=24, MinWords=6, HighlightAll=false"
 )
-_VALID_SIMPLE_FILTERS = frozenset({"", "all", "published", "drafts", "research_only", "playlist"})
+_VALID_SIMPLE_FILTERS = frozenset({"", "all", "published", "drafts", "research", "playlist"})
 
 
 def _split_headline(headline: str) -> tuple[str, str, str]:
@@ -61,7 +60,7 @@ def _apply_project_filter(stmt, filter_value: str):
         )
         cand_exists = exists().where(Candidate.project_id == Project.id)
         return stmt.where(Project.state != "archived", cand_exists, ~pub_exists)
-    if low == "research_only":
+    if low == "research":
         cand_exists = exists().where(Candidate.project_id == Project.id)
         return stmt.where(
             Project.state.in_(("researching", "idle")),
@@ -77,8 +76,90 @@ def _apply_project_filter(stmt, filter_value: str):
     raise ApiError(
         422,
         "validation_error",
-        "filter must be one of: all, published, drafts, research_only, playlist, playlist:<name>",
+        "filter must be one of: all, published, drafts, research, playlist, playlist:<name>",
     )
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+async def _project_cards(session: AsyncSession, projects: list[Project]) -> list[dict]:
+    """One card per project: picture, one summary line and the one thing to do with it."""
+    ids = [p.id for p in projects]
+    revisions = (
+        await session.execute(
+            select(
+                Revision.project_id,
+                Revision.candidate_id,
+                Revision.id,
+                Revision.state,
+                Revision.poster_artifact_id,
+            )
+            .where(Revision.project_id.in_(ids))
+            .order_by(Revision.ready_at.desc().nulls_last())
+        )
+    ).all()
+    uploads = (
+        await session.execute(
+            select(PublishOperation)
+            .where(
+                PublishOperation.project_id.in_(ids),
+                PublishOperation.state.in_(("published", "scheduled")),
+            )
+            .order_by(PublishOperation.updated_at.desc())
+        )
+    ).scalars()
+    upload_for: dict[uuid.UUID, PublishOperation] = {}
+    for upload in uploads:
+        upload_for.setdefault(upload.project_id, upload)
+
+    cards = []
+    for proj in projects:
+        mine = [r for r in revisions if r.project_id == proj.id]
+        pictured = [r for r in mine if r.state == "ready" and r.poster_artifact_id]
+        # Prefer the revision the director suggests, else the newest finished one.
+        pictured.sort(key=lambda r: r.id != proj.suggested_revision_id)
+        upload = upload_for.get(proj.id)
+        card = {
+            "id": str(proj.id),
+            "title": proj.title,
+            "poster_url": f"/api/media/{pictured[0].poster_artifact_id}" if pictured else None,
+            "action_label": "Review",
+            "action_href": f"/projects/{proj.id}/review",
+            "action_external": False,
+            "category": "draft",
+        }
+        if upload is not None:
+            when = f"{upload.updated_at:%b} {upload.updated_at.day}"
+            card["meta"] = " · ".join(filter(None, [f"{upload.state} {when}", proj.playlist]))
+            card["category"] = "published"
+            if upload.youtube_url:
+                card["action_label"] = "On YouTube ↗"
+                card["action_href"] = upload.youtube_url
+                card["action_external"] = True
+        elif mine:
+            candidates = len({r.candidate_id for r in mine})
+            card["meta"] = f"{_plural(candidates, 'candidate')} · {_plural(len(mine), 'revision')}"
+        else:
+            card["meta"] = "research only · never published"
+            card["action_label"] = "Research"
+            card["category"] = "research"
+        cards.append(card)
+    return cards
+
+
+def _spoken_at(script: list[dict], cues: list[dict], match: str) -> int | None:
+    """When the matched word is said: its caption if there is one, else its line."""
+    needle = match.lower()
+    for segment in script or []:
+        if needle and needle in str(segment.get("written", "")).lower():
+            for cue in cues or []:
+                inside = segment["start_ms"] <= cue["start_ms"] < segment["end_ms"]
+                if inside and needle in str(cue.get("text", "")).lower():
+                    return cue["start_ms"]
+            return segment["start_ms"]
+    return None
 
 
 async def search_library(
@@ -97,7 +178,7 @@ async def search_library(
     query_text = (q or "").strip()
     if not query_text or not allowed_ids:
         return {
-            "projects": [project_dict(p) for p in filtered_projects],
+            "projects": await _project_cards(session, list(filtered_projects)),
             "hits": [],
         }
 
@@ -141,11 +222,11 @@ async def search_library(
         await session.execute(
             select(
                 Transcript.project_id,
-                Transcript.variant,
+                Transcript.created_at,
                 func.ts_headline("english", Transcript.text, tsq, _HEADLINE_OPTS).label("hl"),
             ).where(
                 Transcript.project_id.in_(allowed_ids),
-                Transcript.variant.in_(("raw", "cleaned")),
+                Transcript.variant == "cleaned",
                 Transcript.search_tsv.op("@@")(tsq),
             )
         )
@@ -156,13 +237,13 @@ async def search_library(
         before, match, after = _split_headline(row.hl or "")
         hits.append(
             {
-                "kind": "transcript",
+                "kind": "voice_note",
                 "project_id": str(proj.id),
                 "title": proj.title,
                 "before": before,
                 "match": match,
                 "after": after,
-                "where": f"Voice note ({row.variant})",
+                "where": f"{row.created_at:%b} {row.created_at.day}",
             }
         )
 
@@ -171,9 +252,12 @@ async def search_library(
     rev_rows = (
         await session.execute(
             select(
+                Revision.id,
+                Revision.candidate_id,
                 Revision.project_id,
                 Revision.number,
-                Revision.title,
+                Revision.script,
+                Revision.cues,
                 func.ts_headline("english", rev_text, tsq, _HEADLINE_OPTS).label("hl"),
             ).where(
                 Revision.project_id.in_(allowed_ids),
@@ -185,6 +269,7 @@ async def search_library(
         proj = projects_by_id[row.project_id]
         matched_project_ids.add(proj.id)
         before, match, after = _split_headline(row.hl or "")
+        at_ms = _spoken_at(row.script, row.cues, match)
         hits.append(
             {
                 "kind": "script",
@@ -193,7 +278,10 @@ async def search_library(
                 "before": before,
                 "match": match,
                 "after": after,
-                "where": f"Script · rev {row.number}",
+                "where": f"rev {row.number}",
+                "revision_id": str(row.id),
+                "candidate_id": str(row.candidate_id),
+                "at_ms": at_ms,
             }
         )
 
@@ -222,7 +310,7 @@ async def search_library(
                 "before": before,
                 "match": match,
                 "after": after,
-                "where": "Claim",
+                "where": "",
             }
         )
 
@@ -243,5 +331,7 @@ async def search_library(
     )
     matched_project_ids.update(proj_match_ids)
 
-    matched_projects = [project_dict(p) for p in filtered_projects if p.id in matched_project_ids]
+    matched_projects = await _project_cards(
+        session, [p for p in filtered_projects if p.id in matched_project_ids]
+    )
     return {"projects": matched_projects, "hits": hits}

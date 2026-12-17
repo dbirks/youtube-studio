@@ -2361,6 +2361,12 @@
         "properties": {
           "kind": {
             "type": "string",
+            "enum": [
+              "research",
+              "voice_note",
+              "script",
+              "claim"
+            ],
             "title": "Kind"
           },
           "project_id": {
@@ -2386,6 +2392,39 @@
           "where": {
             "type": "string",
             "title": "Where"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          },
+          "candidate_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Id"
+          },
+          "at_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At Ms"
           }
         },
         "type": "object",
@@ -2400,11 +2439,71 @@
         ],
         "title": "LibraryHitOut"
       },
+      "LibraryProjectOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "meta": {
+            "type": "string",
+            "title": "Meta"
+          },
+          "poster_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Url"
+          },
+          "action_label": {
+            "type": "string",
+            "title": "Action Label"
+          },
+          "action_href": {
+            "type": "string",
+            "title": "Action Href"
+          },
+          "action_external": {
+            "type": "boolean",
+            "title": "Action External"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "published",
+              "draft",
+              "research"
+            ],
+            "title": "Category"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "meta",
+          "poster_url",
+          "action_label",
+          "action_href",
+          "action_external",
+          "category"
+        ],
+        "title": "LibraryProjectOut"
+      },
       "LibraryResponse": {
         "properties": {
           "projects": {
             "items": {
-              "$ref": "#/components/schemas/ProjectOut"
+              "$ref": "#/components/schemas/LibraryProjectOut"
             },
             "type": "array",
             "title": "Projects"
@@ -2901,6 +3000,17 @@
             ],
             "title": "Duration Ms"
           },
+          "poster_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Url"
+          },
           "ready_at": {
             "anyOf": [
               {
@@ -2955,17 +3065,6 @@
               }
             ],
             "title": "Video Url"
-          },
-          "poster_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Poster Url"
           },
           "srt_url": {
             "anyOf": [
@@ -3058,6 +3157,7 @@
           "detail",
           "error",
           "duration_ms",
+          "poster_url",
           "ready_at",
           "change_summary",
           "cause_quote",
@@ -3065,7 +3165,6 @@
           "title",
           "mental_object",
           "video_url",
-          "poster_url",
           "srt_url",
           "vtt_url",
           "script",
@@ -3155,6 +3254,17 @@
             ],
             "title": "Duration Ms"
           },
+          "poster_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Url"
+          },
           "ready_at": {
             "anyOf": [
               {
@@ -3205,6 +3315,7 @@
           "detail",
           "error",
           "duration_ms",
+          "poster_url",
           "ready_at",
           "change_summary",
           "cause_quote",

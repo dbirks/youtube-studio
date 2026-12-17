@@ -31,7 +31,7 @@ type MentalObject = { summary: string; mechanism: string; picture: string; maps_
 type Candidate = { id; project_id; title: string; idea: string; position: number; latest_ready_revision_id: string|null; revisions: RevisionSummary[] }
 type RevisionSummary = { id; candidate_id; number: number; parent_ids: string[]; branch: boolean;
   state: "queued"|"scripting"|"voicing"|"animating"|"rendering"|"checking"|"ready"|"failed"; progress: number|null; detail: string; error: string|null;
-  duration_ms: number|null; ready_at; change_summary: string; cause_quote: string|null; approved_at: string|null }
+  duration_ms: number|null; poster_url: string|null; ready_at; change_summary: string; cause_quote: string|null; approved_at: string|null }
 type Revision = RevisionSummary & { title: string; mental_object: MentalObject; video_url; poster_url; srt_url; vtt_url;
   script: { id: string; written: string; spoken: string; start_ms; end_ms; scene_id: string; claim_ids: string[] }[];
   scenes: { id: string; title: string; start_ms; end_ms; showing: string; simplifies: string }[];
@@ -54,6 +54,8 @@ type Setting = { section: string; data: object; secrets: Record<string, { config
 type GuidanceVersion = { id; version: number; teaching_guide: string; visual_guide: string; pronunciation_glossary: object; accepted_at: string }
 type GuidanceProposal = { id; project_id: string|null; kind: "teaching"|"visual"|"glossary"; title: string; reason: string; diff_text: string; proposed_content: object;
   evidence: { revision_id: string; at_ms: number; quote: string; label: string }[]; state: string; created_at; resolved_at }
+type LibraryProject = { id; title; meta: string; poster_url: string|null; action_label: string; action_href: string; action_external: boolean; category: "published"|"draft"|"research" }
+type LibraryHit = { kind: "research"|"voice_note"|"script"|"claim"; project_id; title; before; match; after; where: string; revision_id?; candidate_id?; at_ms?: number /* script only */ }
 type Guidance = { current: GuidanceVersion|null; versions: GuidanceVersion[]; proposals: GuidanceProposal[] }
 ```
 
@@ -72,7 +74,7 @@ type Guidance = { current: GuidanceVersion|null; versions: GuidanceVersion[]; pr
 | `POST /api/projects/{id}/more` `{ note }` | 202 `{ run_id }` |
 | `POST /api/cards/{id}/actions` `{ intent, args }` | Card; the server checks the intent against the card's kind and state, else 409 `stale_card` |
 | `POST /api/tasks/{id}/stop`, `/retry` | Task |
-| `GET /api/library?q=&filter=` | `{ projects, hits: { kind, project_id, title, before, match, after, where }[] }` |
+| `GET /api/library?q=&filter=` | `{ projects: LibraryProject[], hits: LibraryHit[] }`; filter: all, published, drafts, research, playlist, `playlist:<name>` |
 | `GET /api/media/{artifact_id}` | file with Range support; path always resolved from the database |
 | `GET/PUT /api/settings/{section}` | voices, models, proactive, limits, channel; secrets appear only as `{ configured: boolean }` |
 | `GET /api/guidance`, `POST /api/guidance/proposals/{id}/accept\|reject\|edit\|project_only` | versioned guidance |

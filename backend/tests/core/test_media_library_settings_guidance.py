@@ -121,16 +121,26 @@ async def test_library_fts_and_filters(core_client, db_session):
     res = (await core_client.get("/api/library?q=paged")).json()
     assert len(res["hits"]) >= 2
     assert any(h["kind"] == "research" and h["match"].lower() == "paged" for h in res["hits"])
-    assert any(h["kind"] == "transcript" and h["match"].lower() == "pages" for h in res["hits"])
+    assert any(h["kind"] == "voice_note" and h["match"].lower() == "pages" for h in res["hits"])
     for hit in res["hits"]:
         assert "before" in hit and "match" in hit and "after" in hit
         assert hit["match"] != ""
+
+    # Every card carries what the screen shows; a spoken line opens at its time.
+    cards = {p["title"]: p for p in (await core_client.get("/api/library")).json()["projects"]}
+    assert cards["Sample: KV cache growth"]["action_label"] == "Review"
+    assert "4 candidates" in cards["Sample: KV cache growth"]["meta"]
+    assert cards["Sample: What GQA actually shares"]["action_external"] is True
+    assert cards["Sample: Paged attention, drawn"]["category"] == "research"
+    script = (await core_client.get("/api/library?q=allocators")).json()["hits"]
+    spoken = [h for h in script if h["kind"] == "script"]
+    assert spoken and spoken[0]["at_ms"] == 12000 and spoken[0]["revision_id"]
 
     # Filter modes
     pub = (await core_client.get("/api/library?filter=published")).json()
     assert [p["title"] for p in pub["projects"]] == ["Sample: What GQA actually shares"]
 
-    res_only = (await core_client.get("/api/library?filter=research_only")).json()
+    res_only = (await core_client.get("/api/library?filter=research")).json()
     assert {p["title"] for p in res_only["projects"]} == {
         "Sample: Quantization",
         "Sample: Paged attention, drawn",
