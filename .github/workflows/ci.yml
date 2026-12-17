@@ -22,23 +22,20 @@ jobs:
     defaults:
       run:
         working-directory: backend
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_USER: studio
-          POSTGRES_PASSWORD: studio
-          POSTGRES_DB: studio_capture
-        ports:
-          # The tests and the app default to this local development port.
-          - 55440:5432
-        options: >-
-          --health-cmd "pg_isready -U studio -d studio_capture"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Not a job service: 55440 is in the range Linux uses for outgoing connections, and a
+      # service container fails the whole job when the port is taken at that moment.
+      - name: Start Postgres
+        run: |
+          sudo sysctl -w net.ipv4.ip_local_reserved_ports=55440
+          for try in 1 2 3 4 5 6; do
+            docker rm -f postgres >/dev/null 2>&1 || true
+            if docker run -d --name postgres -p 127.0.0.1:55440:5432 -e POSTGRES_USER=studio \
+              -e POSTGRES_PASSWORD=studio -e POSTGRES_DB=studio_capture postgres:18; then break; fi
+            sleep 10
+          done
+          timeout 90 sh -c 'until docker exec postgres pg_isready -h 127.0.0.1 -U studio -d studio_capture; do sleep 1; done'
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
@@ -67,23 +64,20 @@ jobs:
     defaults:
       run:
         working-directory: frontend
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_USER: studio
-          POSTGRES_PASSWORD: studio
-          POSTGRES_DB: studio_capture
-        ports:
-          # The tests and the app default to this local development port.
-          - 55440:5432
-        options: >-
-          --health-cmd "pg_isready -U studio -d studio_capture"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Not a job service: 55440 is in the range Linux uses for outgoing connections, and a
+      # service container fails the whole job when the port is taken at that moment.
+      - name: Start Postgres
+        run: |
+          sudo sysctl -w net.ipv4.ip_local_reserved_ports=55440
+          for try in 1 2 3 4 5 6; do
+            docker rm -f postgres >/dev/null 2>&1 || true
+            if docker run -d --name postgres -p 127.0.0.1:55440:5432 -e POSTGRES_USER=studio \
+              -e POSTGRES_PASSWORD=studio -e POSTGRES_DB=studio_capture postgres:18; then break; fi
+            sleep 10
+          done
+          timeout 90 sh -c 'until docker exec postgres pg_isready -h 127.0.0.1 -U studio -d studio_capture; do sleep 1; done'
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.23.0

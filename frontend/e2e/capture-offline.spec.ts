@@ -123,8 +123,7 @@ for (const viewport of [DESKTOP_VIEWPORT, PHONE_VIEWPORT]) {
     await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => undefined);
     await context.setOffline(true);
     await page.getByRole('button', { name: 'New voice note' }).first().click({ timeout: 5_000 });
-    const start = page.getByTestId('capture-start');
-    if (await start.isVisible({ timeout: 2_000 }).catch(() => false)) await start.click();
+    // One press is enough: recording starts by itself on the capture page.
     await elapsed(page, 3_000);
     await context.close();
   });
