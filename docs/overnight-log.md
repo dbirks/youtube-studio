@@ -78,3 +78,4 @@ Decisions made while building without David present, and what was observed. Newe
   visible while the words are spoken.
 - **Capture is not accepted yet.** Its 13 tests pass, but I showed four ways a note gets stuck (8 of 8 new tests fail): recorded with no connection, the same after closing the tab, full browser storage, and losing the connection on Home before
   tapping the mic. On a phone, old interrupted recordings also push Stop off the screen. DeepSeek is repairing this now.
+- **My mistake:** a 5 minute test limit I added after the hung core-api test also killed every live director run before it could finish. Lifted for live runs; the director was resumed at 23:49. The unfinished run did show real behaviour: one spoken note became two projects, with research tasks it invented itself.
