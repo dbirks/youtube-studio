@@ -20,3 +20,6 @@ out/
 .playwright-cli/
 test-results/
 playwright-report/
+# crash dumps can contain secrets
+core
+core.[0-9]*

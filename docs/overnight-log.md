@@ -34,3 +34,8 @@ Decisions made while building without David present, and what was observed. Newe
 - **YouTube API research merged (docs only, the API was never called).** The publisher must always send an explicit privacy value, must never schedule in the past,
   and must never re-upload by itself when the outcome is unknown.
 - **Frontend foundation merged:** 30 unit and 36 browser checks pass on rerun; shell compared by eye with the Home design at 1440x900 and 390x844. Screens are still stubs.
+- **Adversarial review of voice note storage (Hydrogen): 12 reproduced problems, 5 rated high.** Worst: low disk or a partly unreadable recording
+  could be shortened and still marked finished; a timeout on a long recording left it finished with no audio. Raw chunks were kept in those cases.
+  My own review missed these.
+- **Design change:** sending a note first freezes its chunks (`processing`), then joins them in a step that is retried until it works. Nothing is marked
+  finished without usable audio, and any shortened audio is reported (`audio_problem`). Being rebuilt by Hydrogen; capture item is not passing until it lands.

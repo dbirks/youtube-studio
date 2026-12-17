@@ -14,18 +14,21 @@ Not yet verified on a real phone or with a live ASR endpoint.
    recorder restart starts a new segment, because it starts a new container header. Bytes are concatenated only
    within a segment; segments are decoded separately and then joined.
 5. Audio is never silently dropped. No-speech and discarded captures keep their raw files until an explicit purge.
-6. Finalizing is idempotent and queues at most one transcription job. Overlapping finalize calls are safe, and the joined
-   audio always contains every chunk acknowledged before the state changed.
+6. Finalizing has two steps. Step one, in one short transaction: check completeness, freeze the chunk set, state becomes
+   `processing`. From then on no chunk is accepted. Step two joins the frozen chunks, decides speech, and moves to `finalized` or
+   `no_speech`, queueing at most one transcription job. Step two can always be repeated from the raw chunks: after a crash, timeout
+   or full disk the capture stays `processing` and is retried, at startup and with backoff. It never becomes `finalized` without usable
+   joined audio. Finalize waits up to 25 s for step two, then returns the capture still `processing`; the client polls.
 7. If chunks are permanently lost (for example the browser's storage was cleared), the owner can still send what exists:
    `accept_gaps: true` finalizes with the stored chunks. The client sends it only after telling the owner what is missing.
    The capture then reports `missing_seqs`, so the gap stays visible.
 
 ## Capture object
 
-{ "id": "uuid", "client_id": "uuid", "kind": "note" | "review", "state": "recording" | "finalized" | "no_speech" | "discarded",
+{ "id": "uuid", "client_id": "uuid", "kind": "note" | "review", "state": "recording" | "processing" | "finalized" | "no_speech" | "discarded",
   "mime_type": "audio/webm;codecs=opus", "device_label": "string|null", "started_at": "RFC3339", "last_activity_at": "RFC3339",
   "finalized_at": "RFC3339|null", "next_seq": 12, "saved_through_ms": 36000, "missing_seqs": [], "interrupted": false,
-  "transcription": null | "pending" }
+  "transcription": null | "pending", "audio_problem": null | { "code": "...", "message": "plain words" } }
 
 - `next_seq`: lowest seq not in the contiguous run; the client resumes uploading here.
 - `missing_seqs`: gaps below the highest stored seq.
@@ -53,6 +56,16 @@ Empty body: 422. Larger than `STUDIO_MAX_CHUNK_BYTES` (default 5 MiB): 413.
 A new chunk for a capture that is not `recording`: 409 `not_recording`; an identical duplicate still returns 200.
 
 Errors are always `{"error": {"code": "snake_case", "message": "plain words", ...details}}`.
+
+## Audio problems
+
+Nothing is shortened silently. The decoded length is compared with the stored chunk durations. If some audio cannot be decoded, or more than
+1 s is missing, everything that decodes is kept, `audio_problem` says so in plain words, and the capture counts as speech. If nothing can be
+decoded after the retries, the state is `finalized` with `audio_problem.code = "undecodable"`, no transcription job, and raw files kept.
+
+Chunks are ordered by `seq`. A new decode run starts when `segment` changes or a chunk begins with its own container header (EBML or
+MP4 `ftyp`). After a gap inside a WebM run, later chunks are recovered by prefixing the run's header, not dropped.
+Finalize with `last_seq` below the highest stored seq: 409 `more_audio_exists`.
 
 ## Context events
 
