@@ -1,0 +1,242 @@
+/**
+ * Phone review (handoff 14, canvas R2-phone-panel.dc.html): video at the top
+ * letterboxed on the grey, back button on the video area (the shell header
+ * is gone on this screen), scrubber with scene ticks and "Scene 2 of 4 ·
+ * name" plus timecode under it — nothing between the ticks and the scene
+ * row — swipe left/right between candidates, and a pull-up sheet with the
+ * same chips and the Now content plus the mic.
+ */
+
+import { type RefObject, type TouchEvent, useMemo, useRef } from 'react';
+import { Link } from 'react-router';
+import { formatTimecode, formatTimecodeRange, stripRenderFailedPrefix } from '../home/format';
+import { Scrubber } from './Scrubber';
+import { usePlayheadClock } from './usePlayheadClock';
+import { PANEL_SECTIONS, type ReviewModel } from './useReview';
+
+const SWIPE_THRESHOLD_PX = 50;
+
+export interface PhoneReviewProps {
+  model: ReviewModel;
+  videoRef: RefObject<HTMLVideoElement | null>;
+  onTimeChange: (timeMs: number, reason: 'frame' | 'seek') => void;
+  onPlayStateChange: (playing: boolean) => void;
+  onTogglePlay: () => void;
+  talking: boolean;
+  onTalkToggle: () => void;
+}
+
+export function PhoneReview({
+  model,
+  videoRef,
+  onTimeChange,
+  onPlayStateChange,
+  onTogglePlay,
+  talking,
+  onTalkToggle,
+}: PhoneReviewProps) {
+  const { revision, durationMs, timeMs, activeScene, activeLine } = model;
+  const startTouchX = useRef<number | null>(null);
+  const lastTouchX = useRef<number | null>(null);
+  const clockHandlers = useMemo(
+    () => ({ onTimeChange, onPlayStateChange }),
+    [onTimeChange, onPlayStateChange],
+  );
+  usePlayheadClock(videoRef, clockHandlers, revision?.state === 'ready', revision?.id ?? '');
+
+  const sceneIndex =
+    revision !== null && activeScene !== null
+      ? revision.scenes.findIndex((scene) => scene.id === activeScene.id)
+      : -1;
+
+  const handleTouchStart = (event: TouchEvent<HTMLDivElement>): void => {
+    const x = event.touches[0]?.clientX ?? event.changedTouches[0]?.clientX ?? null;
+    startTouchX.current = x;
+    lastTouchX.current = x;
+  };
+  const handleTouchMove = (event: TouchEvent<HTMLDivElement>): void => {
+    lastTouchX.current = event.touches[0]?.clientX ?? lastTouchX.current;
+  };
+  const handleTouchEnd = (event: TouchEvent<HTMLDivElement>): void => {
+    const start = startTouchX.current;
+    startTouchX.current = null;
+    lastTouchX.current = null;
+    if (start === null) return;
+    const endX = event.changedTouches[0]?.clientX ?? lastTouchX.current ?? start;
+    const dx = endX - start;
+    if (dx <= -SWIPE_THRESHOLD_PX) model.selectNeighbor(1);
+    if (dx >= SWIPE_THRESHOLD_PX) model.selectNeighbor(-1);
+  };
+
+  const seekTo = (ms: number): void => {
+    const clamped = Math.min(Math.max(0, ms), Math.max(0, durationMs));
+    const video = videoRef.current;
+    if (video !== null) video.currentTime = clamped / 1000;
+    onTimeChange(clamped, 'seek');
+  };
+
+  if (revision === null) {
+    return (
+      <div className="phone-review" data-testid="phone-review" data-candidate="">
+        <Link to="/" className="phone-review__back" aria-label="Back">
+          ←
+        </Link>
+        <p className="muted phone-review__empty">Nothing to review yet.</p>
+      </div>
+    );
+  }
+
+  const playable = revision.state === 'ready';
+
+  return (
+    <div
+      className="phone-review"
+      data-testid="phone-review"
+      data-candidate={model.candidate?.id ?? ''}
+      data-revision-state={revision.state}
+    >
+      <div
+        className="phone-review__stage-wrap"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+      >
+        <Link to="/" className="phone-review__back" aria-label="Back">
+          ←
+        </Link>
+        {playable ? (
+          <div className="phone-review__video-box">
+            {/* biome-ignore lint/a11y/useMediaCaption: captions are drawn into the MP4 (contract rule); no second caption layer on the player. */}
+            <video
+              ref={videoRef}
+              src={revision.video_url}
+              poster={revision.poster_url === '' ? undefined : revision.poster_url}
+              playsInline
+              preload="metadata"
+              data-testid="video"
+              onClick={onTogglePlay}
+            />
+          </div>
+        ) : (
+          <div className="phone-review__video-box phone-review__video-box--static">
+            {revision.state === 'failed' ? (
+              <span className="phone-review__static-fail">
+                <span className="phone-review__static-title">Render failed</span>
+                <span className="phone-review__static-reason">
+                  {stripRenderFailedPrefix(revision.error)}
+                </span>
+              </span>
+            ) : (
+              <span className="mono">
+                {revision.progress !== null
+                  ? `${Math.round(revision.progress * 100)}%`
+                  : revision.state === 'queued'
+                    ? 'queued'
+                    : revision.state}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Only the parts that exist: no scrubber, ticks or scene times for a
+          video that does not exist (visual review 7). */}
+      {playable ? (
+        <div className="phone-review__controls">
+          <Scrubber
+            timeMs={timeMs}
+            durationMs={durationMs}
+            onSeek={seekTo}
+            ariaLabel="Video position"
+            ticks={revision.scenes.map((scene) => ({ ms: scene.start_ms }))}
+            className="phone-review__scrubber"
+          />
+          <div className="phone-review__scene-row">
+            <span className="phone-review__scene" data-testid="phone-scene-label">
+              {sceneIndex >= 0
+                ? `Scene ${sceneIndex + 1} of ${revision.scenes.length} · ${activeScene?.title ?? ''}`
+                : 'No scene yet'}
+            </span>
+            <span className="phone-review__time mono" data-testid="phone-timecode">
+              {formatTimecodeRange(timeMs, durationMs)}
+            </span>
+          </div>
+        </div>
+      ) : (
+        <div className="phone-review__controls phone-review__controls--static">
+          <span className="phone-review__state mono" data-testid="phone-revision-state">
+            rev {revision.number} ·{' '}
+            {revision.state === 'failed'
+              ? 'failed'
+              : revision.progress !== null
+                ? `${revision.state} ${Math.round(revision.progress * 100)}%`
+                : revision.state}
+          </span>
+        </div>
+      )}
+
+      <section className={`phone-sheet${model.sheetExpanded ? '' : ' phone-sheet--collapsed'}`}>
+        <button
+          type="button"
+          className="phone-sheet__handle"
+          aria-expanded={model.sheetExpanded}
+          aria-label={model.sheetExpanded ? 'Collapse sheet' : 'Pull up sheet'}
+          onClick={() => model.setSheetExpanded(!model.sheetExpanded)}
+        />
+        <div className="phone-sheet__chips">
+          {PANEL_SECTIONS.map((section) => (
+            <button
+              key={section.id}
+              type="button"
+              className={`panel-chip${model.panelSection === section.id ? ' panel-chip--active' : ''}`}
+              onClick={() => model.setPanelSection(section.id)}
+            >
+              {section.label}
+            </button>
+          ))}
+        </div>
+        {model.sheetExpanded ? (
+          <div className="phone-sheet__body">
+            <div className="panel-block">
+              <span className="section-label">SAYING</span>
+              <p className="phone-sheet__saying">
+                {activeLine !== null ? `“${activeLine.spoken}”` : '—'}
+              </p>
+            </div>
+            {activeScene !== null ? (
+              <div className="panel-block">
+                <span className="section-label">WHERE THE PICTURE SIMPLIFIES</span>
+                <p className="phone-sheet__simplifies text-2">{activeScene.simplifies}</p>
+              </div>
+            ) : null}
+            <div className="phone-sheet__mic-row">
+              <span className="muted" data-testid="phone-pin-note">
+                Remarks pin to {formatTimecode(timeMs)} and this panel
+              </span>
+              <button
+                type="button"
+                className={`mic${talking ? ' mic--recording' : ''}`}
+                aria-label={talking ? 'Stop the review session' : 'Talk about this'}
+                onClick={onTalkToggle}
+              >
+                <svg
+                  width="22"
+                  height="22"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="var(--on-record)"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
+                  <rect x="9" y="3" width="6" height="11" rx="3" />
+                  <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </section>
+    </div>
+  );
+}

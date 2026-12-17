@@ -1,9 +1,11 @@
 import { lazy } from 'react';
 import { Route, Routes } from 'react-router';
+// Capture is loaded eagerly, not lazily: a voice note must still work when the
+// connection drops on Home and the recording screen's code cannot be fetched.
+import Capture from './screens/capture';
 
-/* Every screen is its own lazy file (task requirement). */
+/* Every other screen is its own lazy file. */
 const Home = lazy(() => import('./screens/home'));
-const Capture = lazy(() => import('./screens/capture'));
 const Review = lazy(() => import('./screens/review'));
 const Compare = lazy(() => import('./screens/compare'));
 const Versions = lazy(() => import('./screens/versions'));

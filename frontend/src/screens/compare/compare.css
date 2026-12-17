@@ -1,0 +1,255 @@
+/* Compare screen. Sizes and colours from design/handoff/canvas/
+   R2-compare.dc.html; all colours via tokens. */
+
+.compare {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.compare__state-text {
+  max-width: 480px;
+}
+
+/* Title row */
+.compare__title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.compare__sync-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.compare__spacer {
+  flex: 1;
+}
+
+/* Two video columns + side column (canvas: 32px gaps, 270px columns) */
+.compare__row {
+  display: flex;
+  gap: 32px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.compare__column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 270px;
+  max-width: 100%;
+}
+.compare__picker-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.compare__picker,
+.compare__combine-select {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  width: 100%;
+}
+.compare__video-frame {
+  width: 270px;
+  max-width: 100%;
+  height: 480px;
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.compare__video-frame video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  cursor: pointer;
+}
+.compare__video-loading {
+  font-size: 13px;
+}
+.compare__sound {
+  align-self: flex-start;
+}
+.compare__mental {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+/* Side column: combine card + working row */
+.compare__side {
+  flex: 1;
+  min-width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 22px;
+}
+.compare__combine {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+.compare__combine-text {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.compare__combine .compare__picker-label {
+  width: 100%;
+}
+/* The combine action spans the card, as on the canvas (R2-compare.dc.html). */
+.compare__combine .btn {
+  width: 100%;
+}
+.compare__combine-select {
+  background: var(--bg);
+}
+.compare__combine-error {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 13px;
+  color: var(--needs-you);
+}
+.compare__working {
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.compare__working-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.compare__working-title {
+  font-weight: 600;
+}
+.compare__working-state {
+  color: var(--running);
+  font-size: 13px;
+}
+.compare__working-note {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* Transport: shared scrubber + timecode + scene line */
+.compare__transport {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.compare__scrubber {
+  flex: 1;
+  min-width: 200px;
+  accent-color: var(--text);
+  height: 24px;
+}
+.compare__timecode {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.compare__scene {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Feedback dock (canvas: chips pinned to both revisions) */
+.compare__dock {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 0 18px;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.compare__dock-chip {
+  background: var(--raised);
+  color: var(--text-2);
+  font-size: 12px;
+  padding: 3px 8px;
+}
+.compare__dock-note {
+  font-size: 13px;
+}
+.compare__dock-note a {
+  color: var(--info);
+  text-decoration: underline;
+}
+
+/* Phone: one column, no horizontal scroll, 44px targets */
+@media (max-width: 699px) {
+  .compare__row {
+    flex-direction: column;
+    gap: 24px;
+  }
+  .compare__column {
+    width: 100%;
+    align-items: center;
+  }
+  .compare__picker-label {
+    width: 100%;
+    max-width: 340px;
+  }
+  .compare__picker,
+  .compare__combine-select {
+    height: 44px;
+  }
+  .compare__video-frame {
+    width: 270px;
+  }
+  .compare__sound {
+    align-self: center;
+    min-height: 44px;
+    padding: 0 20px;
+  }
+  .compare__mental {
+    text-align: center;
+  }
+  .compare__side {
+    padding-top: 0;
+    width: 100%;
+  }
+  .compare__toggle-btn,
+  .compare__title-row .btn {
+    min-height: 44px;
+  }
+  .compare__scrubber {
+    height: 44px;
+  }
+  .compare__dock {
+    gap: 10px;
+  }
+  .compare__dock-chip {
+    min-height: 44px;
+    border-radius: var(--radius-control);
+  }
+}
+
+/* No right panel slot on this screen (the design keeps everything in main). */
+body[data-screen="compare"] .shell-panel {
+  display: none;
+}

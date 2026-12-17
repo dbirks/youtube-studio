@@ -270,3 +270,32 @@ button.chip:hover {
   flex-direction: column;
   gap: 12px;
 }
+
+/* Poster (ui/Poster.tsx): the one quiet striped placeholder for a missing
+   or failed thumbnail image, shared by Home, Review, Versions, Compare and
+   Library thumbs. Screens size the wrapper; the poster fills it. */
+.poster {
+  display: block;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--raised);
+}
+.poster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.poster__placeholder {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    45deg,
+    var(--raised),
+    var(--raised) 6px,
+    var(--line) 6px,
+    var(--line) 7px
+  );
+}

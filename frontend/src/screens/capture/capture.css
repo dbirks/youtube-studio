@@ -1,0 +1,378 @@
+/*
+ * Capture screen (handoff 11–13, canvas A-capture / R2-phone-silence /
+ * R2-phone-recover). Phone: full-width column inside the shell. Desktop:
+ * centred column, max 560px. All colours come from tokens.css.
+ */
+
+body[data-screen="capture"] .shell-panel {
+  display: none;
+}
+
+body[data-screen="capture"] .shell-main {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 56px);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.capture {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 18px;
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+  max-width: 560px;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
+.capture__head,
+.capture__timer-block,
+.capture__waveform,
+.capture__level-text,
+.capture__stack,
+.capture__controls,
+.capture__offers,
+.capture__result,
+.capture__hero {
+  flex: none;
+}
+
+/* Header row: NEW NOTE + device / state */
+.capture__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.capture__kind {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text);
+}
+
+.capture__device {
+  font-size: 13px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  font-family: inherit;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+select.capture__device {
+  min-height: 44px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text-2);
+  padding: 0 10px;
+  text-overflow: ellipsis;
+}
+
+/* Timer block */
+.capture__timer-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.capture__timer {
+  font-family: var(--font-mono);
+  font-size: 56px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  line-height: 1.1;
+}
+
+.capture__timer--grey {
+  color: var(--muted);
+}
+
+.capture__saved {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.capture__saved svg {
+  color: var(--ok);
+  flex: none;
+}
+
+/* Waveform */
+.capture__waveform {
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.capture__bar {
+  width: 4px;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+
+/* Flat (idle) bars drawn as one repeating-gradient strip: same 4px bars
+   with 3px gaps, without per-index DOM nodes. */
+.capture__waveform-pad {
+  height: 4px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(90deg, var(--line-strong) 0 4px, transparent 4px 7px);
+}
+
+.capture__bar[data-recent="true"] {
+  background: var(--record);
+}
+
+.capture__level-text {
+  margin: 0;
+  text-align: center;
+  font-size: 14px;
+  color: var(--muted);
+  min-height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Transcript card: never a faked transcript */
+.capture__transcript {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.capture__transcript p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.capture__transcript-note {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* Banners and offers stack under the timer */
+.capture__stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.capture__footnote {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  text-align: center;
+  margin: 0;
+}
+
+/* Controls row */
+.capture__controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 4px;
+  gap: 8px;
+}
+
+.capture__discard {
+  min-width: 88px;
+  min-height: 48px;
+  border: 0;
+  background: transparent;
+  font-size: 15px;
+  font-family: inherit;
+  color: var(--text-2);
+  border-radius: var(--radius-control);
+}
+
+.capture__pause {
+  min-width: 88px;
+  min-height: 48px;
+  border-radius: 24px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  font-size: 15px;
+  font-family: inherit;
+  color: var(--text);
+}
+
+.capture__stop {
+  width: 80px;
+  height: 80px;
+  border-radius: 40px;
+  border: 0;
+  background: var(--record);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 0;
+}
+
+.capture__stop-square {
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  background: var(--on-record);
+}
+
+.capture__stop:disabled {
+  opacity: 0.6;
+}
+
+/* Idle hero */
+.capture__hero {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  text-align: center;
+}
+
+.capture__hero p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+/* Sent / nothing-heard / error cards centre in the column */
+.capture__result {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  text-align: center;
+}
+
+.capture__result h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.capture__result .card {
+  width: 100%;
+  text-align: left;
+}
+
+.capture__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* Recovery offers: when idle the newest is a compact row, the rest behind
+   a summary. While recording no offers are shown (screen 11). */
+.capture__offers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+}
+
+.capture__offer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.capture__offer p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.capture__offer-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+.capture__offer .btn {
+  height: 44px;
+  padding: 0 12px;
+}
+
+.capture__more-offers {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.capture__more-offers > summary {
+  cursor: pointer;
+  padding: 2px 0;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+
+.capture__more-offers:not([open]) > .capture__offers-list {
+  display: none;
+}
+
+.capture__offers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.capture__server-status {
+  width: 100%;
+  text-align: left;
+}
+
+@media (max-width: 699px) {
+  .capture {
+    gap: 16px;
+  }
+
+  .capture__timer {
+    font-size: 48px;
+  }
+}

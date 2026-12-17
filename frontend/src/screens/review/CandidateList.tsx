@@ -1,0 +1,129 @@
+/**
+ * Candidate list beside the stage (handoff 02): thumbnail, name, length and
+ * state; rendering ones dashed with %; ← → switches. Failed rows keep the
+ * reason and offer Retry.
+ */
+
+import { useRevisionRetry } from '../../api/queries';
+import type { Candidate, RevisionSummary } from '../../api/types';
+import { Poster } from '../../ui';
+import { formatTimecode } from '../home/format';
+
+export interface CandidateListProps {
+  candidates: Candidate[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+}
+
+function latestReady(candidate: Candidate): RevisionSummary | null {
+  if (candidate.latest_ready_revision_id === null) return null;
+  return candidate.revisions.find((r) => r.id === candidate.latest_ready_revision_id) ?? null;
+}
+
+function newestRevision(candidate: Candidate): RevisionSummary | null {
+  return [...candidate.revisions].sort((a, b) => b.number - a.number)[0] ?? null;
+}
+
+function CandidateRetry({ revision }: { revision: RevisionSummary }) {
+  const retry = useRevisionRetry();
+  return (
+    <button
+      type="button"
+      className="candidate__retry"
+      disabled={retry.isPending}
+      onClick={() => retry.mutate(revision.id)}
+    >
+      {retry.isPending ? 'Retrying…' : 'Retry'}
+    </button>
+  );
+}
+
+/**
+ * Candidate thumbnail: the ready revision's poster_url (contract: the
+ * summary carries it, so no whole-revision fetch for an image); the quiet
+ * striped placeholder only when the poster is missing (visual review 10).
+ */
+function CandidateThumb({ revision }: { revision: RevisionSummary }) {
+  return (
+    <span className="candidate__thumb" aria-hidden="true">
+      <Poster src={revision.poster_url} alt="" />
+    </span>
+  );
+}
+
+export function CandidateList({ candidates, selectedId, onSelect }: CandidateListProps) {
+  return (
+    <div className="candidates" data-testid="candidate-list">
+      <span className="section-label">CANDIDATES · ← →</span>
+      {candidates.map((candidate) => {
+        const ready = latestReady(candidate);
+        const selected = candidate.id === selectedId;
+        if (ready !== null) {
+          return (
+            <button
+              key={candidate.id}
+              type="button"
+              className={`candidate${selected ? ' candidate--selected' : ''}`}
+              aria-pressed={selected}
+              data-testid="candidate-row"
+              onClick={() => onSelect(candidate.id)}
+            >
+              <CandidateThumb revision={ready} />
+              <span className="candidate__copy">
+                <span className={`candidate__name${selected ? ' candidate__name--selected' : ''}`}>
+                  {candidate.title}
+                </span>
+                <span className="candidate__meta mono">
+                  {formatTimecode(ready.duration_ms ?? 0)}
+                  {selected ? ' · watching' : ''}
+                </span>
+              </span>
+            </button>
+          );
+        }
+        const newest = newestRevision(candidate);
+        const failed = newest?.state === 'failed';
+        const percent =
+          newest?.progress !== null && newest?.progress !== undefined
+            ? Math.round(newest.progress * 100)
+            : null;
+        return (
+          <div
+            key={candidate.id}
+            className={`candidate candidate--static${failed ? ' candidate--failed' : ''}${
+              selected ? ' candidate--selected' : ''
+            }`}
+            data-testid="candidate-row"
+          >
+            <button
+              type="button"
+              className="candidate__select"
+              aria-pressed={selected}
+              onClick={() => onSelect(candidate.id)}
+            >
+              <span
+                className={`candidate__thumb candidate__thumb--${failed ? 'failed' : 'rendering'} mono`}
+              >
+                {failed ? '✕' : percent === null ? '…' : `${percent}%`}
+              </span>
+              <span className="candidate__copy">
+                <span className="candidate__name">{candidate.title}</span>
+                {failed ? (
+                  <span className="candidate__meta candidate__meta--failed">
+                    {newest?.error ?? 'render failed'}
+                  </span>
+                ) : (
+                  <span className="candidate__meta mono">
+                    {newest?.state ?? 'queued'}
+                    {percent !== null ? ` · ${percent}%` : ''}
+                  </span>
+                )}
+              </span>
+            </button>
+            {failed && newest !== null ? <CandidateRetry revision={newest} /> : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

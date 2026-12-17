@@ -1,0 +1,150 @@
+/* Publish screen. Sizes and colours from design/handoff/canvas/
+   R2-publish.dc.html; all colours via tokens. */
+
+.publish {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.publish h1 {
+  font-size: 22px;
+  font-weight: 600;
+  margin: 0;
+}
+.publish__state-text {
+  max-width: 480px;
+}
+
+/* Info strip (test mode): raised surface, info-coloured text. */
+.publish__test-mode {
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--info);
+  border-radius: var(--radius-control);
+  padding: 10px 14px;
+  font-size: 14px;
+}
+
+.publish__earlier {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+/* Three columns: preview 270px, fields flexible, approval 300px (canvas). */
+.publish__grid {
+  display: flex;
+  gap: 28px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+/* Left column: preview + checks */
+.publish__preview-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: none;
+  width: 270px;
+}
+.publish__frame {
+  width: 270px;
+  height: 480px;
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+}
+.publish__frame video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.publish__preview-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.publish__checks {
+  display: flex;
+  flex-direction: column;
+}
+.publish__check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 8px 0;
+}
+.publish__check-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  flex: none;
+  margin-top: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+}
+.publish__check-dot--pass {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.publish__check-dot--warn {
+  background: var(--warn-bg);
+  color: var(--assumed);
+}
+.publish__check-dot--fail {
+  background: var(--record);
+  color: var(--on-record);
+}
+.publish__check-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+  min-width: 0;
+}
+.publish__check-detail {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* Phone: one column, no horizontal scroll, 44px touch targets */
+@media (max-width: 699px) {
+  .publish__grid {
+    flex-direction: column;
+    gap: 20px;
+  }
+  .publish__preview-col,
+  .publish__fields-col,
+  .publish__approval {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+  .publish__frame {
+    width: 100%;
+    max-width: 270px;
+    height: 480px;
+  }
+  .publish__visibility-option {
+    height: 44px;
+    padding: 0 16px;
+  }
+  .publish__playlist-chip {
+    height: 44px;
+    padding: 0 16px;
+  }
+  .publish__btn,
+  .publish .btn {
+    min-height: 44px;
+  }
+}
+
+/* No right panel slot on this screen (the design keeps everything in main). */
+body[data-screen="publish"] .shell-panel {
+  display: none;
+}

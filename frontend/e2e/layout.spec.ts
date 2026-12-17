@@ -1,10 +1,12 @@
 import { expect, test } from '@playwright/test';
 import { DESKTOP_VIEWPORT, PHONE_VIEWPORT } from './constants';
+import { mockApi } from './fixtures';
 
 /**
  * Layout assertions taken from the handoff text and canvas files
- * (ANav.dc.html, R2-home.dc.html) via getComputedStyle / getBoundingClientRect,
- * plus full-viewport screenshots of / at both sizes into out/.
+ * (ANav.dc.html, R2-home.dc.html, R2-phone-home.dc.html) via
+ * getComputedStyle / getBoundingClientRect, plus full-viewport screenshots
+ * of / at both sizes into out/. All pages run against the mock API.
  */
 
 const RGB_BG = 'rgb(14, 15, 18)'; // --bg
@@ -15,8 +17,11 @@ test.describe('desktop layout', () => {
   test.use({ viewport: DESKTOP_VIEWPORT });
 
   test('home geometry, colours, fonts, focus ring', async ({ page }) => {
+    await mockApi(page, { state: 'ready' });
     await page.goto('/');
     await page.evaluate(() => document.fonts.ready);
+    // A built page shows its real heading, not a placeholder (visual review 13).
+    await expect(page.getByText('READY FOR YOU')).toBeVisible();
 
     // Header is 56px.
     const header = page.getByTestId('shell-header');
@@ -81,6 +86,7 @@ test.describe('desktop layout', () => {
   });
 
   test('screenshot of / at 1440x900', async ({ page }) => {
+    await mockApi(page, { state: 'ready' });
     await page.goto('/');
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: 'out/home-1440x900.png' });
@@ -91,15 +97,65 @@ test.describe('phone layout', () => {
   test.use({ viewport: PHONE_VIEWPORT });
 
   test('side menu is hidden and there is no horizontal scroll', async ({ page }) => {
+    await mockApi(page, { state: 'ready' });
     await page.goto('/');
     await expect(page.getByTestId('shell-side')).toBeHidden();
+    // Phone Home header: only STUDIO and "N running", 16px sides
+    // (canvas R2-phone-home.dc.html, visual review 3).
+    await expect(page.getByTestId('phone-running')).toHaveText('2 running');
+    await expect(page.getByLabel('Breadcrumb')).toHaveCount(0);
+    const header = page.getByTestId('shell-header');
+    const headerBox = await header.boundingBox();
+    const wordmark = await header.getByText('STUDIO').boundingBox();
+    const running = await page.getByTestId('phone-running').boundingBox();
+    expect(headerBox).not.toBeNull();
+    expect(wordmark).not.toBeNull();
+    expect(running).not.toBeNull();
+    expect(Math.round(wordmark?.x ?? 0)).toBe(16);
+    expect(
+      Math.round(
+        (headerBox?.x ?? 0) + (headerBox?.width ?? 0) - (running?.x ?? 0) - (running?.width ?? 0),
+      ),
+    ).toBe(16);
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow).toBeLessThanOrEqual(1);
   });
 
+  test('phone project header: back arrow to the parent and the page name only', async ({
+    page,
+  }) => {
+    await mockApi(page, { state: 'ready' });
+    await page.goto('/projects/p1/compare');
+    // No breadcrumb chain on the phone (it shrank to "S… › V"): a back arrow
+    // to the parent (the project's Review) and the current page name.
+    await expect(page.getByLabel('Breadcrumb')).toHaveCount(0);
+    const back = page.getByTestId('header-back');
+    await expect(back).toBeVisible();
+    await expect(back).toHaveAttribute('href', '/projects/p1/review');
+    const backBox = await back.boundingBox();
+    expect(backBox?.height ?? 0).toBeGreaterThanOrEqual(40);
+    await expect(page.locator('.shell-header__phone-current')).toHaveText('Compare');
+    // The running pill stays clear of the page name.
+    const pill = page.getByTestId('running-pill');
+    await expect(pill).toBeVisible();
+    const currentBox = await page.locator('.shell-header__phone-current').boundingBox();
+    const pillBox = await pill.boundingBox();
+    expect(currentBox).not.toBeNull();
+    expect(pillBox).not.toBeNull();
+    expect((currentBox?.x ?? 0) + (currentBox?.width ?? 0)).toBeLessThanOrEqual(pillBox?.x ?? 0);
+    // Back goes to the project's Review.
+    await back.click();
+    await expect(page).toHaveURL('/projects/p1/review');
+    const pageOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(pageOverflow).toBeLessThanOrEqual(1);
+  });
+
   test('screenshot of / at 390x844', async ({ page }) => {
+    await mockApi(page, { state: 'ready' });
     await page.goto('/');
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: 'out/home-390x844.png' });
@@ -108,6 +164,7 @@ test.describe('phone layout', () => {
 
 test.describe('breakpoints', () => {
   test('panel drops under content below 1000px', async ({ page }) => {
+    await mockApi(page, { state: 'ready' });
     await page.setViewportSize({ width: 900, height: 900 });
     await page.goto('/');
     const panel = page.getByTestId('shell-panel');

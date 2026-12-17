@@ -1,0 +1,164 @@
+/* Approval card and working-row styles (canvas R2-publish.dc.html aside);
+   all colours via tokens. Imported by ApprovalCard.tsx. */
+
+/* Right column: approval card (canvas aside) */
+.publish__approval {
+  flex: 0 0 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-sizing: border-box;
+}
+.publish__approval-text {
+  font-size: 15px;
+  line-height: 1.5;
+}
+.publish__approval-note {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.publish__approval-cleared {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--assumed);
+}
+.publish__approve {
+  height: 48px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.publish__download-link {
+  font-size: 13px;
+  color: var(--text-2);
+  text-decoration: underline;
+}
+.publish__problems {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--needs-you);
+}
+.publish__save-row-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.publish__save-status {
+  font-size: 12px;
+  color: var(--muted);
+}
+.publish__save-status[data-status="error"] {
+  color: var(--needs-you);
+}
+.publish__confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid var(--warn-border);
+  background: var(--warn-bg);
+  border-radius: var(--radius-control);
+  padding: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--warn-body);
+}
+.publish__confirm-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Working row (after approval) */
+.publish__operation {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.publish__operation-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.publish__operation-state {
+  font-size: 14px;
+  font-weight: 600;
+}
+.publish__operation-progress {
+  width: 100%;
+}
+.publish__steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.publish__step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.publish__step--done {
+  color: var(--text-2);
+}
+.publish__step--running {
+  color: var(--text);
+}
+.publish__step--failed {
+  color: var(--needs-you);
+}
+.publish__step-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+}
+.publish__step-dot--done {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.publish__step-dot--running {
+  background: transparent;
+  color: var(--running);
+}
+.publish__step-dot--pending {
+  border: 1px solid var(--line-strong);
+  background: transparent;
+}
+.publish__step-dot--failed {
+  background: var(--warn-bg);
+  color: var(--assumed);
+}
+.publish__operation-explain {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--warn-body);
+}
+.publish__operation-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.publish__youtube-link {
+  font-size: 14px;
+  color: var(--info);
+  text-decoration: underline;
+}

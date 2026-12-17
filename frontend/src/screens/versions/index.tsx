@@ -1,5 +1,387 @@
-import { ScreenPlaceholder } from '../Placeholder';
+/**
+ * Versions screen (handoff 04, canvas R2-versions.dc.html).
+ *
+ * One candidate's revisions, newest first: what changed, the remark that
+ * caused it (quoted), branches indented. The selected revision gets a
+ * preview with "Restore as rev N" and "Branch from here" (both POST
+ * /restore; nothing is overwritten) and "Compare with …" (opens Compare
+ * with both chosen via query parameters). Failed and unfinished revisions
+ * are listed but have no preview or restore.
+ */
+
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router';
+import { ApiError } from '../../api/client';
+import { useProject, useRevision } from '../../api/queries';
+import type { Candidate, RevisionSummary } from '../../api/types';
+import { Button, Poster, SectionLabel } from '../../ui';
+import { formatRevisionDate, isRevisionRunning, revisionStatus } from './format';
+import { useRestoreRevision } from './queries';
+import './versions.css';
+
+/** Marks the active screen so this stylesheet can adapt the shell panel. */
+function useBodyScreen(name: string): void {
+  useEffect(() => {
+    document.body.dataset.screen = name;
+    return () => {
+      delete document.body.dataset.screen;
+    };
+  }, [name]);
+}
+
+function isEndpointDown(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.code === 'network_error' || error.status === 0 || error.status >= 500)
+  );
+}
+
+/** Newest first: number descending, then ready time descending. */
+function sortNewestFirst(revisions: RevisionSummary[]): RevisionSummary[] {
+  return [...revisions].sort((a, b) => {
+    if (b.number !== a.number) return b.number - a.number;
+    const at = a.ready_at ?? '';
+    const bt = b.ready_at ?? '';
+    return bt.localeCompare(at);
+  });
+}
+
+/** "rev 3", "rev 2a", "rev 2b": branches get a letter inside their number. */
+function revisionLabels(revisions: RevisionSummary[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  const byNumber = new Map<number, RevisionSummary[]>();
+  for (const revision of revisions) {
+    const group = byNumber.get(revision.number) ?? [];
+    group.push(revision);
+    byNumber.set(revision.number, group);
+  }
+  for (const [number, group] of byNumber) {
+    const ascending = [...group].sort((a, b) => (a.ready_at ?? '').localeCompare(b.ready_at ?? ''));
+    let branchIndex = 0;
+    for (const revision of ascending) {
+      if (revision.branch) {
+        labels.set(revision.id, `rev ${String(number)}${String.fromCharCode(97 + branchIndex)}`);
+        branchIndex += 1;
+      } else {
+        labels.set(revision.id, `rev ${String(number)}`);
+      }
+    }
+  }
+  return labels;
+}
+
+function pickDefaultCandidate(candidates: Candidate[]): Candidate | null {
+  if (candidates.length === 0) return null;
+  return (
+    [...candidates].sort((a, b) => {
+      if (b.revisions.length !== a.revisions.length) return b.revisions.length - a.revisions.length;
+      return a.position - b.position;
+    })[0] ?? null
+  );
+}
 
 export default function VersionsScreen() {
-  return <ScreenPlaceholder title="Versions" />;
+  useBodyScreen('versions');
+  const { projectId = '' } = useParams();
+  const projectQuery = useProject(projectId);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [actionNote, setActionNote] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const candidates = projectQuery.data?.candidates ?? [];
+  const candidateParam = searchParams.get('candidate');
+  const candidate =
+    candidates.find((item) => item.id === candidateParam) ?? pickDefaultCandidate(candidates);
+
+  const revisions = useMemo(
+    () => (candidate === null ? [] : sortNewestFirst(candidate.revisions)),
+    [candidate],
+  );
+  const labels = useMemo(() => revisionLabels(revisions), [revisions]);
+  const latestReadyId =
+    candidate?.latest_ready_revision_id ??
+    revisions.find((revision) => revision.state === 'ready')?.id ??
+    null;
+  const selected =
+    revisions.find((revision) => revision.id === selectedId) ??
+    revisions.find((revision) => revision.id === latestReadyId) ??
+    revisions[0] ??
+    null;
+  const selectedRevision = useRevision(selected?.id ?? null);
+  const restore = useRestoreRevision(projectId);
+
+  if (projectQuery.isPending) {
+    return (
+      <div className="versions" data-testid="versions-loading">
+        <p className="muted">Loading…</p>
+      </div>
+    );
+  }
+  if (projectQuery.isError) {
+    const down = isEndpointDown(projectQuery.error);
+    return (
+      <div className="versions" data-testid={down ? 'versions-down' : 'versions-error'}>
+        <h1>Versions</h1>
+        <p className="muted versions__state-text">
+          {down
+            ? "Can't reach the studio server. Revisions are safe on the server; this page loads again when it is back."
+            : 'This page failed to load. Try again.'}
+        </p>
+        <Button onClick={() => void projectQuery.refetch()}>Retry</Button>
+      </div>
+    );
+  }
+
+  const nextNumber =
+    revisions.length === 0 ? 1 : Math.max(...revisions.map((revision) => revision.number)) + 1;
+  const readyOtherThan = (list: RevisionSummary[]): RevisionSummary | null =>
+    [...list]
+      .filter((revision) => revision.state === 'ready' && revision.id !== selected?.id)
+      .sort((a, b) => (b.ready_at ?? '').localeCompare(a.ready_at ?? ''))[0] ?? null;
+  const compareTarget =
+    selected === null
+      ? null
+      : (readyOtherThan(candidate?.revisions ?? []) ??
+        readyOtherThan(candidates.flatMap((item) => item.revisions)));
+
+  const selectCandidate = (id: string): void => {
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.set('candidate', id);
+        return next;
+      },
+      { replace: true },
+    );
+    setSelectedId(null);
+    setActionNote(null);
+  };
+
+  const runRestore = (as: 'revision' | 'branch'): void => {
+    if (selected === null) return;
+    setActionError(null);
+    restore.mutate(
+      { revisionId: selected.id, as },
+      {
+        onSuccess: (summary) => {
+          setActionNote(
+            as === 'revision'
+              ? `Restored as rev ${String(summary.number)}. Nothing was overwritten.`
+              : `Branched from ${labels.get(selected.id) ?? `rev ${String(selected.number)}`}. Nothing was overwritten.`,
+          );
+        },
+        onError: () => setActionError('The request failed. Nothing was changed; try again.'),
+      },
+    );
+  };
+
+  const selectedReady = selected !== null && selected.state === 'ready';
+  const approvalNote =
+    selected !== null && selected.approved_at !== null
+      ? `${labels.get(selected.id) ?? `rev ${String(selected.number)}`}'s approval covers its exact render only. Publishing another revision needs its own approval.`
+      : 'Every revision needs its own approval before publishing.';
+
+  return (
+    <div className="versions" data-testid="versions">
+      <div className="versions__title-row">
+        <h1>{`${candidate?.title ?? 'Project'} · versions`}</h1>
+        <span className="mono versions__meta" data-testid="versions-meta">
+          {String(revisions.length)} revisions · nothing is ever overwritten
+        </span>
+      </div>
+      {candidates.length > 1 ? (
+        <fieldset className="versions__candidates" aria-label="Candidate">
+          {candidates.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`chip versions__candidate${candidate?.id === item.id ? ' chip--selected' : ''}`}
+              aria-pressed={candidate?.id === item.id}
+              onClick={() => selectCandidate(item.id)}
+            >
+              {item.title}
+            </button>
+          ))}
+        </fieldset>
+      ) : null}
+
+      {revisions.length === 0 ? (
+        <p className="muted" data-testid="versions-empty">
+          No revisions yet. Finished revisions appear here.
+        </p>
+      ) : (
+        <div className="versions__content">
+          <div className="versions__list" data-testid="versions-list">
+            {revisions.map((revision) => {
+              const status = revisionStatus(revision, revision.id === latestReadyId);
+              const isSelected = selected?.id === revision.id;
+              const label = labels.get(revision.id) ?? `rev ${String(revision.number)}`;
+              return (
+                <button
+                  key={revision.id}
+                  type="button"
+                  className={`versions__row${isSelected ? ' versions__row--selected' : ''}${revision.branch ? ' versions__row--branch' : ''}`}
+                  aria-pressed={isSelected}
+                  data-testid="versions-row"
+                  data-revision-id={revision.id}
+                  onClick={() => {
+                    setSelectedId(revision.id);
+                    setActionNote(null);
+                  }}
+                >
+                  <span className="versions__row-thumb">
+                    {revision.state === 'ready' ? (
+                      <VersionsThumb revision={revision} />
+                    ) : (
+                      <span
+                        className={`versions__row-thumb-placeholder${isRevisionRunning(revision) ? ' versions__row-thumb-placeholder--dashed' : ''}`}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </span>
+                  <span className="versions__row-body">
+                    <span className="versions__row-line1">
+                      <span className="mono versions__row-rev">{label}</span>
+                      {status.text !== '' ? (
+                        <span
+                          className={`versions__row-status versions__row-status--${status.colour ?? 'muted'}`}
+                        >
+                          {status.text}
+                        </span>
+                      ) : null}
+                      <span className="mono versions__row-date">
+                        {formatRevisionDate(revision.ready_at)}
+                      </span>
+                    </span>
+                    {revision.change_summary !== '' ? (
+                      <span className="versions__row-change">{revision.change_summary}</span>
+                    ) : null}
+                    {revision.cause_quote !== null ? (
+                      <span className="versions__row-cause">
+                        Your note: “{revision.cause_quote}”
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="versions__preview">
+            <SectionLabel>
+              {selected === null
+                ? 'PREVIEW'
+                : `${(labels.get(selected.id) ?? 'rev').toUpperCase()} · PREVIEW`}
+            </SectionLabel>
+            {selected === null || !selectedReady ? (
+              <div
+                className="versions__preview-placeholder"
+                data-testid={
+                  selected !== null && selected.state === 'failed'
+                    ? 'versions-preview-failed'
+                    : 'versions-preview-pending'
+                }
+              >
+                {selected === null ? (
+                  <span className="muted">Select a finished revision to preview it.</span>
+                ) : selected.state === 'failed' ? (
+                  <>
+                    <span className="versions__preview-failed-title">Render failed</span>
+                    <span className="versions__preview-failed-reason">
+                      {selected.error ?? 'The render failed. Partial results are kept.'}
+                    </span>
+                  </>
+                ) : selectedRevision.isPending ? (
+                  <span className="muted">Loading preview…</span>
+                ) : (
+                  <span className="versions__preview-pending-text">
+                    {selected.detail === ''
+                      ? selected.state
+                      : `${selected.state} · ${selected.detail}`}
+                    {selected.progress !== null
+                      ? ` ${String(Math.round(selected.progress * 100))}%`
+                      : ''}
+                  </span>
+                )}
+              </div>
+            ) : selectedRevision.isPending || selectedRevision.data === undefined ? (
+              <span className="muted versions__preview-loading">Loading preview…</span>
+            ) : (selectedRevision.data.video_url ?? '') === '' ? (
+              /* Ready but no video file yet: the quiet striped placeholder,
+                 never an empty <video src="">. */
+              <div
+                className="versions__preview-video versions__preview-no-video"
+                data-testid="versions-preview-no-video"
+              >
+                <Poster src={selectedRevision.data.poster_url} alt="" />
+              </div>
+            ) : (
+              /* biome-ignore lint/a11y/useMediaCaption: captions are drawn into the MP4 (contract rule); no second caption layer on the player. */
+              <video
+                className="versions__preview-video"
+                data-testid="versions-preview-video"
+                controls
+                playsInline
+                preload="metadata"
+                src={selectedRevision.data.video_url}
+                poster={selectedRevision.data.poster_url || undefined}
+              />
+            )}
+            {selectedReady ? (
+              <>
+                <div className="versions__preview-actions">
+                  {/* Restoring the newest revision as a new one says nothing;
+                      restore exists for older revisions. */}
+                  {selected.id !== latestReadyId ? (
+                    <Button
+                      data-testid="versions-restore"
+                      disabled={restore.isPending}
+                      onClick={() => runRestore('revision')}
+                    >
+                      Restore as rev {String(nextNumber)}
+                    </Button>
+                  ) : null}
+                  <Button
+                    data-testid="versions-branch"
+                    disabled={restore.isPending}
+                    onClick={() => runRestore('branch')}
+                  >
+                    Branch from here
+                  </Button>
+                  {compareTarget !== null ? (
+                    <Link
+                      className="btn btn--md btn--secondary versions__compare"
+                      data-testid="versions-compare"
+                      to={`/projects/${projectId}/compare?a=${encodeURIComponent(selected.id)}&b=${encodeURIComponent(compareTarget.id)}`}
+                    >
+                      Compare with{' '}
+                      {labels.get(compareTarget.id) ?? `rev ${String(compareTarget.number)}`}
+                    </Link>
+                  ) : null}
+                </div>
+                {actionNote !== null ? (
+                  <p className="versions__action-note" data-testid="versions-action-note">
+                    {actionNote}
+                  </p>
+                ) : null}
+                {actionError !== null ? (
+                  <p className="versions__action-error" data-testid="versions-action-error">
+                    {actionError}
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+            <p className="versions__approval-note">{approvalNote}</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Poster for a ready revision: the summary carries poster_url, so listing a
+ *  row never fetches the whole revision for an image. */
+function VersionsThumb({ revision }: { revision: RevisionSummary }) {
+  return <Poster src={revision.poster_url} alt="" />;
 }

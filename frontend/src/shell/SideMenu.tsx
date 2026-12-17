@@ -1,4 +1,4 @@
-import { NavLink } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import type { ShellData } from './useShellData';
 
 interface NavItem {
@@ -10,36 +10,51 @@ interface NavItem {
 /**
  * Side menu, 240px (handoff "Navigation", canvas ANav.dc.html).
  * Home badge counts items that need David; Active lists projects with a
- * one-line state; bottom shows the running-tasks link.
+ * one-line state. The running-task count lives in the header pill only —
+ * showing it twice said the same thing in two places (visual review).
+ *
+ * Highlighting is path-based, not link-exact: "Projects" and the current
+ * project stay highlighted on every project page (Review, Compare,
+ * Versions, Narrate, Publish), not just on the project's Review link.
  */
 export function SideMenu({ data }: { data: ShellData }) {
+  const { pathname } = useLocation();
+  const firstProject = data.activeProjects[0];
   const items: NavItem[] = [
     { to: '/', label: 'Home', badge: data.needsYouCount },
-    {
-      to: data.activeProjects[0] ? `/projects/${data.activeProjects[0].id}/review` : '/library',
-      label: 'Projects',
-    },
+    { to: firstProject ? `/projects/${firstProject.id}/review` : '/library', label: 'Projects' },
     { to: '/library', label: 'Library' },
     { to: '/publishing', label: 'Publishing' },
     { to: '/settings', label: 'Settings' },
   ];
 
+  const itemActive = (item: NavItem): boolean => {
+    if (item.to === '/') return pathname === '/';
+    if (item.label === 'Projects') return pathname.startsWith('/projects/');
+    if (item.to === '/library') return pathname === '/library';
+    if (item.to === '/publishing') return pathname.startsWith('/publishing');
+    return pathname === '/settings' || pathname.startsWith('/settings/');
+  };
+
   return (
     <nav className="shell-side" data-testid="shell-side" aria-label="Main">
-      {items.map((item) => (
-        <NavLink
-          key={item.label}
-          to={item.to}
-          end={item.to === '/'}
-          className="side-nav-item"
-          data-testid="side-nav-item"
-        >
-          <span>{item.label}</span>
-          {item.badge !== undefined && item.badge > 0 ? (
-            <span className="side-nav-item__badge mono">{item.badge}</span>
-          ) : null}
-        </NavLink>
-      ))}
+      {items.map((item) => {
+        const active = itemActive(item);
+        return (
+          <Link
+            key={item.label}
+            to={item.to}
+            className={`side-nav-item${active ? ' active' : ''}`}
+            aria-current={active ? 'page' : undefined}
+            data-testid="side-nav-item"
+          >
+            <span>{item.label}</span>
+            {item.badge !== undefined && item.badge > 0 ? (
+              <span className="side-nav-item__badge mono">{item.badge}</span>
+            ) : null}
+          </Link>
+        );
+      })}
 
       <hr className="shell-side__divider" />
 
@@ -47,26 +62,29 @@ export function SideMenu({ data }: { data: ShellData }) {
       {data.activeProjects.length === 0 ? (
         <p className="shell-side__empty">No active projects yet.</p>
       ) : (
-        data.activeProjects.map((project) => (
-          <NavLink key={project.id} to={`/projects/${project.id}/review`} className="side-project">
-            <span className="side-project__name">{project.name}</span>
-            <span
-              className={`side-project__state${project.needsYou ? ' side-project__state--needs-you' : ''}`}
+        data.activeProjects.map((project) => {
+          const active =
+            pathname === `/projects/${project.id}` ||
+            pathname.startsWith(`/projects/${project.id}/`);
+          return (
+            <Link
+              key={project.id}
+              to={`/projects/${project.id}/review`}
+              className={`side-project${active ? ' active' : ''}`}
+              aria-current={active ? 'page' : undefined}
             >
-              {project.state}
-            </span>
-          </NavLink>
-        ))
+              <span className="side-project__name">{project.name}</span>
+              <span
+                className={`side-project__state${project.needsYou ? ' side-project__state--needs-you' : ''}`}
+              >
+                {project.state}
+              </span>
+            </Link>
+          );
+        })
       )}
 
       <div className="shell-side__flex" />
-
-      {data.runningTasks.length > 0 ? (
-        <NavLink to="/" className="side-running">
-          <span className="side-running__dot" aria-hidden="true" />
-          {data.runningTasks.length} tasks running
-        </NavLink>
-      ) : null}
     </nav>
   );
 }

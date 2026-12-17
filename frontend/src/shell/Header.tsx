@@ -1,10 +1,13 @@
-import { Link } from 'react-router';
+import { useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router';
 import { Icon } from '../ui';
 import type { ShellData } from './useShellData';
 
 interface Crumb {
   label: string;
   to?: string;
+  /** Set for the project-id segment; the label is resolved to its title. */
+  projectId?: string;
 }
 
 const SEGMENT_LABELS: Record<string, string> = {
@@ -21,6 +24,23 @@ const SEGMENT_LABELS: Record<string, string> = {
   capture: 'Capture',
 };
 
+/** True below the 700px phone breakpoint; safe without matchMedia (jsdom). */
+export function useIsPhone(): boolean {
+  const [phone, setPhone] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(max-width: 699px)').matches;
+  });
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia('(max-width: 699px)');
+    const update = (): void => setPhone(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return phone;
+}
+
 /** Breadcrumb links for the current path (handoff: breadcrumbs are links). */
 export function breadcrumbsFor(pathname: string): Crumb[] {
   const segments = pathname.split('/').filter(Boolean);
@@ -30,10 +50,25 @@ export function breadcrumbsFor(pathname: string): Crumb[] {
   segments.forEach((segment, index) => {
     to += `/${segment}`;
     const isProjectId = segments[index - 1] === 'projects' && index > 0;
-    const label = isProjectId ? `Project ${segment}` : (SEGMENT_LABELS[segment] ?? segment);
-    crumbs.push({ label, to: index === segments.length - 1 ? undefined : to });
+    const crumb: Crumb = {
+      label: isProjectId ? `Project ${segment}` : (SEGMENT_LABELS[segment] ?? segment),
+      to: index === segments.length - 1 ? undefined : to,
+    };
+    if (isProjectId) crumb.projectId = segment;
+    crumbs.push(crumb);
   });
   return crumbs;
+}
+
+/**
+ * Resolve a crumb label: the project segment shows the project's title
+ * (handoff: "Projects › project › page"), falling back to the id when the
+ * shell data does not carry the project yet.
+ */
+function crumbLabel(crumb: Crumb, data: ShellData): string {
+  if (crumb.projectId === undefined) return crumb.label;
+  const project = data.activeProjects.find((item) => item.id === crumb.projectId);
+  return project?.name ?? crumb.label;
 }
 
 export interface HeaderProps {
@@ -43,11 +78,77 @@ export interface HeaderProps {
 }
 
 /**
- * Desktop header, 56px (handoff "Layout"): STUDIO wordmark in mono,
+ * Shell header, 56px (handoff "Layout"): STUDIO wordmark in mono,
  * breadcrumb links, running-tasks pill, search.
+ *
+ * Phone variants (visual review): Home shows only STUDIO and "N running"
+ * (canvas R2-phone-home.dc.html); project Review has no top bar at all —
+ * its back button sits on the video area. Elsewhere the breadcrumb
+ * truncates and never overlaps the pill.
  */
 export function Header({ data, crumbs, onShowShortcuts }: HeaderProps) {
+  const isPhone = useIsPhone();
+  const { pathname } = useLocation();
   const running = data.runningTasks.length;
+
+  if (isPhone && /^\/projects\/[^/]+\/review$/.test(pathname)) {
+    return null; // Phone review is full screen; the back button lives on the stage.
+  }
+
+  if (isPhone && pathname === '/') {
+    return (
+      <header className="shell-header shell-header--phone-home" data-testid="shell-header">
+        <Link to="/" className="shell-header__wordmark">
+          STUDIO
+        </Link>
+        <div className="shell-header__spacer" />
+        {running > 0 ? (
+          <span className="phone-running" data-testid="phone-running">
+            <span className="running-pill__dot" aria-hidden="true" />
+            {running} running
+          </span>
+        ) : null}
+      </header>
+    );
+  }
+
+  /* Phone elsewhere (visual review): the breadcrumb chain shrank to "S… › V".
+     Show a back arrow to the parent and the current page name instead. */
+  if (isPhone) {
+    const current = crumbs[crumbs.length - 1];
+    const previous = crumbs.length > 1 ? crumbs[crumbs.length - 2] : undefined;
+    const parentTo =
+      previous === undefined
+        ? null
+        : previous.projectId !== undefined
+          ? `/projects/${previous.projectId}/review`
+          : (previous.to ?? null);
+    return (
+      <header className="shell-header shell-header--phone" data-testid="shell-header">
+        {parentTo !== null ? (
+          <Link
+            to={parentTo}
+            className="shell-header__back"
+            aria-label="Back"
+            data-testid="header-back"
+          >
+            <Icon name="chevron-left" size={20} />
+          </Link>
+        ) : null}
+        <span className="shell-header__phone-current" aria-current="page">
+          {current === undefined ? null : crumbLabel(current, data)}
+        </span>
+        <div className="shell-header__spacer" />
+        {running > 0 ? (
+          <Link to="/" className="running-pill" data-testid="running-pill">
+            <span className="running-pill__dot" aria-hidden="true" />
+            {running} running
+          </Link>
+        ) : null}
+      </header>
+    );
+  }
+
   return (
     <header className="shell-header" data-testid="shell-header">
       <Link to="/" className="shell-header__wordmark">
@@ -60,10 +161,10 @@ export function Header({ data, crumbs, onShowShortcuts }: HeaderProps) {
         {crumbs.map((crumb, index) => (
           <span key={`${crumb.label}-${crumb.to ?? 'current'}`} className="shell-header__crumb">
             {crumb.to ? (
-              <Link to={crumb.to}>{crumb.label}</Link>
+              <Link to={crumb.to}>{crumbLabel(crumb, data)}</Link>
             ) : (
               <span className="shell-header__current" aria-current="page">
-                {crumb.label}
+                {crumbLabel(crumb, data)}
               </span>
             )}
             {index < crumbs.length - 1 ? (

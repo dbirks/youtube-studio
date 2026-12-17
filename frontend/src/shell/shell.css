@@ -33,6 +33,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  overflow: hidden;
 }
 .shell-header__crumb {
   display: inline-flex;
@@ -41,9 +42,22 @@
   font-size: 14px;
   color: var(--text-2);
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
 }
 .shell-header__crumb a {
   color: var(--text-2);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shell-header__crumb .shell-header__current {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shell-header__crumb .shell-header__sep {
+  flex: none;
 }
 .shell-header__crumb a:hover {
   color: var(--text);
@@ -60,7 +74,35 @@
   font-size: 14px;
 }
 
-/* Running pill */
+/* Phone header away from Home (visual review): back arrow to the parent and
+   the current page name only — no breadcrumb chain to shrink. */
+.shell-header--phone {
+  gap: 8px;
+}
+.shell-header__back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-left: -8px;
+  border-radius: var(--radius-control);
+  color: var(--text);
+  flex: none;
+}
+.shell-header__back:hover {
+  background: var(--raised);
+}
+.shell-header__phone-current {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Running pill (header). The phone Home header uses .phone-running. */
 .running-pill {
   display: inline-flex;
   align-items: center;
@@ -72,9 +114,17 @@
   background: var(--surface);
   color: var(--text-2);
   font-size: 13px;
+  flex: none;
 }
-.running-pill__dot,
-.side-running__dot {
+.phone-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+  flex: none;
+}
+.running-pill__dot {
   width: 8px;
   height: 8px;
   border-radius: 4px;
@@ -169,19 +219,6 @@
 .shell-side__flex {
   flex: 1;
 }
-.side-running {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--radius-control);
-  color: var(--text-2);
-  font-size: 13px;
-}
-.side-running:hover {
-  color: var(--text);
-  background: var(--raised);
-}
 
 /* Content */
 .shell-main {
@@ -222,8 +259,10 @@
   .shell-main {
     padding: 20px 16px;
   }
+  /* Phone header: 16px sides (canvas R2-phone-home.dc.html); the breadcrumb
+     truncates instead of overlapping the running pill. */
   .shell-header {
-    padding: 0 12px;
+    padding: 0 16px;
     gap: 10px;
   }
 }

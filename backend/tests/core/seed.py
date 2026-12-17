@@ -3,6 +3,8 @@
 import argparse
 import asyncio
 import hashlib
+import shutil
+import subprocess
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -36,6 +38,96 @@ from studio.models import Capture
 
 def _ts(minutes_ago: int = 0) -> datetime:
     return datetime.now(UTC) - timedelta(minutes=minutes_ago)
+
+
+# --- Sample media (real files, generated once per media dir with ffmpeg) ---
+#
+# The seed video is a real 1080x1920 clip with an audio track, and the seed
+# poster a dark-plum image carrying the candidate title. Both are generated
+# with ffmpeg into media_dir/.seed-cache and reused; without ffmpeg the
+# seeder says so and stops rather than storing fake text bytes as media.
+
+_SEED_CACHE_DIR = ".seed-cache"
+_SEED_POSTER_COLOR = "0x3B1F3A"  # dark plum
+_SEED_POSTER_TEXT_COLOR = "0xF2E9F0"
+_SEED_FONTS = (
+    "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+)
+
+
+def _ffmpeg_bin() -> str:
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise RuntimeError(
+            "ffmpeg is required to generate the sample video and poster "
+            "(1080x1920 clip with sound + dark-plum title poster). "
+            "Install ffmpeg, then seed again."
+        )
+    return ffmpeg
+
+
+def _run_ffmpeg(ffmpeg: str, args: list[str], dest: Path) -> Path:
+    # Keep the final extension on the temp file so ffmpeg picks the muxer.
+    tmp = dest.with_name(f"{dest.stem}.tmp{dest.suffix}")
+    subprocess.run([ffmpeg, "-y", "-v", "error", *args, str(tmp)], check=True)
+    tmp.replace(dest)
+    return dest
+
+
+def _sample_clip(cache_dir: Path) -> Path:
+    # 14 s so the seeded script cue at 12 s is inside the file (the deep
+    # link ?t=12000 from a Library script hit must land on real picture).
+    dest = cache_dir / "sample-14s-1080x1920.mp4"
+    if dest.is_file():
+        return dest
+    return _run_ffmpeg(
+        _ffmpeg_bin(),
+        [
+            "-f", "lavfi", "-i", "testsrc2=size=1080x1920:rate=24",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+            "-t", "14",
+            "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+            "-c:a", "aac", "-b:a", "96k",
+            "-movflags", "+faststart",
+        ],
+        dest,
+    )
+
+
+def _sample_poster(cache_dir: Path, title: str) -> Path:
+    digest = hashlib.sha256(title.encode()).hexdigest()[:12]
+    dest = cache_dir / f"sample-poster-{digest}.png"
+    if dest.is_file():
+        return dest
+    font = next((path for path in _SEED_FONTS if Path(path).is_file()), None)
+    # drawtext escaping: backslash and colon are special in filter graphs.
+    escaped = title.replace("\\", "\\\\").replace(":", "\\:")
+    # No font on this machine: still a real dark-plum poster, just plain.
+    vf = (
+        f"format=rgb24,drawtext=fontfile={font}:text='{escaped}'"
+        f":fontcolor={_SEED_POSTER_TEXT_COLOR}:fontsize=64:x=(w-text_w)/2:y=(h-text_h)/2"
+        if font is not None
+        else "format=rgb24"
+    )
+    return _run_ffmpeg(
+        _ffmpeg_bin(),
+        [
+            "-f", "lavfi", "-i", f"color=c={_SEED_POSTER_COLOR}:s=1080x1920",
+            "-vf", vf,
+            "-frames:v", "1",
+        ],
+        dest,
+    )
+
+
+def _store_seed_media(media_dir: Path, title: str) -> tuple[Path, Path]:
+    """Generate (once) and return (clip, poster) paths under media_dir."""
+    cache_dir = media_dir / _SEED_CACHE_DIR
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return _sample_clip(cache_dir), _sample_poster(cache_dir, title)
 
 
 async def seed_sample_data(session: AsyncSession, media_dir: Path | None = None) -> dict:
@@ -146,8 +238,9 @@ async def seed_sample_data(session: AsyncSession, media_dir: Path | None = None)
 
     video_art = poster_art = srt_art = vtt_art = None
     if media_dir is not None:
-        v_blob = store_bytes(media_dir, b"SAMPLE_MP4_BYTES_GROWING_SHELF_REV3")
-        p_blob = store_bytes(media_dir, b"SAMPLE_PNG_POSTER")
+        clip_path, poster_path = _store_seed_media(media_dir, "Sample: Growing shelf")
+        v_blob = store_bytes(media_dir, clip_path.read_bytes())
+        p_blob = store_bytes(media_dir, poster_path.read_bytes())
         s_blob = store_bytes(media_dir, b"1\n00:00:00,000 --> 00:00:05,000\nSample cue\n")
         w_blob = store_bytes(media_dir, b"WEBVTT\n\n00:00.000 --> 00:05.000\nSample cue\n")
         video_art = Artifact(
@@ -742,7 +835,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--reset", action="store_true", help="Truncate tables before seeding")
     args = parser.parse_args(argv)
     settings = Settings()
-    asyncio.run(_cli_run(settings.database_url, settings.media_dir, args.reset))
+    try:
+        asyncio.run(_cli_run(settings.database_url, settings.media_dir, args.reset))
+    except RuntimeError as error:
+        # e.g. ffmpeg missing: say so and stop, without a traceback.
+        print(f"seed: {error}", flush=True)
+        return 1
     return 0
 
 
