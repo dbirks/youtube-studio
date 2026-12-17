@@ -1,0 +1,27 @@
+# Context for the app image (root Dockerfile). Keep only backend/frontend
+# sources and the docker/ glue the Dockerfile copies. The renderer image has
+# its own ignore file: docker/renderer.Dockerfile.dockerignore.
+.git
+.github
+docs
+design
+spikes
+README.md
+AGENTS.md
+compose.yaml
+.env
+.env.*
+!.env.example
+**/node_modules
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/out
+**/data
+backend/tests
+backend/openapi.json
+frontend/dist
+frontend/e2e
+frontend/test-results
+renderer

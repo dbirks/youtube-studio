@@ -1,0 +1,120 @@
+# Local development / verification stack (docs/deployment.md).
+# Ports bind to 127.0.0.1 only. Secrets come from environment variables:
+# copy docker/.env.example to .env at the repo root (gitignored) or pass
+# --env-file; nothing secret belongs in this file or the images.
+name: youtube-studio
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-studio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-studio}
+      POSTGRES_DB: ${POSTGRES_DB:-studio}
+    volumes:
+      # postgres:18+ stores data in a major-version-specific directory under
+      # /var/lib/postgresql (docker-library/postgres#1259).
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-studio} -d ${POSTGRES_DB:-studio}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    # No published port: reachable on the compose network only.
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: youtube-studio/app:local
+    environment:
+      STUDIO_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-studio}:${POSTGRES_PASSWORD:-studio}@db:5432/${POSTGRES_DB:-studio}
+      STUDIO_HOST: 0.0.0.0
+      STUDIO_PORT: "8000"
+      STUDIO_MEDIA_DIR: /data/media
+      STUDIO_ROLES: api
+      # Browser origins allowed to send mutating requests; set to the URL you
+      # actually open (must include the published port).
+      STUDIO_ALLOWED_ORIGINS: ${STUDIO_ALLOWED_ORIGINS:-http://127.0.0.1:8000,http://localhost:8000}
+      # Optional OpenAI-compatible inference endpoint; empty disables it.
+      STUDIO_INFERENCE_BASE_URL: ${STUDIO_INFERENCE_BASE_URL:-}
+      LLMC_API_KEY: ${LLMC_API_KEY:-}
+    ports:
+      - "127.0.0.1:${STUDIO_APP_PORT:-8000}:8000"
+    volumes:
+      - media:/data/media
+      - spool:/data/spool
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  director:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: youtube-studio/app:local
+    # Same image as app, different command: director worker only.
+    command: ["python", "director.py"]
+    environment:
+      STUDIO_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-studio}:${POSTGRES_PASSWORD:-studio}@db:5432/${POSTGRES_DB:-studio}
+      # The app service migrates on startup; the director waits for it.
+      STUDIO_SKIP_MIGRATIONS: "1"
+      STUDIO_MEDIA_DIR: /data/media
+      STUDIO_ROLES: worker
+      STUDIO_INFERENCE_BASE_URL: ${STUDIO_INFERENCE_BASE_URL:-}
+      LLMC_API_KEY: ${LLMC_API_KEY:-}
+    volumes:
+      - media:/data/media
+      - spool:/data/spool
+    # The app image's HTTP healthcheck does not apply to the worker.
+    healthcheck:
+      disable: true
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+  renderer:
+    build:
+      context: .
+      dockerfile: docker/renderer.Dockerfile
+    image: youtube-studio/renderer:local
+    # ADR 0013: the renderer has no database, no secrets and no network.
+    # bubblewrap + Chromium's nested sandbox need (measured on this host,
+    # docs/deployment.md):
+    #   - unprivileged user namespaces (host kernel setting),
+    #   - seccomp=unconfined (Docker's default profile blocks Chromium's
+    #     sandbox syscalls),
+    #   - systempaths=unconfined (Docker masks paths under /proc by default;
+    #     masked submounts make the kernel refuse bwrap's fresh procfs mount
+    #     inside the user namespace: "VFS: Mount too revealing",
+    #     bubblewrap#738). The masks only guard host-observation paths; this
+    #     container has no network, a read-only rootfs and no capabilities,
+    #     so removing them adds no meaningful exposure.
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp:size=768m
+    cap_drop:
+      - ALL
+    security_opt:
+      - seccomp=unconfined
+      - systempaths=unconfined
+      - "no-new-privileges:true"
+    user: pwuser
+    environment:
+      RENDERER_SPOOL: /spool
+      RENDERER_BROWSER_DIR: /ms-playwright
+    volumes:
+      - spool:/spool
+    # Two concurrent jobs need ~3.2 GiB headroom (renderer contract) and the
+    # sandbox pins each job to 2 CPUs.
+    mem_limit: 8g
+    cpus: 4
+    pids_limit: 512
+
+volumes:
+  pgdata:
+  media:
+  spool:

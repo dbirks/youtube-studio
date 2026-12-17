@@ -1,0 +1,14 @@
+# Context filter for docker/renderer.Dockerfile (BuildKit prefers the ignore
+# file next to the Dockerfile). Only the renderer sources and the two docker/
+# files the Dockerfile copies are sent to the daemon.
+*
+!renderer
+!docker
+docker/*
+!docker/renderer-entrypoint.sh
+!docker/make-demo-job.mjs
+renderer/node_modules
+renderer/out
+renderer/build
+renderer/tests
+renderer/test-results
