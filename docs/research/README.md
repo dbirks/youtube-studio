@@ -32,7 +32,7 @@ Each item lists its source. Nothing here is fixed by this documentation pass.
 7. **Script quality**: first two real scripts are correct but do not teach (no example, exact nine-digit numbers read aloud, unanswered opening question). Source: `docs/overnight-log.md:106`.
 8. **Web search is DuckDuckGo Lite without a key** — unofficial, can stop working; a SearXNG instance or search API key would help. Sources: `docs/overnight-log.md:62`; `backend/src/studio/research/search.py:261-276`.
 9. **No limit per model in the application**, only one for all parallel tasks (default 3). The slow model can become the queue for everything. Source: `backend/src/studio/director/config.py:146-152`; ADR 0017.
-10. **Renderer attack suite not run in CI or inside the built image**, though ADR 0013's validation asks for both. Sources: `.github/workflows/ci.yml` renderer job (runs `pnpm test` only); `docs/adr/0013-render-isolation.md` validation section.
+10. **Sandbox never run on Kubernetes.** The attack suite runs in CI and inside the built image; the pod settings in `docs/deployment.md` are from documentation only.
 11. **No runtime creator for guidance proposals**: only test seeds construct `GuidanceProposal` rows, so the director-proposes-guidance loop of ADR 0010 is not wired. Source: grep of backend source; constructor at `backend/tests/core/seed.py:802`.
 12. **Agent-composed AG-UI surfaces not built**; screens are static React routes; A2UI not evaluated. Sources: `frontend/src/AppRoutes.tsx`; `docs/adr/0005-agent-driven-ui.md`.
 13. **Review-to-remarks gap**: nothing turned a spoken review into pinned remarks; repair brief written and in progress. Source: `docs/overnight-log.md:102`.

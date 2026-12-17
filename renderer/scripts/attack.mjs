@@ -13,7 +13,13 @@ import { buildBwrapArgs } from "../build/sandbox.js";
 import { writeDemoWav } from "./lib/wav.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const work = fs.mkdtempSync(path.join(root, "out", "attack-"));
+// The delivered image runs with a read-only rootfs (compose.yaml), so the
+// work directory can be moved to a writable directory (RENDERER_ATTACK_WORK,
+// used by scripts/attack-in-image.mjs inside the image). Same checks either
+// way; only the scratch location differs.
+const workParent = process.env.RENDERER_ATTACK_WORK ?? path.join(root, "out");
+fs.mkdirSync(workParent, { recursive: true });
+const work = fs.mkdtempSync(path.join(workParent, "attack-"));
 const fakeEnvSecret = "fake-env-secret-3f8a";
 const fakeFileSecret = "FAKE-FILE-SECRET-9f3c2a";
 const fakeOtherJobSecret = "JOB-B-SECRET-71ab";
@@ -49,8 +55,12 @@ function hostIp() {
 const hostIpValue = hostIp();
 
 const baseConfig = loadConfig({ configPath: path.join(root, "config.json"), cwd: root, env: {} });
+// Same resolution order as loadConfig: inside the built image the browsers
+// live at RENDERER_BROWSER_DIR (/ms-playwright), not in the home cache.
 baseConfig.browser_cache =
-  process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), ".cache", "ms-playwright");
+  process.env.RENDERER_BROWSER_DIR ||
+  process.env.PLAYWRIGHT_BROWSERS_PATH ||
+  path.join(os.homedir(), ".cache", "ms-playwright");
 
 function makeConfig(label, overrides = {}, top = {}) {
   const cfg = {

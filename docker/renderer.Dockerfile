@@ -15,7 +15,7 @@
 #   - no capabilities are required; cap_drop ALL + no-new-privileges work
 #
 # Build context: repo root (BuildKit uses docker/renderer.Dockerfile.dockerignore).
-FROM mcr.microsoft.com/playwright:v1.66.0-noble
+FROM mcr.microsoft.com/playwright:v1.66.0-noble AS runtime
 
 # bubblewrap: the sandbox boundary. util-linux: prlimit/taskset used by the
 # sandbox. ffmpeg: final encode (the base image ships a playwright-internal
@@ -68,3 +68,25 @@ USER pwuser
 ENV RENDERER_SPOOL=/spool \
     RENDERER_BROWSER_DIR=/ms-playwright
 ENTRYPOINT ["/opt/renderer/renderer-entrypoint.sh"]
+
+# Attack/verification stage (ADR 0013): the delivered image is the runtime
+# stage above, unchanged; this extra stage only adds the in-image attack
+# entry point. Build and run it with exactly the compose.yaml renderer
+# security options (docs/deployment.md):
+#   docker build --target attack -t yts-attack:dev .
+#   docker run --rm --network none --read-only --tmpfs /tmp:size=768m \
+#     --cap-drop ALL --security-opt seccomp=unconfined \
+#     --security-opt systempaths=unconfined \
+#     --security-opt no-new-privileges:true --user pwuser \
+#     --memory 8g --cpus 4 --pids-limit 512 \
+#     -e RENDERER_BROWSER_DIR=/ms-playwright yts-attack:dev
+# It runs the attack suite and one real demo render, and exits non-zero if
+# any check fails. Never pushed from CI (push: false); the image job runs it
+# before anything goes to GHCR.
+FROM runtime AS attack
+COPY renderer/scripts/attack-in-image.mjs scripts/
+ENTRYPOINT ["node", "scripts/attack-in-image.mjs"]
+
+# The delivered image. It is the last stage, so a build without --target (compose, CI)
+# can never deliver the attack stage by mistake.
+FROM runtime AS delivered

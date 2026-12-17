@@ -88,6 +88,7 @@ services:
     build:
       context: .
       dockerfile: docker/renderer.Dockerfile
+      target: delivered
     image: youtube-studio/renderer:local
     # ADR 0013: the renderer has no database, no secrets and no network.
     # bubblewrap + Chromium's nested sandbox need (measured on this host,

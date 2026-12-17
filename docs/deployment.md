@@ -83,6 +83,54 @@ playwright 1.66.0 browsers preinstalled at `/ms-playwright`), plus apt
   not work** — the renderer never runs scene code unprotected (ADR 0013).
 - `docker/make-demo-job.mjs` is a verification helper only (creates one demo
   job in the spool); it is not part of the render path.
+- The Dockerfile has a second build stage, `attack` (`FROM runtime`), that
+  adds only `scripts/attack-in-image.mjs`. The last stage, `delivered`, is the
+  runtime stage again, so a build without `--target` never ships the attack stage. `docker build --target attack` produces a verification image
+  that runs the attack suite and one real render inside the image itself
+  (below). CI builds it with `push: false` and runs it **before** anything is
+  pushed to GHCR; a failed check stops the push.
+
+### Verifying the delivered image (attack stage)
+
+Build the attack stage (context: repo root; reuses the runtime layers):
+
+```sh
+docker build --target attack -t yts-attack:dev -f docker/renderer.Dockerfile .
+```
+
+Run it with **exactly** the security options `compose.yaml` gives the
+`renderer` service (verified locally 2026-12-17; the suite and the render
+then run inside the built image, as the delivered container would):
+
+```sh
+docker run --rm \
+  --network none \
+  --read-only \
+  --tmpfs /tmp:size=768m \
+  --cap-drop ALL \
+  --security-opt seccomp=unconfined \
+  --security-opt systempaths=unconfined \
+  --security-opt no-new-privileges:true \
+  --user pwuser \
+  --memory 8g \
+  --cpus 4 \
+  --pids-limit 512 \
+  -e RENDERER_BROWSER_DIR=/ms-playwright \
+  yts-attack:dev
+```
+
+It runs, in order:
+
+1. the bubblewrap preflight (same invocation as the entrypoint);
+2. the full attack suite (`renderer/scripts/attack.mjs`, 41 hostile-scene
+   checks) against the production renderer inside the image;
+3. one real final-mode demo render (`bars-units`, 8 s, to MP4) through the
+   spool, checked with `ffprobe` (h264 + aac, 30/1 fps, 8.0 s) and three
+   sampled frames that must not be blank (raw-gray pixel stddev > 2).
+
+It exits non-zero if any check fails. Scratch space is a few tens of MB, so
+the 768 MiB `/tmp` tmpfs above is enough; no volume is needed (the compose
+`spool` volume is a mount, not a security option).
 
 ### Container settings bubblewrap needs (measured, not just documented)
 
@@ -99,6 +147,83 @@ Without these the renderer container refuses to start and prints the same
 list (entrypoint preflight). A custom seccomp profile allowing exactly the
 Chromium/bwrap syscalls would restore the default seccomp filter (the
 untested follow-up named in ADR 0013).
+
+### Kubernetes pod settings for the renderer (never run on Kubernetes)
+
+**None of this has been run on a cluster.** It mirrors `compose.yaml`; the rules about `procMount`
+and `hostUsers` come from the Kubernetes documentation (security context and user namespaces pages,
+read 2026-12-17). Run the check below first.
+
+The setting that is easy to miss is `procMount: Unmasked`. It is what `systempaths=unconfined` is in
+Docker. Without it the sandbox cannot start; measured with the delivered image:
+`bwrap: Can't mount proc on /newroot/proc: Operation not permitted`. Kubernetes accepts it only
+together with `hostUsers: false`.
+
+The node needs:
+
+- Kubernetes with user namespaces for pods (stable since 1.36, earlier behind a feature gate), Linux
+  6.3 or newer, containerd 2.0 or CRI-O 1.25, and runc 1.2 or crun 1.9;
+- volumes on a file system with idmap support (ext4, xfs, btrfs, tmpfs, overlayfs). **NFS volumes
+  cannot be mounted** in such a pod, so the spool shared with the director must not be NFS;
+- unprivileged user namespaces. On Ubuntu 24.04 and newer:
+  `sysctl kernel.apparmor_restrict_unprivileged_userns=0`;
+- a namespace whose Pod Security level is `privileged`: `seccompProfile: Unconfined` is not allowed
+  by `baseline` or `restricted`.
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: studio-renderer
+spec:
+  hostUsers: false                    # required by procMount: Unmasked
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1001                   # pwuser in the image
+    runAsGroup: 1001
+    fsGroup: 1001
+    seccompProfile: { type: Unconfined }    # Chromium's and bwrap's own namespaces
+  containers:
+    - name: renderer
+      image: ghcr.io/<owner>/<repo>/studio-renderer:latest
+      securityContext:
+        procMount: Unmasked           # systempaths=unconfined in compose
+        appArmorProfile: { type: Unconfined }
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: ["ALL"] }
+      resources:
+        requests: { cpu: "4", memory: 4Gi }     # two renders at once need about 3.2 GiB
+        limits: { cpu: "4", memory: 8Gi }
+      volumeMounts:
+        - { name: spool, mountPath: /spool }    # the same volume as the director
+        - { name: tmp, mountPath: /tmp }
+  volumes:
+    - name: spool
+      persistentVolumeClaim: { claimName: studio-spool }
+    - name: tmp
+      emptyDir: { medium: Memory, sizeLimit: 768Mi }
+```
+
+The renderer needs no network at all: add a NetworkPolicy that denies all ingress and egress. There
+is no pod setting for `pids_limit: 512`; it is a setting of the kubelet.
+
+Check a node before anything else. Save the pod above as `check.yaml` with these changes: remove the
+spool volume and mount, set `restartPolicy: Never`, and give the container this command:
+
+```yaml
+      command:
+        - sh
+        - -c
+        - >-
+          bwrap --ro-bind /usr /usr --ro-bind-try /lib64 /lib64 --ro-bind-try /lib /lib
+          --dev /dev --proc /proc --unshare-all --die-with-parent --clearenv /usr/bin/true
+          && echo "OK: this node can run the renderer"
+          || echo "NOT OK: this node blocks the sandbox, see the line above"
+```
+
+Then `kubectl apply -f check.yaml`, `kubectl logs studio-renderer`, `kubectl delete -f check.yaml`.
 
 ## compose stack (`compose.yaml`)
 
@@ -139,11 +264,18 @@ STUDIO_APP_PORT=9317 docker compose -p yts-delivery \
   e2e (mocked API; no live endpoints).
 - **renderer**: typecheck, biome, `node --test` (real Chromium + ffmpeg
   inside bubblewrap; needs the runner to allow unprivileged user namespaces —
-  GitHub-hosted ubuntu runners do, but this was not verified from here).
+  GitHub-hosted ubuntu runners do, but this was not verified from here), then
+  `pnpm attack` — the 41-check hostile-scene suite against the production
+  renderer on the runner itself.
 - **images**: both images build on every push after the test jobs pass; push
   to GHCR (`ghcr.io/<repo>/studio-app`, `studio-renderer`) **only from
   `main`**, using `GITHUB_TOKEN` with `contents: read` + `packages: write`
-  (write is needed only for the main-branch push).
+  (write is needed only for the main-branch push). Before any push step, the
+  job builds the renderer **attack stage** (`--target attack`, `push: false`,
+  never tagged for GHCR) and runs it with the compose security options: the
+  attack suite plus one real demo render (ffprobe + three non-blank frames)
+  inside the built image. A failed check stops the job before the push steps
+  run (ADR 0013).
 - All actions are pinned by full commit SHA with the version in a comment;
   versions were checked against the GitHub releases API on 2026-12-17.
   Workflows validated with actionlint 1.7.12.
@@ -163,8 +295,14 @@ STUDIO_APP_PORT=9317 docker compose -p yts-delivery \
   seccomp ok but default masked paths → "Can't mount proc ... Operation not
   permitted"), and the renderer code fails jobs with `sandbox_unavailable`
   rather than running unprotected (contract-tested in `renderer/`).
+- Attack stage (`yts-attack:dev`, 2026-12-17): built with `--target attack`
+  and run with exactly the compose security options above — bubblewrap
+  preflight OK, attack suite 41/41 inside the image, demo render `state=done`
+  (bars-units, 8 s final mode), ffprobe h264 1080×1920 30/1 + aac, three
+  sampled frames not blank (stddev 42.0/46.9/50.0). 8/8 checks passed;
+  image and containers removed afterwards.
 - `actionlint` exit 0 on the workflow.
 
 Not tested here: GitHub Actions run itself (no push from this task), GHCR
-login/push, Kubernetes, live inference endpoints, the attack suite inside the
-image (`pnpm attack` runs on the host, per the renderer contract).
+login/push, Kubernetes (the pod settings and the node-check command above
+have never been run on a cluster), live inference endpoints.

@@ -154,6 +154,11 @@ jobs:
         run: pnpm lint
       - name: Tests (offline; real Chromium + ffmpeg inside bubblewrap)
         run: pnpm test
+      # ADR 0013: hostile scene code against the production renderer on the
+      # runner itself (the same suite runs again inside the built image in the
+      # images job, before anything is pushed).
+      - name: Attack suite (41 hostile-scene checks)
+        run: pnpm attack
 
   images:
     name: Build images (push to GHCR from main only)
@@ -190,6 +195,45 @@ jobs:
           tags: |
             type=sha
             type=raw,value=latest,enable={{is_default_branch}}
+      # ADR 0013 verification gate: the attack suite and one real render must
+      # pass INSIDE the built renderer image, before anything is pushed. A
+      # failed check stops the job, so the push steps below never run. The
+      # attack build stage is verification-only (push: false, never tagged for
+      # GHCR); the delivered image is the runtime stage, unchanged.
+      - name: Allow the unprivileged user namespaces the sandbox needs
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          for f in /etc/apparmor.d/*bwrap*; do
+            [ -e "$f" ] && sudo apparmor_parser -R "$f"
+          done
+      - name: Build renderer attack stage (verification only)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/renderer.Dockerfile
+          target: attack
+          push: false
+          load: true
+          tags: yts-attack:ci
+          cache-from: type=gha,scope=renderer
+          cache-to: type=gha,mode=max,scope=renderer
+      - name: Attack suite + demo render inside the built image
+        # Exactly the compose.yaml renderer security options.
+        run: |
+          docker run --rm \
+            --network none \
+            --read-only \
+            --tmpfs /tmp:size=768m \
+            --cap-drop ALL \
+            --security-opt seccomp=unconfined \
+            --security-opt systempaths=unconfined \
+            --security-opt no-new-privileges:true \
+            --user pwuser \
+            --memory 8g \
+            --cpus 4 \
+            --pids-limit 512 \
+            -e RENDERER_BROWSER_DIR=/ms-playwright \
+            yts-attack:ci
       - name: Build app image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -205,6 +249,7 @@ jobs:
         with:
           context: .
           file: docker/renderer.Dockerfile
+          target: delivered
           push: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
           tags: ${{ steps.meta-renderer.outputs.tags }}
           labels: ${{ steps.meta-renderer.outputs.labels }}

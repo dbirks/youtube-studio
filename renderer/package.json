@@ -14,6 +14,7 @@
     "test": "node --test --test-concurrency=1 tests/",
     "preattack": "pnpm build",
     "attack": "node scripts/attack.mjs",
+    "attack-image": "node scripts/attack-in-image.mjs",
     "predemo": "pnpm build",
     "demo": "node scripts/demo.mjs",
     "bench": "node scripts/bench.mjs",
