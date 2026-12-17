@@ -13,3 +13,4 @@ Decisions made while building without David present, and what was observed. Newe
   writing "ngram", with segment times only. `nemotron-3-5-asr-0-6b` returned word times but heard "eng" for "n-gram".
   `kitten-asr-medium` heard "engram".
 - **Working choice:** words checked with Qwen ASR, timing from Nemotron words aligned to the approved script. To be tested properly.
+- **Tooling (David):** uv, pnpm, React + TypeScript + Vite, Biome for linting, Postgres in a container.
