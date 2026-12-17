@@ -49,10 +49,11 @@ jobs:
         run: uv sync --frozen
       - name: Create and migrate the test databases
         run: |
-          for db in studio_core studio_director studio_produce; do
-            PGPASSWORD=studio createdb -h 127.0.0.1 -p 55440 -U studio "$db"
-          done
           uv run alembic upgrade head
+          for db in studio_director studio_produce; do
+            PGPASSWORD=studio createdb -h 127.0.0.1 -p 55440 -U studio "$db"
+            STUDIO_DATABASE_URL="postgresql+psycopg://studio:studio@127.0.0.1:55440/$db" uv run alembic upgrade head
+          done
       - name: Ruff check
         run: uv run ruff check .
       - name: Ruff format check
@@ -132,6 +133,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends bubblewrap util-linux ffmpeg fonts-dejavu-core
           # Ubuntu 24.04 blocks the unprivileged user namespaces the sandbox needs.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # Ubuntu's bwrap profile denies user namespaces inside bwrap, which Chromium's
+          # own sandbox needs. Both sandboxes stay on; only the profile goes.
+          for f in /etc/apparmor.d/*bwrap*; do
+            [ -e "$f" ] && sudo apparmor_parser -R "$f"
+          done
+          bwrap --ro-bind / / --dev /dev --proc /proc --unshare-all unshare --user --map-root-user true
+          echo "nested user namespaces work"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.23.0

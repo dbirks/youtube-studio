@@ -67,7 +67,7 @@ On this host, inside a Docker container, as the non-root `pwuser`:
 
 | setting | why |
 | --- | --- |
-| host kernel with unprivileged user namespaces (`kernel.unprivileged_userns_clone=1`, `user.max_user_namespaces > 0`; Ubuntu 24.04+ hosts also `apparmor_restrict_unprivileged_userns=0`) | bwrap `--unshare-all` creates user/PID/net/... namespaces |
+| host kernel with unprivileged user namespaces (`kernel.unprivileged_userns_clone=1`, `user.max_user_namespaces > 0`; Ubuntu 24.04+ hosts also `apparmor_restrict_unprivileged_userns=0`, and no AppArmor profile for `bwrap` that denies nested user namespaces, such as `bwrap-userns-restrict`) | bwrap `--unshare-all` creates user/PID/net/... namespaces |
 | `security_opt: seccomp=unconfined` | Docker's default seccomp profile blocks namespace creation for the unprivileged caller (bwrap fails with "No permissions to create new namespace") and blocks the syscalls Chromium's nested sandbox needs (spike finding, ADR 0013) |
 | `security_opt: systempaths=unconfined` | Docker masks paths under `/proc` by default. Masked submounts make the kernel refuse bwrap's fresh procfs mount inside the user namespace: `VFS: Mount too revealing` / EPERM (bubblewrap#738). The masks only guard host-observation paths; with no network, read-only rootfs and no capabilities this adds no meaningful exposure |
 | no capabilities required | bwrap works under `cap_drop: ALL` + `no-new-privileges:true` once user namespaces are available (verified) |

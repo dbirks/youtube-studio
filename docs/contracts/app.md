@@ -124,3 +124,18 @@ material, labelled as generated speech; the screen plays one at a time.
 - Captions are drawn into the MP4. The player shows no second caption layer; SRT and VTT are for YouTube and export.
 - Interrupted or partial work is never shown as finished. Failures keep partial results and a plain-words reason.
 - Anything mock or sample in the running app is labelled.
+
+## Narration in the owner's own voice
+The owner may replace the synthetic voice of a revision, segment by segment. Recording uses the capture API with `kind: "narration"`; nothing is ever overwritten.
+
+- `Narration { revision_id, segments: [{ segment_id, text, start_ms, end_ms, takes: [Take], chosen_take_id | null }], ready, missing: n, result_revision_id | null }`
+- `Take { id, capture_id, media_url, duration_ms, created_at, state: "checking" | "ok" | "differs" | "failed", heard, differences: [{ expected, heard }], problem | null }`
+
+| Endpoint | Result |
+|---|---|
+| `GET /api/revisions/{id}/narration` | Narration |
+| `POST /api/revisions/{id}/narration/takes` `{ capture_id, segment_id }` | 201 Take in state `checking`; the same capture again returns the same take |
+| `POST /api/revisions/{id}/narration/choose` `{ segment_id, take_id \| null }` | Narration; `null` returns to the synthetic voice |
+| `POST /api/revisions/{id}/narration/build` | 202 with a new revision in state `queued` and one `start_revise` job; 409 `nothing_chosen` without a chosen take. Segments without a take keep the synthetic voice |
+
+A take that differs from the script can still be chosen: the owner decides. Events: `narration.updated`.
