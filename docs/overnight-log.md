@@ -70,3 +70,4 @@ Decisions made while building without David present, and what was observed. Newe
 - **Speech polish merged (Qwen4).** Captions now start with the first sound of each sentence instead of about 0.28 s late (the reported "0.000 s" error is by construction: the caption is snapped to the same sound it is measured against; words
   inside a sentence are about 0.1 s off on average). A second recogniser checks every suspected mistake, "Engram" is spoken as "En-gram", and bad sentences can be spoken again up to three times. "Qwen" is spoken as "Q WEN". **For David:** listen to
   how "Qwen" and "Engram" sound; software only checks that they are recognised.
+- **Publisher review (Hydrogen): 24 more confirmed bugs** in code whose 102 tests all passed, six of them critical (a paused upload waking up and uploading twice, the token sent to the wrong port). Three repair tasks are queued; the publisher is not merged.
