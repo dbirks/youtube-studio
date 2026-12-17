@@ -401,8 +401,10 @@ export default defineScene((k) => {
   assert.deepEqual(fs.readdirSync(path.join(spool, "out", "cpu-loop-test")), ["result.json"]);
 });
 
-test("frame skipping never freezes a change made with plain three.js", async () => {
+test("frame skipping never freezes a change made with plain three.js or kit methods", async () => {
   // Step n changes exactly one property, so a property the skip check misses repeats a frame.
+  // Steps 0..11 are plain three.js mutations; steps 12..21 are kit handle methods;
+  // steps 22 and 23 change values inside a custom shader.
   const scene = `import * as THREE from "three";
 import { defineScene } from "@studio/kit";
 export default defineScene((k) => {
@@ -442,6 +444,20 @@ export default defineScene((k) => {
       dashMat,
     ), 0, 3, 8);
   line.computeLineDistances();
+  const shader = new THREE.ShaderMaterial({
+    uniforms: { level: { value: 0 }, tints: { value: [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0)] } },
+    vertexShader: "void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: "uniform float level; uniform vec3 tints[2]; void main() { gl_FragColor = vec4(tints[0] + tints[1] + vec3(0.0, level, 0.0), 1.0); }",
+  });
+  add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), shader), 7, 1, 7);
+  const table = k.table({ at: [0, 1.4, 0], rows: 2, cols: 2, height: 0.25 });
+  const rows = k.rows({ at: [4, 0, 4], count: 2, thickness: 0.3, gap: 0.1 });
+  const cells = k.cells({ at: [0, 1, 4], rows: 2, cols: 2 }); // above the plain-three plane at y=0.4
+  const ground = k.dottedGround({ center: [0, 0], radius: 6, opacity: 0.6 });
+  const arrow = k.arrow([1, 2.6, 1], [4, 2.6, 4], { head: false });
+  const bars = k.bars({ at: [-5, 0, 0], items: [{ label: "a", value: 1, unit: "x" }] });
+  const label = k.label({ at: [0, 3, 0], text: "kit methods", size: 36, locked: true });
+  k.fitCamera([table, rows, cells, arrow, bars], { padding: 0.08, dynamic: false });
   return (t: number) => {
       const n = Math.round(t / 100);
       spriteMat.opacity = 1;
@@ -458,13 +474,25 @@ export default defineScene((k) => {
       sky.groundColor.set(0x222222);
       sky.color.set(n >= 10 ? 0x00aaff : 0x222222);
       dashMat.gapSize = n >= 11 ? 0.8 : 0.2;
+      if (n >= 12) table.setOpacity(0.35);
+      if (n >= 13) table.setColor("accent");
+      if (n >= 14) table.setVisible(false);
+      if (n >= 15) rows.setPosition([4.5, 0.3, 4.5]);
+      if (n >= 16) cells.setCellColor(0, 0, "accent");
+      if (n >= 17) ground.setOpacity(0.12);
+      if (n >= 18) ground.setColor("accent");
+      if (n >= 19) label.setOpacity(0.35);
+      if (n >= 20) arrow.setPosition([0.3, 0, 0.2]);
+      if (n >= 21) bars.setOpacity(0.3);
+      shader.uniforms.level.value = n >= 22 ? 1 : 0;
+      shader.uniforms.tints.value[1].z = n >= 23 ? 1 : 0;
   };
 });
 `;
-  const steps = 12;
+  const steps = 24;
   const frames_ms = Array.from({ length: steps }, (_, n) => n * 100);
   const hashesOf = async (id) => {
-    writeJob(spool, id, { duration_ms: 2000, frames_ms, scene });
+    writeJob(spool, id, { duration_ms: 2400, frames_ms, scene });
     const result = await renderJob(config, id);
     assert.equal(result.state, "done", JSON.stringify(result.error));
     return Object.values(result.hashes.output.frames);

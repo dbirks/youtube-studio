@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { clamp01 } from "../shared/math.js";
 import type { ColorInput, Vec3 } from "../shared/types.js";
 import type { ArrowEntry, ArrowWorldSegment, KitContext } from "./context.js";
+import { boxAnchors, resolvePosition, setMaterialOpacity } from "./drawable.js";
 import type { ArrowHandle, ArrowOptions } from "./types.js";
 
 interface Segment {
@@ -33,6 +34,7 @@ export function buildArrow(
   ctx: KitContext,
   points: Vec3[],
   options: ArrowOptions = {},
+  apiName = "k.arrow",
 ): ArrowHandleImpl {
   const density = ctx.resources;
   const group = new THREE.Group();
@@ -52,7 +54,12 @@ export function buildArrow(
   const coneGeo = density.trackGeometry(new THREE.ConeGeometry(1, 1, 14, 1, false));
   const segments: Segment[] = [];
   const vecs = points.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
-  if (vecs.length < 2) throw new Error("k.arrow: at least two points are required");
+  if (vecs.length < 2)
+    throw new Error(
+      apiName === "k.arrow"
+        ? "k.arrow: at least two points are required; write: k.arrow([0, 0, 0], [1, 1, 1])"
+        : "k.connector: at least two points are required; write: k.connector([[0, 0, 0], [1, 1, 0], [2, 1, 1]])",
+    );
   let cum = 0;
   for (let i = 0; i < vecs.length - 1; i++) {
     const from = vecs[i];
@@ -170,6 +177,7 @@ export function buildArrow(
     return out;
   }
 
+  const anchors = boxAnchors(group);
   const handle: ArrowHandleImpl = {
     object: group,
     setProgress(next: number) {
@@ -180,8 +188,7 @@ export function buildArrow(
     setOpacity(alpha: number) {
       const a = clamp01(alpha);
       for (const mat of [baseMat, headMat]) {
-        mat.transparent = a < 1;
-        mat.opacity = a;
+        setMaterialOpacity(mat, a);
       }
       return handle;
     },
@@ -194,6 +201,20 @@ export function buildArrow(
     setVisible(next: boolean) {
       group.visible = next;
       return handle;
+    },
+    setPosition(a: number | Vec3, b?: number, c?: number) {
+      const [x, y, z] = resolvePosition(a, b, c);
+      group.position.set(x, y, z);
+      return handle;
+    },
+    center() {
+      return anchors.center();
+    },
+    top() {
+      return anchors.top();
+    },
+    edge(side) {
+      return anchors.edge(side);
     },
   };
   const id = ctx.nextId("arrow");

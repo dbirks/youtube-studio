@@ -34,6 +34,97 @@ test("compile accepts global defineScene and global THREE-style typed API", () =
   assert.equal(result.ok, true);
 });
 
+test("every contract kit example compiles against the kit", () => {
+  const doc = fs.readFileSync(path.join(root, "..", "docs", "contracts", "renderer.md"), "utf8");
+  const start = doc.indexOf("### Toolkit surface");
+  assert.ok(start >= 0, "contract has no Toolkit surface section");
+  const end = doc.indexOf("\n## ", start);
+  const section = doc.slice(start, end < 0 ? doc.length : end);
+  const blocks = [...section.matchAll(/```ts\n([\s\S]*?)```/g)].map((m) => m[1]);
+  assert.ok(blocks.length >= 6, `expected example blocks, got ${blocks.length}`);
+  for (const block of blocks) {
+    const scene = `import * as THREE from "three";\nimport { defineScene } from "@studio/kit";\nexport default defineScene((k) => {\n${block}  return () => {};\n});\n`;
+    const result = compileScene(scene, "contract-example");
+    assert.ok(
+      result.ok,
+      `contract example failed to compile:\n${block}\n${(result.errors ?? [])
+        .map((e) => e.message)
+        .join("\n")}`,
+    );
+  }
+});
+
+test("the guesses that failed model scenes now type-check", () => {
+  // These are the exact call shapes the two compared models wrote from the kit
+  // reference (setVisible/setOpacity on a table, a plain string cellColor,
+  // setPosition([x, y, z]), a writable-looking .visible) plus the new common
+  // handle surface; all must compile.
+  const scene = `import { defineScene } from "@studio/kit";
+export default defineScene((k) => {
+  const table = k.table({ at: [0, 0, 0], rows: 3, cols: 8, cellColor: "accent", rowColors: ["lavender", "accent"], highlightRows: [0] });
+  table.setVisible(false).setOpacity(0.5).setColor("lavender");
+  table.setPosition([1, 2, 3]);
+  table.setPosition(4, 5, 6);
+  const cell = table.cell(1, 2);
+  cell.setPosition([0, 0, 0]);
+  cell.center();
+  cell.top();
+  cell.edge("left");
+  const cells = k.cells({ at: [0, 0, 0], rows: 4, cols: 4, rowColors: "lavender", color: "muted" });
+  cells.setPosition(0, 0, 0);
+  cells.setColor("accent");
+  cells.setRowColor(0, "accent");
+  cells.setCellColor(0, 0, "#ff0000");
+  cells.center();
+  cells.top();
+  cells.edge("front");
+  const rows = k.rows({ at: [0, 0, 0], count: 3, colors: (i: number) => (i === 1 ? "accent" : "lavender") });
+  rows.setVisible(true);
+  rows.setOpacity(1);
+  rows.setColor("muted");
+  rows.setPosition([0, 1, 0]);
+  rows.center();
+  rows.top();
+  rows.edge("right");
+  const ground = k.dottedGround();
+  ground.setVisible(false);
+  ground.setOpacity(0.3);
+  ground.setColor("accent");
+  ground.setPosition([0, 0, 0]);
+  ground.center();
+  ground.top();
+  ground.edge("bottom");
+  const arrow = k.arrow([0, 0, 0], [1, 1, 1]);
+  arrow.setPosition([0, 0, 0]);
+  arrow.center();
+  arrow.top();
+  arrow.edge("front");
+  const bars = k.bars({ at: [0, 0, 0], items: [{ label: "a", value: 1, unit: "x" }], valueFormat: "x" });
+  bars.setVisible(true);
+  bars.setOpacity(0.8);
+  bars.setColor("accent");
+  bars.setPosition([0, 0, 0]);
+  bars.center();
+  bars.top();
+  bars.edge("left");
+  bars.setReveal(0.5);
+  const label = k.label({ at: [0, 1, 0], text: "t", opacity: 0.5 });
+  label.setOpacity(0.2);
+  const text = k.text({ at: [90, 120], text: "t", opacity: 0.4 });
+  text.setOpacity(0.2);
+  const panel = k.panel({ at: [90, 200], width: 400, lines: ["a"], opacity: 0.9 });
+  panel.setOpacity(0.5);
+  const box = k.box({ at: [0, 0, 0] });
+  box.setSize([1, 2, 3]);
+  box.setPosition(1, 2, 3);
+  k.fitCamera([table, cells, rows, arrow, bars, box], { dynamic: false });
+  return (t) => {};
+});
+`;
+  const result = compileScene(scene, "guesses");
+  assert.equal(result.ok, true, (result.errors ?? []).map((e) => e.message).join("\n"));
+});
+
 test("compile rejects imports other than three and the toolkit with line numbers", () => {
   const src = `import fs from "node:fs";
 import { defineScene } from "@studio/kit";

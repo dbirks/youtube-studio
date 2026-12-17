@@ -117,27 +117,93 @@ A frame is fully determined by seeking to its timestamp: the update function rec
 
 ### Toolkit surface (SceneKit `k`)
 
-Constants/fields: `k.width` (1080), `k.height` (1920), `k.fps` (30), `k.duration_ms`, `k.seed`, `k.palette` (`bg`, `lavender`, `text`, `muted`, `ink`, `accent` hex strings plus `resolve(token|hex)`), `k.scene` (THREE.Scene), `k.camera` (THREE.OrthographicCamera). Colors accept palette tokens or `#rgb`/`#rrggbb`.
+Fields: `k.width` (1080), `k.height` (1920), `k.fps` (30), `k.duration_ms`, `k.seed`, `k.palette` (`bg`, `lavender`, `text`, `muted`, `ink`, `accent` plus `resolve(token|hex)`), `k.scene` (THREE.Scene), `k.camera` (THREE.OrthographicCamera). Colors: palette tokens or `#rgb`/`#rrggbb`; anything else throws an error saying what to write. Options use the same names everywhere: `at`, `size`, `color`, `opacity`. Where a per-row or per-cell argument accepts a function it also accepts a plain value, and vice versa (`cellColor`, `rowColors`, `colors`, `valueFormat`, label `at`).
 
-Time/easing: `k.marker(name)` returns the time in ms for a job marker and throws a readable error listing available markers if missing; `k.between(a, b, t_ms?)` clamps progress `(t - a)/(b - a)` using current frame time by default; `k.ease(t)` = ease-in-out cubic, `k.easeIn`, `k.easeOut`, `k.smoothstep(edge0, edge1, x)`, `k.clamp01`, `k.lerp`.
+Time, easing and seeded randomness (stable per index/key, from `job.seed`):
 
-Geometry primitives (all coordinates world units, footprints on integer grid positions where practical):
+```ts
+k.marker("start") // ms for a job.json marker; an unknown name throws and lists the available ones
+k.between(0, 1000) // 0..1 progress from a..b at the current frame time; k.between(a, b, tMs) to pick t
+k.ease(0.5) // ease-in-out cubic; also k.easeIn, k.easeOut
+k.smoothstep(0, 1, 0.5); k.clamp01(1.4); k.lerp(0, 10, 0.5)
+k.random(0) // one seeded draw per index
+k.randomKey("token") // one seeded draw per key
+```
 
-- `k.box({ at: [x0,y0,z0], size?: [w,h,d], color?, ink?: boolean, edges?: boolean, opacity? })` — box occupying `[x0,x0+w] × [y0,y0+h] × [z0,z0+d]` from its bottom-left-back corner; three-band flat shading (top +22% white, front base, side −22% black), ink back-side silhouette and 1 px edges. Returns `{ object, mesh, setColor, setOpacity, setVisible, setPosition, setSize, setHeight, center(), top(), edge(side) }`; `setHeight(h)` sets absolute height (used for growing slabs); `top()` returns the top-center world point and `center()` the center (use `() => box.top()` for anchored animation). `edge("left"|"right"|"front"|"bottom")` returns a world-space anchor on a visible face: `"front"` is the front (+z) face centre, `"bottom"` is the bottom edge midpoint of that front face, `"left"`/`"right"` are the midpoints of the front-face left/right vertical edges. Use these anchors so arrows end on the visible slab instead of passing through it; the whole arrow (start, shaft and cone head) stays visible. `"left"` / `"right"` refer to the front-face edges deliberately: on an isometric stack the left/right silhouette edges are visible even when the side face is hidden.
-- `k.slab(options)` alias of `k.box`.
-- `k.rows({ at, count, width?, depth?, thickness?, gap?, color?, colors?, ink?, opacity? })` — vertical stack of slabs at `at` (x/z lower corner, y bottom), each next at `y + i*(thickness+gap)`; returns `{ object, slabs, slab(i), top() }`.
-- `k.table({ at, rows, cols, cellWidth?, cellDepth?, height?, gap?, color?, rowColor?, cellColor?, highlightRows?, highlightColor?, opacity? })` — grid of individual boxes for modest tables (limit 1600 cells; use `k.cells` above that); returns `{ object, boxes, cell(row,col), row(row) }`.
-- `k.cells({ at, rows, cols, cellWidth?, cellDepth?, height?, gap?, color?, rowColors?: array | fn, highlightRows?, highlightColor?, opacity? })` — instanced cells for very large tables (up to 16,384 cells), drawn as three instanced plane sets (top/front/side bands) plus an instanced ink silhouette; returns `{ object, rows, cols, cellTop(row,col), cellCenter(row,col), rowCenter(row), setCellColor(row,col,color), setRowColor(row,color), setVisible, setOpacity }`. `rowColors` is per-row; cell color lookup uses `rowColors` at build; dynamic `setRowColor`/`setCellColor` update instance colors.
-- `k.dottedGround({ center?: [x,z], radius?: 16, near?: 2, far?: 12, size?: 6.5, opacity?: 0.72, color?: "lavender" })` — integer-position dotted ground shader fading with distance; excluded from outlines/fit/occlusion.
-- `k.arrow(from: [x,y,z], to: [x,y,z], { color?, radius?, head?, headRadius?, headLength?, opacity? })` and `k.connector(points[], options)` — world-space cylinder connector with optional cone head; `setProgress(0..1)` reveals the shaft and head deterministically along its length, `setOpacity`, `setColor`, `setVisible`. Visible arrow/connector segments (shaft plus cone head at its real radius) are registered as obstacles for label placement and as projected screen segments with thickness for layout checks; end arrows on a visible face/edge anchor (`slab.edge(...)` or a visible box corner) rather than inside a closed stack, so the whole arrow stays visible and the head touches the object.
-- `k.label({ at: [x,y,z] | (() => [x,y,z]), text, size?: 36, color?, font?: "mono"|"sans", weight?: 500|600, offset?: [dx,dy], prefer?: "auto"|"above"|"below"|"left"|"right", leader?: true, locked?: false, alpha?: 1, visible?: true })` — overlay label anchored to a world point (pass a function for moving objects), drawn with an optional leader line and deterministic collision avoidance. Placement tries candidate rectangles around the projected anchor in preferred direction order (`prefer`), rejecting overlaps with fixed text/code panels, captions, previously placed labels, projected geometry hulls and arrow/connector segments (with thickness plus clearance), so it stays inside the 90/120/990/1540 safe area and prefers clear space. `offset` is an explicit top-left pixel offset from the anchor (overrides the preferred candidate order); `locked: true` fixes the label at that preferred/offset position and disables collision avoidance (bars uses it for value/category labels). A leader is drawn only when the label box is more than 40 px from its projected anchor; it starts at the label-box edge, never crosses text (the leader is omitted if it would cross another text box), and is clipped at the first projected geometry boundary so it never runs across the measured object. `locked` labels are accepted when the layout permits their fixed position. Returns `setText`, `setAt`, `setVisible`, `setAlpha`, `setColor`, `setOffset`. Labels are rendered opaque-ish when `alpha >= 0.9` for contrast checks; label reports include their projected `anchor` point.
-- `k.text({ at: [x,y] (top-left or aligned anchor), text, size?: 36, color?, font?, weight?, align?: "left"|"center"|"right", alpha?, visible? })` — plain 2D overlay text, supports `\n`; fixed position (does not collision-avoid). `setText/setVisible/setAlpha/setColor`.
-- `k.panel({ at: [x,y], width, lines[], title?, fontSize?: 36, color?, bg?: "ink", border?: "muted", padding?: 14, lineNumbers?, highlightLine?, alpha?, visible? })` — monospace code/text panel drawn on the overlay with opaque background/border; title uses sans 600; `highlightLine` highlights a 0-based line; returns `setLines/setTitle/setHighlightLine/setAlpha/setVisible`. Panel text is a `code` layout item whose contrast is checked against the panel background.
-- `k.bars({ at, items: [{label, value, unit, color?}], maxHeight?: 4, spacing?: 2, barWidth?: 1, barDepth?: 1, title?, note?, baseline?: true, labelSize?: 36, valueFormat? })` — 3D bars on a thin baseline slab, oriented so all bar baselines share one horizontal screen line (the bars group is aligned to the fitted camera's ground horizontal and re-laid out after camera fitting; largest value reads highest on screen). Heights scale relative to the maximum value. Value labels (include unit or `valueFormat`) are locked directly centred above each bar's visible top edge; category labels are locked centred below each bar on the baseline. If neighbours would collide, the layout increases spacing or shrinks bar width within the fit; labels are never relocated toward another bar. Returns `{ object, bars, valueLabels, setReveal(progress) }`; `valueLabels` lets a scene hide value text until bars have grown.
-- `k.fitCamera(targets, { azimuth?: 45, elevation?: 35.264, padding?: 0.06 /* 0..0.35 */, dynamic?: true })` — isometric orthographic camera fit to the non-caption safe area (`x 90..990`, `y 120..1540`, centered at `(540, 830)`); orthographic aspect is preserved (`halfW/halfH = W/H`), bounds are projected onto the camera plane and fitted without distortion; `dynamic` refits each frame to moving objects (default true). With `{ dynamic: false }` it fits once at build time. If `fitCamera` is never called, the first frame auto-fits all registered geometry with defaults.
+Geometry primitives (world units; a box occupies `[at, at + size]` from its bottom-left-back corner; three-band flat shading, ink silhouette, 1 px edges):
+
+```ts
+const box = k.box({ at: [0, 0, 0], size: [1, 2, 1], color: "lavender", ink: true, edges: true, opacity: 1 })
+k.slab({ at: [0, 0, 0], size: [2, 0.3, 1] }) // alias of k.box
+box.setHeight(1.5) // absolute height, for growing slabs
+const rows = k.rows({ at: [0, 0, 0], count: 8, width: 4, depth: 1.6, thickness: 0.32, gap: 0.18, colors: (i: number) => (i === 2 ? "accent" : "lavender") })
+const table = k.table({ at: [2, 8, 2], rows: 3, cols: 8, cellWidth: 0.5, cellDepth: 0.5, height: 0.3, gap: 0.1, color: "lavender", rowColors: "muted", cellColor: (r: number, c: number) => (r === c ? "accent" : undefined), highlightRows: [0], highlightColor: "accent" })
+const cells = k.cells({ at: [0, 0, 0], rows: 72, cols: 28, color: "#594d75", rowColors: (row: number) => (row % 2 ? "#4d4167" : "#594d75") })
+k.dottedGround({ center: [0, 0], radius: 16, near: 4, far: 22, size: 6, opacity: 0.6, color: "lavender" })
+```
+
+`k.rows` stacks slabs at `at` (each next at `y + i*(thickness+gap)`). `k.table` is a grid of individual boxes (limit 1600 cells); above that use `k.cells` (instanced, limit 16,384). `k.dottedGround` defaults: `radius 16, near 2, far 12, size 6.5, opacity 0.72`; a flat dot field, excluded from fit/occlusion.
+
+Connectors (world-space cylinders with an optional cone head; visible segments are registered as label-placement obstacles and layout-check segments):
+
+```ts
+const arrow = k.arrow([0, 0, 0], [1, 2, 1], { color: "accent", radius: 0.045, head: true, headRadius: 0.14, headLength: 0.34, opacity: 1 })
+k.connector([[0, 0, 0], [1, 1, 0], [2, 1, 1]], { color: "lavender", radius: 0.04 })
+arrow.setProgress(0.5) // reveals shaft and head deterministically along the length
+```
+
+End arrows on a visible face/edge anchor (`box.edge(...)`) rather than inside a closed stack so the whole arrow stays visible.
+
+Overlay items are screen-space, not world objects (no `object`, `setPosition`, `center/top/edge`; `setOpacity` is an alias of `setAlpha`):
+
+```ts
+const box = k.box({ at: [0, 0, 0], size: [1, 1, 1] })
+const label = k.label({ at: () => box.top(), text: "one box", size: 36, color: "text", font: "mono", weight: 500, offset: [0, 0], prefer: "auto", leader: true, locked: false, alpha: 1, opacity: 1, visible: true, id: "l1" })
+k.text({ at: [90, 120], text: "title", size: 36, color: "text", font: "sans", weight: 600, align: "left", alpha: 1, opacity: 1, visible: true })
+k.panel({ at: [90, 200], width: 620, lines: ["fnv1a(token) mod 8"], title: "hash", fontSize: 36, color: "text", bg: "ink", border: "muted", padding: 14, lineNumbers: false, highlightLine: 0, alpha: 1, opacity: 1, visible: true })
+label.setText("still one box")
+label.setAt([0, 2, 0])
+```
+
+Label `at` is a world point or a function of it (for moving objects); placement tries candidate rectangles around the projected anchor in `prefer` order, rejecting overlaps with panels, captions, other labels, geometry hulls and arrow segments, and stays inside the safe area. `offset` is an explicit top-left pixel offset; `locked: true` fixes the label there and disables collision avoidance. A leader is drawn only when the box is >40 px from the anchor, never crosses text, and is clipped at the first geometry boundary. Text supports `\n` at a fixed position. Panel `highlightLine` is 0-based.
+
+Bars (3D bars on a thin baseline slab, aligned so all baselines share one horizontal screen line; heights relative to the maximum value; value labels locked above each bar's visible top, category labels below):
+
+```ts
+const bars = k.bars({ at: [-2.4, 0, -0.5], items: [{ label: "baseline", value: 67.3, unit: "ms/frame", color: "muted" }], maxHeight: 4.6, spacing: 2.2, barWidth: 1, barDepth: 1, baseline: true, labelSize: 36, valueFormat: (item: { label: string; value: number; unit: string }) => `${item.value} ${item.unit}` })
+bars.setReveal(0.5) // 0..1 growth; hide bars.valueLabels[i].setVisible(...) until a bar has grown
+```
+
+Camera and raw three.js objects:
+
+```ts
+const box = k.box({ at: [0, 0, 0], size: [1, 1, 1] })
+const rows = k.rows({ at: [0, 0, 0], count: 2 })
+const cells = k.cells({ at: [0, 0, 4], rows: 2, cols: 2 })
+const bars = k.bars({ at: [-5, 0, 0], items: [{ label: "a", value: 1, unit: "x" }] })
+k.fitCamera([box, rows, cells, bars], { azimuth: 45, elevation: 35.264, padding: 0.06, dynamic: true })
+k.fitCamera(cells, { dynamic: false }) // fits once at build time; without fitCamera the first frame auto-fits everything
+const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial())
+k.add(mesh, { geometry: false }) // registers the bounding box for fit/occlusion unless geometry: false
+```
+
+`fitCamera` fits the targets to the non-caption safe area preserving the orthographic aspect; `dynamic` (default) refits each frame, `{ dynamic: false }` fits once; `padding` is 0..0.35.
+
+Handles. Every drawing handle has the same core: `object`, `setVisible(v)`, `setOpacity(a)`, `setColor(c)`, `setPosition(x, y, z)` or `setPosition([x, y, z])`, `center()`, `top()`, `edge("left" | "right" | "front" | "bottom")`. Setters chain; anchors return world `Vec3`s. On composite handles (rows, table, cells, bars, arrow) `center/top/edge` are points on the object's world-space bounding box with box face semantics (`front` = +z face centre, `bottom` = its bottom edge midpoint, `left`/`right` = its vertical edge midpoints) and `setPosition` offsets the whole handle (children sit at world coordinates).
+
+| handle | from | extras |
+| --- | --- | --- |
+| `BoxHandle` | `k.box`, `k.slab` | `mesh`, `setSize(w, h, d)` or `setSize([w, h, d])`, `setHeight(h)` |
+| `RowsHandle` | `k.rows` | `slabs`, `slab(i)`; `top()` is the top slab's top-centre |
+| `TableHandle` | `k.table` | `boxes` (rows x cols grid of `BoxHandle`), `cell(r, c)`, `row(r)` |
+| `CellsHandle` | `k.cells` | `rows`, `cols`, `cellTop(r, c)`, `cellCenter(r, c)`, `rowCenter(r)`, `setCellColor(r, c, color)`, `setRowColor(r, color)`; `setColor` repaints every cell |
+| `GroundHandle` | `k.dottedGround` | none; flat at y = 0 with no faces: `center()`/`top()` are the fade centre, `edge(side)` a point on its square footprint |
+| `ArrowHandle` | `k.arrow`, `k.connector` | `setProgress(0..1)` |
+| `BarsHandle` | `k.bars` | `bars`, `valueLabels`, `setReveal(p)`; `setColor` recolours the bars (the baseline slab stays neutral) |
+
+Kit runtime errors (bad options, unknown marker, invalid color, wrong argument shape) name the call, what to write instead and a one-line example, and surface as `scene_runtime_error`.
 
 Layout and overlay rules: captions are owned by the harness and drawn on top of the scene overlay; scenes cannot draw or replace captions. Captions use IBM Plex Sans 600, 60 px shrinking to 44 px to fit at most two lines at 820 px max width, bottom anchored at y = 1470, drawn inside 90 px side margins. Two-line wraps are balanced by width so an orphan word is not left alone on the second line. Each cue fades in over 120 ms and stays fully opaque until `end_ms`; it fades out over the next 150 ms, cut short by the next cue. Cues that follow each other directly are swapped without a fade. `alpha >= 0.9` frames are contrast-checked; fade frames are intentional and skipped. Scenes are expected to leave the lower caption band visually clear (use `k.fitCamera` padding or layout; `text_overlaps_caption` and `contrast_below_4_5` flag mistakes). Only the Latin subset of IBM Plex Mono/Sans is bundled; use ASCII punctuation (`->`, `x`, `|`, `-`) rather than arrow/emoji glyphs. Text below 34 px is flagged. Fonts are loaded before the scene boots; rasterization and measurements use the pinned woff2 files.
-
 ## Layout report (automatic fixing input)
 
 For every sampled frame, after WebGL rendering and overlay/caption composition, the browser harness analyzes the base scene pixels and overlay items. Problems are returned per frame in `report.json` and flattened (with `frame`) into `result.json` `layout_problems`:
@@ -220,7 +286,7 @@ Measured baseline: 100–340 ms/frame depending on scene (a 34 s huge-table took
 
 Fixes, all pixel-identical (proven below):
 
-- **Identical-frame skip** (`src/harness/state-hash.ts`, `page.ts`): after `update(t)` the page hashes the full scene graph + camera (object matrices, visibility, render order, layers, geometry attribute versions/counts, morph influences, every own property of every material and light, texture placement, instance buffers, shader uniforms, fog/background, camera projection + world matrix), the overlay registry state (label/text/panel fields incl. evaluated anchors) and the caption layout. Frames whose objects or materials carry draw callbacks (`onBeforeRender`, `onAfterRender`, `onBeforeCompile`) are never skipped. A test changes eleven plain-three.js properties one at a time and compares every frame with skipping off (an earlier hand-picked property list froze ten of them without an error). If all three equal the previous frame's, the picture cannot change: drawing, compositing, PNG encoding and transfer are skipped and the worker reuses the previous frame's PNG bytes for ffmpeg, the saved frame file and the poster; sampled-frame reports are re-analysed from the retained (identical) canvases. `k.cells` `setCellColor` skips the instance-color re-upload when the color is unchanged (scenes repaint every cell every frame), and `bandsFor` is memoized, so static stretches hash stable. Motion fingerprints are computed from the unchanged composite, so motion reports are unaffected.
+- **Identical-frame skip** (`src/harness/state-hash.ts`, `page.ts`): after `update(t)` the page hashes the full scene graph + camera (object matrices, visibility, render order, layers, geometry attribute versions/counts, morph influences, every own property of every material and light, texture placement, instance buffers, shader uniforms (shallow: nested uniform objects are seen only via a version bump, which kit ground handles emit on change), fog/background, camera projection + world matrix), the overlay registry state (label/text/panel fields incl. evaluated anchors) and the caption layout. Frames whose objects or materials carry draw callbacks (`onBeforeRender`, `onAfterRender`, `onBeforeCompile`) are never skipped. A test changes 22 properties one at a time (11 plain-three.js, 11 kit handle methods) and compares every frame with skipping off (an earlier hand-picked property list froze ten of them without an error). If all three equal the previous frame's, the picture cannot change: drawing, compositing, PNG encoding and transfer are skipped and the worker reuses the previous frame's PNG bytes for ffmpeg, the saved frame file and the poster; sampled-frame reports are re-analysed from the retained (identical) canvases. `k.cells` `setCellColor` skips the instance-color re-upload when the color is unchanged (scenes repaint every cell every frame), and `bandsFor` is memoized, so static stretches hash stable. Motion fingerprints are computed from the unchanged composite, so motion reports are unaffected.
 - **`cpus: 2 → 4` default**, clamped to available cores: SwiftShader rasterization and readback scale sub-linearly with cores (~1.6× per job on this 8-core host); pixels are unaffected (verified: identical MP4s at cpus 2 and 4).
 - **Opt-in `STUDIO_PIXEL_SKIP=1`**: a full-resolution composite hash catches frames whose state changed but whose pixels did not (raw-three mutations that bump buffer versions without changing content). Off by default because it costs ~6–12 ms per rendered frame and never fired on the kit-driven demos; when on, output is still byte-identical (verified on bars-units 8 s: 2 frames reused, same MP4 sha256).
 
@@ -243,4 +309,4 @@ Tried and rejected: drawing overlay/captions directly onto the composite canvas 
 
 ## Verification and caveats
 
-Commands from `renderer/`: `pnpm typecheck`, `pnpm lint`, `pnpm test` (27 node:test assertions covering compiler/policy diagnostics, job validation, preview/final artifacts, hashes, layout codes, motion detection, idempotency, cancel before/during, sandbox unavailable, output limit, invalid job, arrow-crossing and label-nearer layout checks, bars layout, caption wrapping/fade and unbounded-loop errors), `pnpm attack` (41/41 checks), `pnpm demo` (All 4 PASSED), `node scripts/bench.mjs`, `node scripts/proof.mjs <tag>` (pixel-proof manifests). The tests and demos run real Chromium + ffmpeg inside bubblewrap on this machine; no phone playback, external/live inference, GPU backend, container build, or cluster deployment was tested. Determinism is hash-stable on this host's SwiftShader for the tested scenes (the bars-units cross-run caveat above is the one observed exception, present on HEAD too); GPU/Vulkan output differs materially (spike note). Audio in demos is synthetic tone+clicks, not speech; captions are burned-in, and no SRT/WebVTT sidecar exists in this contract. Untested/residual: memory peak ~1.59 GiB per 240-frame job means 2 concurrent jobs need ~3.2 GiB headroom; the 1.5 GiB container spec from the spike should be raised or jobs serialized. `compileScene` costs ~0.8 s per scene (TypeScript program from disk); acceptable for draft/short renders but not yet cached across jobs. The tick-seek/determinism full-frame hash manifest and per-revision asset manifests remain future work (ADR 0011/0013 direction).
+Commands from `renderer/`: `pnpm typecheck`, `pnpm lint`, `pnpm test` (29 node:test tests covering compiler/policy diagnostics, contract-example and model-guess compilation, job validation, preview/final artifacts, hashes, layout codes, motion detection, idempotency, cancel before/during, sandbox unavailable, output limit, invalid job, arrow-crossing and label-nearer layout checks, bars layout, caption wrapping/fade and unbounded-loop errors), `pnpm attack` (41/41 checks), `pnpm demo` (All 4 PASSED), `node scripts/bench.mjs`, `node scripts/proof.mjs <tag>` (pixel-proof manifests). The tests and demos run real Chromium + ffmpeg inside bubblewrap on this machine; no phone playback, external/live inference, GPU backend, container build, or cluster deployment was tested. Determinism is hash-stable on this host's SwiftShader for the tested scenes (the bars-units cross-run caveat above is the one observed exception, present on HEAD too); GPU/Vulkan output differs materially (spike note). Audio in demos is synthetic tone+clicks, not speech; captions are burned-in, and no SRT/WebVTT sidecar exists in this contract. Untested/residual: memory peak ~1.59 GiB per 240-frame job means 2 concurrent jobs need ~3.2 GiB headroom; the 1.5 GiB container spec from the spike should be raised or jobs serialized. `compileScene` costs ~0.8 s per scene (TypeScript program from disk); acceptable for draft/short renders but not yet cached across jobs. The tick-seek/determinism full-frame hash manifest and per-revision asset manifests remain future work (ADR 0011/0013 direction).

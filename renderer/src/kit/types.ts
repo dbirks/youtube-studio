@@ -27,18 +27,30 @@ export interface BoxOptions {
 
 export type BoxEdge = "left" | "right" | "front" | "bottom";
 
-export interface BoxHandle {
+/**
+ * Core of every drawing handle: visibility, opacity, color, position and the
+ * world-space anchors center()/top()/edge(side). Setters return the handle for
+ * chaining. setPosition accepts both (x, y, z) and [x, y, z]. On composite
+ * handles center/top/edge are points on the object's world-space bounding box
+ * with box face semantics; setPosition moves the whole handle.
+ */
+export interface Drawable {
   readonly object: THREE.Object3D;
-  readonly mesh: THREE.Mesh;
-  setColor(color: ColorInput): this;
-  setOpacity(alpha: number): this;
   setVisible(visible: boolean): this;
+  setOpacity(alpha: number): this;
+  setColor(color: ColorInput): this;
   setPosition(x: number, y: number, z: number): this;
-  setSize(w: number, h: number, d: number): this;
-  setHeight(h: number): this;
+  setPosition(at: Vec3): this;
   center(): Vec3;
   top(): Vec3;
   edge(side: BoxEdge): Vec3;
+}
+
+export interface BoxHandle extends Drawable {
+  readonly mesh: THREE.Mesh;
+  setSize(w: number, h: number, d: number): this;
+  setSize(size: [number, number, number]): this;
+  setHeight(h: number): this;
 }
 
 export interface RowsOptions {
@@ -49,17 +61,22 @@ export interface RowsOptions {
   thickness?: number;
   gap?: number;
   color?: ColorInput;
-  colors?: ColorInput[];
+  /** Per-slab colors: an array, a function of the index, or omitted. */
+  colors?: ColorInput[] | ((index: number) => ColorInput | undefined);
   ink?: boolean;
   opacity?: number;
 }
 
-export interface RowsHandle {
-  readonly object: THREE.Object3D;
+export interface RowsHandle extends Drawable {
   readonly slabs: BoxHandle[];
   slab(index: number): BoxHandle;
-  top(): Vec3;
 }
+
+/** A per-cell color: one value for every cell, or a function of (row, col). */
+export type CellColorInput = ColorInput | ((row: number, col: number) => ColorInput | undefined);
+
+/** A per-row color: one value for every row, an array, or a function of row. */
+export type RowColorInput = ColorInput | ColorInput[] | ((row: number) => ColorInput | undefined);
 
 export interface TableOptions {
   at: Vec3;
@@ -70,15 +87,16 @@ export interface TableOptions {
   height?: number;
   gap?: number;
   color?: ColorInput;
+  /** Legacy alias of rowColors (one color for all rows); rowColors wins. */
   rowColor?: ColorInput;
-  cellColor?: (row: number, col: number) => ColorInput | undefined;
+  rowColors?: RowColorInput;
+  cellColor?: CellColorInput;
   highlightRows?: number[];
   highlightColor?: ColorInput;
   opacity?: number;
 }
 
-export interface TableHandle {
-  readonly object: THREE.Object3D;
+export interface TableHandle extends Drawable {
   readonly boxes: BoxHandle[][];
   cell(row: number, col: number): BoxHandle;
   row(row: number): BoxHandle[];
@@ -93,14 +111,13 @@ export interface CellsOptions {
   height?: number;
   gap?: number;
   color?: ColorInput;
-  rowColors?: ColorInput[] | ((row: number) => ColorInput | undefined);
+  rowColors?: RowColorInput;
   highlightRows?: number[];
   highlightColor?: ColorInput;
   opacity?: number;
 }
 
-export interface CellsHandle {
-  readonly object: THREE.Object3D;
+export interface CellsHandle extends Drawable {
   readonly rows: number;
   readonly cols: number;
   cellTop(row: number, col: number): Vec3;
@@ -108,8 +125,6 @@ export interface CellsHandle {
   cellCenter(row: number, col: number): Vec3;
   setCellColor(row: number, col: number, color: ColorInput): this;
   setRowColor(row: number, color: ColorInput): this;
-  setVisible(visible: boolean): this;
-  setOpacity(alpha: number): this;
 }
 
 export interface GroundOptions {
@@ -122,9 +137,11 @@ export interface GroundOptions {
   color?: ColorInput;
 }
 
-export interface GroundHandle {
-  readonly object: THREE.Object3D;
-}
+/**
+ * The ground is a flat dot field at y = 0: center()/top() return the field
+ * centre and edge(side) a point on its square footprint (no faces exist).
+ */
+export type GroundHandle = Drawable;
 
 export interface ArrowOptions {
   color?: ColorInput;
@@ -135,12 +152,8 @@ export interface ArrowOptions {
   opacity?: number;
 }
 
-export interface ArrowHandle {
-  readonly object: THREE.Object3D;
+export interface ArrowHandle extends Drawable {
   setProgress(progress: number): this;
-  setOpacity(alpha: number): this;
-  setColor(color: ColorInput): this;
-  setVisible(visible: boolean): this;
 }
 
 export type Anchor = Vec3 | (() => Vec3);
@@ -158,6 +171,8 @@ export interface LabelOptions {
   /** Keep the label at its preferred/offset position; do not relocate it during collision avoidance. */
   locked?: boolean;
   alpha?: number;
+  /** Alias of alpha (same name as the 3D handles' opacity). */
+  opacity?: number;
   visible?: boolean;
   id?: string;
 }
@@ -167,6 +182,8 @@ export interface LabelHandle {
   setAt(at: Anchor): this;
   setVisible(visible: boolean): this;
   setAlpha(alpha: number): this;
+  /** Alias of setAlpha (same name as the 3D handles' opacity). */
+  setOpacity(alpha: number): this;
   setColor(color: ColorInput): this;
   setOffset(offset: [number, number]): this;
 }
@@ -180,6 +197,8 @@ export interface TextOptions {
   weight?: 500 | 600;
   align?: "left" | "center" | "right";
   alpha?: number;
+  /** Alias of alpha (same name as the 3D handles' opacity). */
+  opacity?: number;
   visible?: boolean;
 }
 
@@ -187,6 +206,8 @@ export interface TextHandle {
   setText(text: string): this;
   setVisible(visible: boolean): this;
   setAlpha(alpha: number): this;
+  /** Alias of setAlpha (same name as the 3D handles' opacity). */
+  setOpacity(alpha: number): this;
   setColor(color: ColorInput): this;
 }
 
@@ -203,6 +224,8 @@ export interface PanelOptions {
   lineNumbers?: boolean;
   highlightLine?: number;
   alpha?: number;
+  /** Alias of alpha (same name as the 3D handles' opacity). */
+  opacity?: number;
   visible?: boolean;
 }
 
@@ -211,6 +234,8 @@ export interface PanelHandle {
   setTitle(title: string | undefined): this;
   setHighlightLine(index: number | undefined): this;
   setAlpha(alpha: number): this;
+  /** Alias of setAlpha (same name as the 3D handles' opacity). */
+  setOpacity(alpha: number): this;
   setVisible(visible: boolean): this;
 }
 
@@ -232,11 +257,11 @@ export interface BarsOptions {
   note?: string;
   baseline?: boolean;
   labelSize?: number;
-  valueFormat?: (item: BarItem) => string;
+  /** One text for every bar, or a function of the item. */
+  valueFormat?: string | ((item: BarItem) => string);
 }
 
-export interface BarsHandle {
-  readonly object: THREE.Object3D;
+export interface BarsHandle extends Drawable {
   readonly bars: BoxHandle[];
   readonly valueLabels: LabelHandle[];
   setReveal(progress: number): this;

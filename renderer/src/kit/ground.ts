@@ -1,7 +1,10 @@
 // Unobtrusive dotted ground at integer world positions, fading with distance.
 import * as THREE from "three";
+import { clamp01 } from "../shared/math.js";
+import type { Vec3 } from "../shared/types.js";
 import type { KitContext } from "./context.js";
-import type { GroundHandle, GroundOptions } from "./types.js";
+import { resolvePosition } from "./drawable.js";
+import type { BoxEdge, GroundHandle, GroundOptions } from "./types.js";
 
 export interface GroundHandleImpl extends GroundHandle {
   readonly object: THREE.Points;
@@ -68,5 +71,53 @@ export function buildGround(ctx: KitContext, options: GroundOptions = {}): Groun
   );
   const points = new THREE.Points(geometry, material);
   ctx.addObject(points);
-  return { object: points };
+  const uniforms = material.uniforms as Record<string, { value: unknown }>;
+  let currentColor = ctx.palette.resolve(options.color ?? "lavender");
+  const at = (dx: number, dz: number): Vec3 => {
+    const p = points.position;
+    return [cx + dx + p.x, p.y, cz + dz + p.z];
+  };
+  const handle: GroundHandleImpl = {
+    object: points,
+    setVisible(next: boolean) {
+      points.visible = next;
+      return handle;
+    },
+    setOpacity(alpha: number) {
+      const value = clamp01(alpha);
+      const uniform = uniforms.uNearOpacity;
+      if (uniform.value !== value) {
+        uniform.value = value;
+      }
+      return handle;
+    },
+    setColor(color: string) {
+      const resolved = ctx.palette.resolve(color);
+      if (resolved !== currentColor) {
+        currentColor = resolved;
+        (uniforms.uColor.value as THREE.Color).set(resolved);
+      }
+      return handle;
+    },
+    setPosition(a: number | Vec3, b?: number, c?: number) {
+      const [x, y, z] = resolvePosition(a, b, c);
+      points.position.set(x, y, z);
+      return handle;
+    },
+    // The field is flat at y = 0: center/top are the fade centre, edge lands on
+    // the square footprint of radius `radius` around it.
+    center(): Vec3 {
+      return at(0, 0);
+    },
+    top(): Vec3 {
+      return at(0, 0);
+    },
+    edge(side: BoxEdge): Vec3 {
+      if (side === "left") return at(-radius, 0);
+      if (side === "right") return at(radius, 0);
+      if (side === "front") return at(0, radius);
+      return at(0, -radius);
+    },
+  };
+  return handle;
 }

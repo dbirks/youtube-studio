@@ -271,7 +271,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       return buildArrow(ctx, [from, to], arrowOptions);
     },
     connector(points: Vec3[], arrowOptions?: ArrowOptions): ArrowHandle {
-      return buildArrow(ctx, points, arrowOptions);
+      return buildArrow(ctx, points, arrowOptions, "k.connector");
     },
     label(labelOptions: LabelOptions): LabelHandle {
       return ctx.overlay.addLabel(labelOptions);
@@ -295,8 +295,12 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     },
     marker(name: string): number {
       if (!(name in ctx.markers)) {
+        const available = Object.keys(ctx.markers);
+        const example =
+          available.length > 0 ? `k.marker("${available[0]}")` : "(the job defines no markers)";
         throw new Error(
-          `unknown marker "${name}"; available: ${Object.keys(ctx.markers).join(", ")}`,
+          `unknown marker "${name}"; available: ${available.join(", ") || "(none)"}; ` +
+            `write: ${example} (marker names come from job.json "markers")`,
         );
       }
       return ctx.markers[name];

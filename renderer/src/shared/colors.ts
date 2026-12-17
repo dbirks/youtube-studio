@@ -57,7 +57,10 @@ export function createPalette(input: PaletteInput = {}): Palette {
     if (color === "ink") return tokens.ink;
     if (color === "accent") return tokens.accent;
     if (/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(color)) return color;
-    return tokens.lavender;
+    throw new Error(
+      `color ${JSON.stringify(color)} is not a palette token or hex; ` +
+        `write: color: "accent" (tokens: bg, lavender, text, muted, ink, accent) or color: "#ff9f45"`,
+    );
   };
   return { ...tokens, resolve };
 }

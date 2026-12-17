@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { bandsFor, createPalette } from "../shared/colors.js";
 import type { ColorInput, Palette, Vec3 } from "../shared/types.js";
 import type { KitContext } from "./context.js";
+import { resolvePosition, setMaterialOpacity } from "./drawable.js";
 import type { BoxEdge, BoxHandle, BoxOptions } from "./types.js";
 
 export interface BoxHandleImpl extends BoxHandle {
@@ -122,8 +123,7 @@ export function buildBox(
         outlineMaterial,
         edgeMaterial,
       ]) {
-        m.transparent = clamped < 1;
-        m.opacity = clamped;
+        setMaterialOpacity(m, clamped);
       }
       return handle;
     },
@@ -132,11 +132,13 @@ export function buildBox(
       mesh.visible = next;
       return handle;
     },
-    setPosition(x: number, y: number, z: number) {
+    setPosition(a: number | Vec3, b?: number, c?: number) {
+      const [x, y, z] = resolvePosition(a, b, c);
       mesh.position.set(x, y, z);
       return handle;
     },
-    setSize(w: number, h: number, d: number) {
+    setSize(a: number | [number, number, number], b?: number, c?: number) {
+      const [w, h, d] = resolvePosition(a, b, c);
       mesh.scale.set(w, h, d);
       return handle;
     },

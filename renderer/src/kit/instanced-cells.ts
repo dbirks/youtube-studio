@@ -3,7 +3,8 @@ import * as THREE from "three";
 import { bandsFor } from "../shared/colors.js";
 import type { ColorInput, Vec3 } from "../shared/types.js";
 import type { KitContext } from "./context.js";
-import type { CellsHandle, CellsOptions } from "./types.js";
+import { anchorsOfBox, resolvePosition, setMaterialOpacity } from "./drawable.js";
+import type { BoxEdge, CellsHandle, CellsOptions } from "./types.js";
 
 export interface CellsHandleImpl extends CellsHandle {
   readonly object: THREE.Group;
@@ -15,9 +16,16 @@ const MAX_CELLS = 16384;
 export function buildCells(ctx: KitContext, options: CellsOptions): CellsHandleImpl {
   const rows = Math.floor(options.rows);
   const cols = Math.floor(options.cols);
-  if (rows < 1 || cols < 1) throw new Error("k.cells: rows and cols must be at least 1");
+  if (!Number.isFinite(rows) || !Number.isFinite(cols) || rows < 1 || cols < 1)
+    throw new Error(
+      "k.cells: rows and cols must be numbers >= 1; write: k.cells({ at: [0, 0, 0], rows: 72, cols: 28 })",
+    );
   if (rows * cols > MAX_CELLS) {
-    throw new Error(`k.cells: ${rows * cols} cells exceeds the ${MAX_CELLS} instance limit`);
+    throw new Error(
+      `k.cells: ${rows * cols} cells exceeds the ${MAX_CELLS} instance limit; ` +
+        `write: k.cells({ at: [0, 0, 0], rows: ${Math.floor(MAX_CELLS / cols) || 1}, cols: ${cols} }) ` +
+        `or split the grid into several k.cells calls`,
+    );
   }
   const cellWidth = options.cellWidth ?? 1;
   const cellDepth = options.cellDepth ?? 1;
@@ -96,7 +104,11 @@ export function buildCells(ctx: KitContext, options: CellsOptions): CellsHandleI
     if (highlights.has(row)) rowColors.push(highlightColor);
     else {
       const v =
-        typeof options.rowColors === "function" ? options.rowColors(row) : options.rowColors?.[row];
+        typeof options.rowColors === "function"
+          ? options.rowColors(row)
+          : Array.isArray(options.rowColors)
+            ? options.rowColors[row]
+            : options.rowColors;
       rowColors.push(v === undefined ? baseColor : ctx.palette.resolve(v));
     }
   }
@@ -144,6 +156,14 @@ export function buildCells(ctx: KitContext, options: CellsOptions): CellsHandleI
       ),
     );
   ctx.registerGeometry(ctx.nextId("cells"), "cells", group, bounds);
+  // setFromObject does not understand instancing, so anchors come from the
+  // registered bounds plus the current group offset, recomputed per call.
+  const currentAnchors = (): ReturnType<typeof anchorsOfBox> => {
+    const b = bounds();
+    b.min.add(group.position);
+    b.max.add(group.position);
+    return anchorsOfBox(b, group.position);
+  };
 
   function setCellColor(row: number, col: number, color: ColorInput): void {
     const r = Math.max(0, Math.min(rows - 1, Math.floor(row)));
@@ -200,10 +220,27 @@ export function buildCells(ctx: KitContext, options: CellsOptions): CellsHandleI
     setOpacity(alpha: number) {
       const a = Math.max(0, Math.min(1, alpha));
       for (const mat of [topMat, frontMat, sideMat, inkMat]) {
-        mat.transparent = a < 1;
-        mat.opacity = a;
+        setMaterialOpacity(mat, a);
       }
       return handle;
+    },
+    setColor(color: ColorInput) {
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) setCellColor(r, c, color);
+      return handle;
+    },
+    setPosition(a: number | Vec3, b?: number, c?: number) {
+      const [x, y, z] = resolvePosition(a, b, c);
+      group.position.set(x, y, z);
+      return handle;
+    },
+    center(): Vec3 {
+      return currentAnchors().center();
+    },
+    top(): Vec3 {
+      return currentAnchors().top();
+    },
+    edge(side: BoxEdge): Vec3 {
+      return currentAnchors().edge(side);
     },
     bounds,
   };

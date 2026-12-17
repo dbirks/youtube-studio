@@ -150,7 +150,7 @@ function hashUniformValue(h: Fnv64, value: unknown, depth: number): void {
     hashColor(h, obj as unknown as { r: number; g: number; b: number });
     return;
   }
-  if (depth >= 3) {
+  if (depth >= 6) {
     h.i32(9);
     return;
   }
@@ -187,8 +187,18 @@ function hashUniformValue(h: Fnv64, value: unknown, depth: number): void {
     for (const e of els) h.f64(e);
     return;
   }
-  h.i32(10);
-  hashTexture(h, value);
+  if (obj.isTexture) {
+    h.i32(10);
+    hashTexture(h, value);
+    return;
+  }
+  // Anything else by its own values: shader uniforms ({ name: { value } }), Euler, Quaternion.
+  h.i32(11);
+  for (const key of Object.keys(obj)) {
+    if (typeof obj[key] === "function") continue;
+    h.str(key);
+    hashUniformValue(h, obj[key], depth + 1);
+  }
 }
 
 function hashMaterial(h: Fnv64, material: AnyMat): void {

@@ -94,7 +94,7 @@ export class OverlayRegistry {
       prefer: options.prefer ?? "auto",
       leader: options.leader ?? true,
       locked: options.locked ?? false,
-      alpha: options.alpha ?? 1,
+      alpha: options.alpha ?? options.opacity ?? 1,
       visible: options.visible ?? true,
     };
     this.labels.push(record);
@@ -113,6 +113,10 @@ export class OverlayRegistry {
         return handle;
       },
       setAlpha(alpha: number) {
+        record.alpha = alpha;
+        return handle;
+      },
+      setOpacity(alpha: number) {
         record.alpha = alpha;
         return handle;
       },
@@ -138,7 +142,7 @@ export class OverlayRegistry {
       font: options.font ?? "mono",
       weight: options.weight ?? 500,
       align: options.align ?? "left",
-      alpha: options.alpha ?? 1,
+      alpha: options.alpha ?? options.opacity ?? 1,
       visible: options.visible ?? true,
     };
     this.texts.push(record);
@@ -153,6 +157,10 @@ export class OverlayRegistry {
         return handle;
       },
       setAlpha(alpha: number) {
+        record.alpha = alpha;
+        return handle;
+      },
+      setOpacity(alpha: number) {
         record.alpha = alpha;
         return handle;
       },
@@ -178,7 +186,7 @@ export class OverlayRegistry {
       padding: options.padding ?? 14,
       lineNumbers: options.lineNumbers ?? false,
       highlightLine: options.highlightLine,
-      alpha: options.alpha ?? 1,
+      alpha: options.alpha ?? options.opacity ?? 1,
       visible: options.visible ?? true,
     };
     this.panels.push(record);
@@ -196,6 +204,10 @@ export class OverlayRegistry {
         return handle;
       },
       setAlpha(alpha: number) {
+        record.alpha = alpha;
+        return handle;
+      },
+      setOpacity(alpha: number) {
         record.alpha = alpha;
         return handle;
       },

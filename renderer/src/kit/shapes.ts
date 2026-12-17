@@ -4,6 +4,7 @@ import { clamp01 } from "../shared/math.js";
 import { type ColorInput, SAFE_AREA, type Vec3 } from "../shared/types.js";
 import { type BoxHandleImpl, buildBox } from "./box.js";
 import type { KitContext } from "./context.js";
+import { boxAnchors, resolvePosition, setTreeOpacity } from "./drawable.js";
 import { fontString } from "./overlay-panels.js";
 import type {
   BarsHandle,
@@ -24,7 +25,10 @@ export interface RowsHandleImpl extends RowsHandle {
 
 export function buildRows(ctx: KitContext, options: RowsOptions): RowsHandleImpl {
   const count = Math.floor(options.count);
-  if (count < 1) throw new Error("k.rows: count must be at least 1");
+  if (!Number.isFinite(count) || count < 1)
+    throw new Error(
+      "k.rows: count must be a number >= 1; write: k.rows({ at: [0, 0, 0], count: 4 })",
+    );
   const width = options.width ?? 1;
   const depth = options.depth ?? 1;
   const thickness = options.thickness ?? 0.32;
@@ -34,7 +38,8 @@ export function buildRows(ctx: KitContext, options: RowsOptions): RowsHandleImpl
   ctx.addObject(group);
   const slabs: BoxHandleImpl[] = [];
   for (let i = 0; i < count; i++) {
-    const color = options.colors?.[i] ?? options.color ?? "lavender";
+    const perIndex = typeof options.colors === "function" ? options.colors(i) : options.colors?.[i];
+    const color = perIndex ?? options.color ?? "lavender";
     slabs.push(
       buildBox(
         ctx,
@@ -49,6 +54,7 @@ export function buildRows(ctx: KitContext, options: RowsOptions): RowsHandleImpl
       ),
     );
   }
+  const anchors = boxAnchors(group);
   const handle: RowsHandleImpl = {
     object: group,
     slabs,
@@ -59,6 +65,29 @@ export function buildRows(ctx: KitContext, options: RowsOptions): RowsHandleImpl
     top(): Vec3 {
       return slabs[slabs.length - 1].top();
     },
+    setVisible(next: boolean) {
+      group.visible = next;
+      return handle;
+    },
+    setOpacity(alpha: number) {
+      setTreeOpacity(group, alpha);
+      return handle;
+    },
+    setColor(color: ColorInput) {
+      for (const slab of slabs) slab.setColor(color);
+      return handle;
+    },
+    setPosition(a: number | Vec3, b?: number, c?: number) {
+      const [x, y, z] = resolvePosition(a, b, c);
+      group.position.set(x, y, z);
+      return handle;
+    },
+    center() {
+      return anchors.center();
+    },
+    edge(side) {
+      return anchors.edge(side);
+    },
   };
   return handle;
 }
@@ -66,9 +95,15 @@ export function buildRows(ctx: KitContext, options: RowsOptions): RowsHandleImpl
 export function buildTable(ctx: KitContext, options: TableOptions): TableHandle {
   const rows = Math.floor(options.rows);
   const cols = Math.floor(options.cols);
-  if (rows < 1 || cols < 1) throw new Error("k.table: rows and cols must be at least 1");
+  if (!Number.isFinite(rows) || !Number.isFinite(cols) || rows < 1 || cols < 1)
+    throw new Error(
+      "k.table: rows and cols must be numbers >= 1; write: k.table({ at: [0, 0, 0], rows: 3, cols: 8 })",
+    );
   if (rows * cols > 1600)
-    throw new Error("k.table: too many cells; use k.cells() for large tables");
+    throw new Error(
+      `k.table: ${rows * cols} cells exceeds the 1600-cell table limit; for larger grids write: ` +
+        `k.cells({ at: [0, 0, 0], rows: ${rows}, cols: ${cols} })`,
+    );
   const cellWidth = options.cellWidth ?? 1;
   const cellDepth = options.cellDepth ?? 1;
   const height = options.height ?? 0.22;
@@ -79,14 +114,21 @@ export function buildTable(ctx: KitContext, options: TableOptions): TableHandle 
   const baseColor = options.color ?? "lavender";
   const highlight = new Set(options.highlightRows ?? []);
   const highlightColor = options.highlightColor ?? "accent";
+  const cellColorOption = options.cellColor;
+  const rowColorAt = (row: number): ColorInput | undefined => {
+    if (typeof options.rowColors === "function") return options.rowColors(row);
+    if (Array.isArray(options.rowColors)) return options.rowColors[row];
+    return options.rowColors ?? options.rowColor;
+  };
   const boxes: BoxHandleImpl[][] = [];
   for (let r = 0; r < rows; r++) {
     const row: BoxHandleImpl[] = [];
     for (let c = 0; c < cols; c++) {
-      const explicit = options.cellColor?.(r, c);
+      const explicit =
+        typeof cellColorOption === "function" ? cellColorOption(r, c) : cellColorOption;
       const color = firstColor(
         explicit,
-        highlight.has(r) ? highlightColor : (options.rowColor ?? baseColor),
+        highlight.has(r) ? highlightColor : (rowColorAt(r) ?? baseColor),
       );
       row.push(
         buildBox(
@@ -105,7 +147,8 @@ export function buildTable(ctx: KitContext, options: TableOptions): TableHandle 
     }
     boxes.push(row);
   }
-  return {
+  const anchors = boxAnchors(group);
+  const handle: TableHandle = {
     object: group,
     boxes,
     cell(row: number, col: number) {
@@ -116,7 +159,34 @@ export function buildTable(ctx: KitContext, options: TableOptions): TableHandle 
     row(row: number) {
       return boxes[Math.max(0, Math.min(rows - 1, Math.floor(row)))];
     },
+    setVisible(next: boolean) {
+      group.visible = next;
+      return handle;
+    },
+    setOpacity(alpha: number) {
+      setTreeOpacity(group, alpha);
+      return handle;
+    },
+    setColor(color: ColorInput) {
+      for (const row of boxes) for (const box of row) box.setColor(color);
+      return handle;
+    },
+    setPosition(a: number | Vec3, b?: number, c?: number) {
+      const [x, y, z] = resolvePosition(a, b, c);
+      group.position.set(x, y, z);
+      return handle;
+    },
+    center() {
+      return anchors.center();
+    },
+    top() {
+      return anchors.top();
+    },
+    edge(side) {
+      return anchors.edge(side);
+    },
   };
+  return handle;
 }
 
 export interface BarsHandleImpl extends BarsHandle {
@@ -143,7 +213,10 @@ function measureLabelWidth(text: string, size: number): number {
 
 export function buildBars(ctx: KitContext, options: BarsOptions): BarsHandleImpl {
   const items = options.items;
-  if (!items || items.length === 0) throw new Error("k.bars: items must not be empty");
+  if (!items || items.length === 0)
+    throw new Error(
+      'k.bars: items must not be empty; write: k.bars({ at: [0, 0, 0], items: [{ label: "a", value: 1, unit: "ms" }] })',
+    );
   const spacing = options.spacing ?? 2;
   const barWidth = options.barWidth ?? 1;
   const barDepth = options.barDepth ?? 1;
@@ -193,9 +266,10 @@ export function buildBars(ctx: KitContext, options: BarsOptions): BarsHandleImpl
       group,
     );
     bars.push(bar);
-    const valueText = options.valueFormat
-      ? options.valueFormat(item)
-      : `${item.value} ${item.unit}`;
+    const valueText =
+      typeof options.valueFormat === "function"
+        ? options.valueFormat(item)
+        : (options.valueFormat ?? `${item.value} ${item.unit}`);
     valueTexts.push(valueText);
     valueLabels.push(
       ctx.overlay.addLabel({
@@ -295,6 +369,7 @@ export function buildBars(ctx: KitContext, options: BarsOptions): BarsHandleImpl
     }
   });
   const maxValuesByIndex = bars.map((b) => b.mesh.scale.y);
+  const anchors = boxAnchors(group);
   const handle: BarsHandleImpl = {
     object: group,
     bars,
@@ -305,6 +380,32 @@ export function buildBars(ctx: KitContext, options: BarsOptions): BarsHandleImpl
         bars[idx].setHeight(h * p);
       });
       return handle;
+    },
+    setVisible(next: boolean) {
+      group.visible = next;
+      return handle;
+    },
+    setOpacity(alpha: number) {
+      setTreeOpacity(group, alpha);
+      return handle;
+    },
+    setColor(color: ColorInput) {
+      for (const bar of bars) bar.setColor(color);
+      return handle;
+    },
+    setPosition(a: number | Vec3, b?: number, c?: number) {
+      const [x, y, z] = resolvePosition(a, b, c);
+      group.position.set(x, y, z);
+      return handle;
+    },
+    center() {
+      return anchors.center();
+    },
+    top() {
+      return anchors.top();
+    },
+    edge(side) {
+      return anchors.edge(side);
     },
   };
   return handle;
