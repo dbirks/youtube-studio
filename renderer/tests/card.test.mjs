@@ -51,6 +51,28 @@ test("a moving card in front of an object is drawn and is not a layout problem",
   assert.ok(result.layout_summary.longest_static_ms < 1000, "the card's movement must be seen");
 });
 
+test("a close shot shows the card larger than the wide one, and both keep it in the picture", async () => {
+  const result = await render(
+    "card-shots",
+    `  const far = k.box({ at: [6, 0, -6], size: [2, 6, 2], color: "muted" });
+  const card = k.card({ at: [0, 3, 0], text: "New York City", size: 44 });
+  k.shots([
+    { at: 0, show: [box, card] },
+    { at: 900, show: [box, far, card], move: 500 },
+  ]);
+  return (ms) => { card.setPosition([0, 2.6 + ms / 4000, 0]); };`,
+  );
+  assert.deepEqual(result.layout_problems, []);
+  const report = JSON.parse(
+    fs.readFileSync(path.join(root, "out/tests/card-spool/out/card-shots/report.json"), "utf8"),
+  );
+  const cards = JSON.stringify(report).match(/"fontSize":[0-9.]+/g) ?? [];
+  if (cards.length > 1) {
+    const sizes = cards.map((c) => Number(c.split(":")[1]));
+    assert.ok(Math.max(...sizes) > Math.min(...sizes) * 1.3, sizes.join());
+  }
+});
+
 test("a card outside the safe area and one that cannot be read are reported", async () => {
   const result = await render(
     "card-bad",

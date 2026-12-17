@@ -91,6 +91,13 @@ export class OverlayRegistry {
   readonly texts: TextRecord[] = [];
   readonly panels: PanelRecord[] = [];
   readonly cards: CardRecord[] = [];
+  /** Cards are things in the scene: a closer camera shows them larger. */
+  cardScale = 1;
+  private readonly cardOf = new WeakMap<object, CardRecord>();
+
+  cardRecord(handle: object): CardRecord | undefined {
+    return this.cardOf.get(handle);
+  }
 
   constructor(
     private readonly palette: Palette,
@@ -193,6 +200,7 @@ export class OverlayRegistry {
         return handle;
       },
     };
+    this.cardOf.set(handle, record);
     return handle;
   }
 

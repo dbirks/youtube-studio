@@ -19,7 +19,7 @@ function objectOf(target: FitTarget): THREE.Object3D | null {
   return t.object ?? t.mesh ?? t.group ?? null;
 }
 
-function boundsOf(targets: FitTarget | FitTarget[]): THREE.Box3 {
+export function boundsOf(targets: FitTarget | FitTarget[]): THREE.Box3 {
   const list: FitTarget[] = [];
   flatten(targets, list);
   const box = new THREE.Box3();

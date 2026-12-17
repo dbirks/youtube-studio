@@ -301,6 +301,19 @@ export interface FitCameraOptions {
   dynamic?: boolean;
 }
 
+/** Anything a shot can show: drawn objects, their parts, and cards. */
+export type ShotTarget = FitTarget | CardHandle;
+export interface ShotOptions {
+  /** The camera starts moving here (ms); the first shot simply stands. */
+  at: number;
+  /** What fills the picture from then on. */
+  show: ShotTarget | ReadonlyArray<ShotTarget>;
+  /** Free space around it, 0 to 0.35 (default 0.08). */
+  padding?: number;
+  /** How long the camera glides to it (ms, default 900). */
+  move?: number;
+}
+
 export interface SceneKit {
   readonly width: number;
   readonly height: number;
@@ -325,6 +338,8 @@ export interface SceneKit {
   panel(options: PanelOptions): PanelHandle;
   bars(options: BarsOptions): BarsHandle;
   fitCamera(targets: FitTarget | FitTarget[], options?: FitCameraOptions): void;
+  /** Camera moves: from each moment on, what fills the picture. Use this or fitCamera, not both. */
+  shots(shots: ShotOptions[]): void;
 
   add(object: THREE.Object3D, options?: { geometry?: boolean }): THREE.Object3D;
   marker(name: string): number;

@@ -136,3 +136,19 @@ Decisions made while building without David present, and what was observed. Newe
 - **Uploads:** a chunk of the stopped process that arrived late ended the upload for good (seen on GitHub, reproduced, fixed). The channel footer was shown as "exactly what is sent" but was not sent: fixed.
 - **Ubuntu hosts:** Docker's AppArmor profile stops the sandbox; compose and the CI check now use `apparmor=unconfined`. Waiting for proof on GitHub.
 - **Spoken review** sent a change to the wrong video: back to the worker.
+
+## 2026-12-17 08:30
+
+- **Voice notes over 10 minutes lost all their text.** Found by reading the code, confirmed with the real model: a 15-minute note came back with 0 words (the audio itself was kept). Fixed; the same note now gives 3,102 words. Word times that are missing are asked for again instead of leaving remarks without a moment.
+- **The app now starts videos itself**: finished research queues up to four productions, remarks start a new version, one render at a time. Tested with scripted models and a fake renderer; not yet with real models through the app.
+- **Scripts are written a new way.** Counting rules (repeat the example, explain words by pattern) produced lines nobody would say. Now: the owner's own questions, the checked facts and one good example on another subject; then one fact check. Code splits the text into lines, so no model can change a word while copying.
+- Waiting for a busy model service now happens only for temporary errors. Before, a plain bug also waited five minutes.
+- Two commits with a lint error reached main (e21f5a5, 1852586), my mistake: a pipe hid the failed check. Fixed in 293686f; checks and push now run from a script that stops on failure.
+
+### 10:00, what changed this morning
+
+- **Scenes.** Pages of rules were replaced by one good example scene on another subject (`renderer/demos/find-one-row`), a short list of questions and the owner's words. Words can now be things in a scene (`k.card`). Three drafts are written at the same time, a model that sees images picks one and names five changes.
+- **The app image could not have made a video**: the writer's reference and example were not in it. They are now, and the image build stops when they cannot be read.
+- **"Send it anyway" did not really send** a very quiet note: the screen said "Sent" and the server filed it as "no speech". Now speech recognition decides. Found because a test failed only sometimes.
+- **Stop** works for a video being made; "Continue" goes on from what was finished.
+- Two outdated test expectations turned GitHub red for one push (acc53f2); corrected in bb0fcbc. Every test run now has a database of its own.

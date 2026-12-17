@@ -9,6 +9,7 @@ import {
   type CaptionCue,
   type CaptionItem,
   drawCaptions,
+  fadeBehindCaptions,
   layoutCaptions,
 } from "../shared/captions.js";
 import { createPalette } from "../shared/colors.js";
@@ -215,6 +216,19 @@ async function boot(): Promise<void> {
     return Math.min(Math.max(0, frame) * (1000 / FPS), job.duration_ms);
   }
 
+  /** Close shots run on below the picture: they fade out before the captions begin. */
+  function fadesOut(): boolean {
+    return (job.cues ?? []).length > 0 && runtime.usesShots();
+  }
+
+  /** The picture without words, as the contrast of the words is measured against it. */
+  function drawBase(): void {
+    baseCtx.globalCompositeOperation = "copy";
+    baseCtx.drawImage(stage, 0, 0);
+    baseCtx.globalCompositeOperation = "source-over";
+    if (fadesOut()) fadeBehindCaptions(baseCtx, palette.resolve("bg"));
+  }
+
   function renderState(frame: number, needBase: boolean): RenderState & { skipped: boolean } {
     const forceFull =
       (window as unknown as { __studioForceFull?: boolean }).__studioForceFull === true;
@@ -258,8 +272,7 @@ async function boot(): Promise<void> {
       // previous canvases and let the worker reuse the previous frame's bytes.
       prof.skipped_frames++;
       if (needBase && !baseMatchesComposite) {
-        baseCtx.globalCompositeOperation = "copy";
-        baseCtx.drawImage(stage, 0, 0);
+        drawBase();
         baseMatchesComposite = true;
       }
       const reused = lastFull;
@@ -294,13 +307,14 @@ async function boot(): Promise<void> {
     mark = performance.now();
     compositeCtx.globalCompositeOperation = "copy";
     if (needBase) {
-      baseCtx.globalCompositeOperation = "copy";
-      baseCtx.drawImage(stage, 0, 0);
+      drawBase();
       compositeCtx.drawImage(baseCanvas, 0, 0);
+      compositeCtx.globalCompositeOperation = "source-over";
     } else {
       compositeCtx.drawImage(stage, 0, 0);
+      compositeCtx.globalCompositeOperation = "source-over";
+      if (fadesOut()) fadeBehindCaptions(compositeCtx, palette.resolve("bg"));
     }
-    compositeCtx.globalCompositeOperation = "source-over";
     compositeCtx.drawImage(overlay, 0, 0);
     prof.composite_ms += performance.now() - mark;
     baseMatchesComposite = needBase;

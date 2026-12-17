@@ -81,6 +81,7 @@ export function drawCards(
   ctx: CanvasRenderingContext2D,
   cards: CardRecord[],
   project: ProjectFn,
+  scale = 1,
 ): { items: OverlayItem[]; plates: Block[] } {
   const items: OverlayItem[] = [];
   const plates: Block[] = [];
@@ -89,9 +90,10 @@ export function drawCards(
     const at = typeof record.at === "function" ? record.at() : record.at;
     const centre = project(at);
     if (!Number.isFinite(centre.x) || !Number.isFinite(centre.y)) continue;
-    const m = measureBlock(ctx, record.text, record.font, 600, record.size);
-    const padX = record.size * 0.5;
-    const padY = record.size * 0.36;
+    const size = record.size * scale;
+    const m = measureBlock(ctx, record.text, record.font, 600, size);
+    const padX = size * 0.5;
+    const padY = size * 0.36;
     const w = m.width + padX * 2;
     const h = m.height + padY * 2;
     const x = centre.x - w / 2;
@@ -102,10 +104,10 @@ export function drawCards(
     ctx.strokeStyle = record.border;
     ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, record.size * 0.2);
+    ctx.roundRect(x, y, w, h, size * 0.2);
     ctx.fill();
     ctx.stroke();
-    ctx.font = fontString(record.font, 600, record.size);
+    ctx.font = fontString(record.font, 600, size);
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = record.color;
@@ -120,7 +122,7 @@ export function drawCards(
       kind: "card",
       text: record.text,
       bounds: plate,
-      fontSize: record.size,
+      fontSize: size,
       color: record.color,
       alpha: record.alpha,
       bgColor: record.bg,

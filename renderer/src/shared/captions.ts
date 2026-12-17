@@ -153,6 +153,18 @@ export function layoutCaptions(
   return items;
 }
 
+/** A soft edge in the background colour from just above the caption lines to the bottom. */
+export function fadeBehindCaptions(ctx: CanvasRenderingContext2D, background: string): void {
+  const fade = ctx.createLinearGradient(0, 1170, 0, 1290);
+  fade.addColorStop(0, `${background}00`);
+  fade.addColorStop(1, `${background}f2`);
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 1170, 1080, 750);
+  ctx.restore();
+}
+
 export function drawCaptions(ctx: CanvasRenderingContext2D, items: CaptionItem[]): void {
   for (const item of items) {
     ctx.save();

@@ -1,0 +1,188 @@
+// Camera shots: from a moment on, show these things. Each shot is measured once, with the scene
+// as it stands when the camera arrives; between two shots the camera glides. The view is a pure
+// function of time, so frames can be drawn in any order and by several browsers.
+import * as THREE from "three";
+import { clamp, easeInOutCubic } from "../shared/math.js";
+import type { Vec3 } from "../shared/types.js";
+import { boundsOf } from "./camera.js";
+import type { CardHandle, FitTarget, ShotOptions, ShotTarget } from "./types.js";
+
+const AZIMUTH = Math.PI / 4;
+const ELEVATION = (35.264 * Math.PI) / 180;
+/** The picture stays between the top margin and the captions. */
+const FRAME = { x1: 90, y1: 130, x2: 990, y2: 1250 };
+/** A close shot enlarges at most this much against the widest one. */
+const MAX_CLOSE = 2.6;
+const MAX_CARD_SCALE = 2.2;
+
+const DIR = new THREE.Vector3(
+  Math.sin(AZIMUTH) * Math.cos(ELEVATION),
+  Math.sin(ELEVATION),
+  Math.cos(AZIMUTH) * Math.cos(ELEVATION),
+);
+const RIGHT = new THREE.Vector3(Math.cos(AZIMUTH), 0, -Math.sin(AZIMUTH));
+const UP = new THREE.Vector3().crossVectors(DIR, RIGHT).normalize();
+
+/** How often a shot is looked at while it is measured. */
+const SAMPLES = 12;
+const EMPTY = { u1: Infinity, u2: -Infinity, v1: Infinity, v2: -Infinity };
+
+interface View {
+  u: number;
+  v: number;
+  /** Pixels per world unit. */
+  scale: number;
+}
+interface Extent {
+  u1: number;
+  u2: number;
+  v1: number;
+  v2: number;
+}
+export interface CardSize {
+  visible: boolean;
+  at: Vec3;
+  halfW: number;
+  halfH: number;
+}
+
+export interface ShotDirector {
+  /** Place the camera for this moment; returns how much larger cards are drawn. */
+  apply(tMs: number): number;
+}
+
+export function createShots(
+  shots: ShotOptions[],
+  camera: THREE.OrthographicCamera,
+  width: number,
+  height: number,
+  durationMs: number,
+  seek: (tMs: number) => void,
+  cardSize: (card: CardHandle) => CardSize | null,
+): ShotDirector {
+  if (shots.length === 0)
+    throw new Error("k.shots needs at least one shot: k.shots([{ at: 0, show: [box] }])");
+  const order = [...shots].sort((a, b) => a.at - b.at);
+
+  function measure(shot: ShotOptions): { things: Extent; cards: CardSize[] } {
+    const things: Extent = { ...EMPTY };
+    const cards: CardSize[] = [];
+    const geometry: FitTarget[] = [];
+    const list = (Array.isArray(shot.show) ? shot.show : [shot.show]) as ShotTarget[];
+    for (const target of list) {
+      const card = cardSize(target as CardHandle);
+      if (card) cards.push(card);
+      else geometry.push(target as FitTarget);
+    }
+    const p = new THREE.Vector3();
+    for (const target of geometry) {
+      const box = boundsOf(target);
+      for (const x of [box.min.x, box.max.x])
+        for (const y of [box.min.y, box.max.y])
+          for (const z of [box.min.z, box.max.z]) {
+            p.set(x, y, z);
+            grow(things, p.dot(RIGHT), p.dot(UP), 0, 0);
+          }
+    }
+    return { things, cards };
+  }
+
+  function grow(e: Extent, u: number, v: number, du: number, dv: number): void {
+    e.u1 = Math.min(e.u1, u - du);
+    e.u2 = Math.max(e.u2, u + du);
+    e.v1 = Math.min(e.v1, v - dv);
+    e.v2 = Math.max(e.v2, v + dv);
+  }
+
+  /** `widest`: pixels per world unit at which a card has its own size. */
+  function frame(m: { things: Extent; cards: CardSize[] }, padding: number, widest: number): View {
+    const e = { ...m.things };
+    for (const card of m.cards) {
+      const p = new THREE.Vector3(...card.at);
+      grow(e, p.dot(RIGHT), p.dot(UP), card.halfW / widest, card.halfH / widest);
+    }
+    const room = 1 - clamp(padding, 0, 0.35);
+    const scale = Math.min(
+      ((FRAME.x2 - FRAME.x1) * room) / Math.max(e.u2 - e.u1, 1e-3),
+      ((FRAME.y2 - FRAME.y1) * room) / Math.max(e.v2 - e.v1, 1e-3),
+    );
+    return { u: (e.u1 + e.u2) / 2, v: (e.v1 + e.v2) / 2, scale };
+  }
+
+  let views: View[] | null = null;
+  let widest = 1;
+
+  function prepare(): View[] {
+    // Things move while a shot lasts: look at them from the arrival until the next shot.
+    const measured = order.map((shot, i) => {
+      const from = i === 0 ? shot.at : shot.at + (shot.move ?? 900);
+      const until = Math.max(from, order[i + 1]?.at ?? durationMs);
+      const all = { things: { ...EMPTY }, cards: [] as CardSize[] };
+      for (let s = 0; s < SAMPLES; s++) {
+        seek(from + ((until - from) * s) / (SAMPLES - 1));
+        const m = measure(shot);
+        if (Number.isFinite(m.things.u1)) {
+          grow(all.things, m.things.u1, m.things.v1, 0, 0);
+          grow(all.things, m.things.u2, m.things.v2, 0, 0);
+        }
+        all.cards.push(...m.cards);
+      }
+      // A card that is not there (yet) needs no room, unless it is all there is to show.
+      const seen = all.cards.filter((card) => card.visible);
+      if (seen.length > 0 || Number.isFinite(all.things.u1)) all.cards = seen;
+      return all;
+    });
+    const pad = (i: number) => order[i].padding ?? 0.08;
+    // A card's size in the world depends on the widest shot, and that on the cards: settle it.
+    widest = 110;
+    for (let round = 0; round < 6; round++) {
+      widest = Math.min(...measured.map((m, i) => frame(m, pad(i), widest).scale));
+    }
+    return measured.map((m, i) => {
+      const view = frame(m, pad(i), widest);
+      return { ...view, scale: Math.min(view.scale, widest * MAX_CLOSE) };
+    });
+  }
+
+  /** Each shot pulls the view towards itself, so an interrupted move stays smooth. */
+  function viewAt(tMs: number, all: View[]): View {
+    let view = all[0];
+    for (let i = 1; i < order.length; i++) {
+      const move = Math.max(order[i].move ?? 900, 1);
+      const p = easeInOutCubic(clamp((tMs - order[i].at) / move, 0, 1));
+      view = {
+        u: view.u + (all[i].u - view.u) * p,
+        v: view.v + (all[i].v - view.v) * p,
+        scale: view.scale * (all[i].scale / view.scale) ** p,
+      };
+    }
+    return view;
+  }
+
+  return {
+    apply(tMs: number): number {
+      if (views === null) {
+        views = prepare();
+        seek(tMs);
+      }
+      const view = viewAt(tMs, views);
+      const dx = ((FRAME.x1 + FRAME.x2) / 2 - width / 2) / view.scale;
+      const dy = ((FRAME.y1 + FRAME.y2) / 2 - height / 2) / view.scale;
+      const target = new THREE.Vector3()
+        .addScaledVector(RIGHT, view.u - dx)
+        .addScaledVector(UP, view.v + dy);
+      camera.left = -width / 2 / view.scale;
+      camera.right = width / 2 / view.scale;
+      camera.top = height / 2 / view.scale;
+      camera.bottom = -height / 2 / view.scale;
+      camera.near = 0.1;
+      camera.far = 300;
+      camera.position.copy(target).addScaledVector(DIR, 120);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(target);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld(true);
+      return clamp(view.scale / widest, 1, MAX_CARD_SCALE);
+    },
+  };
+}

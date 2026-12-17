@@ -29,7 +29,7 @@ export function drawOverlay(
 
   const panelItems = drawPanels(ctx, registry.panels);
   const textItems = drawTexts(ctx, registry.texts, palette);
-  const cards = drawCards(ctx, registry.cards, project);
+  const cards = drawCards(ctx, registry.cards, project, registry.cardScale);
   const fixedBlocks = [...panelItems, ...textItems].map((it) => ({ id: it.id, rect: it.bounds }));
   fixedBlocks.push(...cards.plates);
   const captionBlocks = captionBounds.map((rect, idx) => ({ id: `cue-block-${idx}`, rect }));

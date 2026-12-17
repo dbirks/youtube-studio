@@ -50,9 +50,6 @@ export default defineScene((k) => {
     border: "muted",
   });
   const verdict = k.card({ at: [0, 0, 0], text: "too far", size: 46, visible: false });
-  // Frame the final arrangement once; the single tower starts in the middle of it.
-  k.fitCamera([users, list], { padding: 0.3, dynamic: false });
-
   const t = {
     scan: k.marker("scan"),
     silly: k.marker("silly"),
@@ -61,6 +58,15 @@ export default defineScene((k) => {
     back: k.marker("back"),
     note: k.marker("note"),
   };
+  // The camera shows what the sentence is about, as large as it fits: first the word at the top
+  // of the table, then the whole table being read, then both, then the list being halved.
+  k.shots([
+    { at: 0, show: [ask, users.slab(ROWS - 1), users.slab(ROWS - 5)] },
+    { at: t.scan - 300, show: [ask, users, count], move: 1100 },
+    { at: t.list, show: [users, list, ask] },
+    { at: t.middle - 300, show: [list, ask, verdict] },
+    { at: t.note - 100, show: [users, list, ask, count] },
+  ]);
   const jumpAt = [t.middle, t.back, t.back + 1300, t.note - 500];
   const span = (from: number, ms: number) => k.ease(k.between(from, from + ms));
 

@@ -24,6 +24,7 @@ import type { ArrowObstacle, GeometryBlock } from "./overlay-labels.js";
 import { convexHull, type Point2 } from "./polygon.js";
 import { createResources, type Resources } from "./resources.js";
 import { buildBars, buildRows, buildTable } from "./shapes.js";
+import { type CardSize, createShots, type ShotDirector } from "./shots.js";
 import type {
   ArrowHandle,
   ArrowOptions,
@@ -48,6 +49,7 @@ import type {
   SceneKit,
   SceneKitOptions,
   SceneUpdate,
+  ShotOptions,
   TableHandle,
   TableOptions,
   TextHandle,
@@ -58,6 +60,7 @@ export interface KitRuntime {
   setUpdate(update: SceneUpdate): void;
   beginFrame(tMs: number): OverlayItem[] | null;
   applyCamera(): void;
+  usesShots(): boolean;
   /** Fingerprint of overlay registry state, for identical-frame skipping. */
   hashOverlayState(): string;
   drawOverlay(
@@ -128,6 +131,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
   const fitter: CameraFitter = createCameraFitter(camera, options.width, options.height);
   let update: SceneUpdate = () => {};
   let autoFitInstalled = false;
+  let director: ShotDirector | null = null;
 
   function projectPoint(p: Vec3): { x: number; y: number } {
     const v = new THREE.Vector3(p[0], p[1], p[2]).project(camera);
@@ -223,13 +227,36 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     fitter.refit();
   }
 
+  function seek(tMs: number): void {
+    ctx.currentT = tMs;
+    update(tMs);
+  }
+
   const fitCamera = (targets: FitTarget | FitTarget[], opts: FitCameraOptions = {}): void => {
     fitter.setTargets(targets, opts);
     fitAndHook();
     autoFitInstalled = true;
   };
 
+  // Glyphs of IBM Plex Sans 600 are about 0.58 em wide; the plate adds 1 em around them.
+  function cardSize(card: CardHandle): CardSize | null {
+    const record = ctx.overlay.cardRecord(card);
+    if (!record) return null;
+    const lines = (record.text || "0000000000").split("\n");
+    const longest = Math.max(...lines.map((line) => line.length));
+    return {
+      visible: record.visible && record.alpha > 0.05 && record.text.length > 0,
+      at: typeof record.at === "function" ? record.at() : record.at,
+      halfW: (record.size * (longest * 0.58 + 1)) / 2,
+      halfH: (record.size * (lines.length * 1.22 + 0.5)) / 2,
+    };
+  }
+
   function applyCamera(): void {
+    if (director) {
+      ctx.overlay.cardScale = director.apply(ctx.currentT);
+      return;
+    }
     if (!autoFitInstalled) {
       autoFitInstalled = true;
       fitter.setTargets(
@@ -291,6 +318,17 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       return buildBars(ctx, barsOptions);
     },
     fitCamera,
+    shots(shots: ShotOptions[]): void {
+      director = createShots(
+        shots,
+        camera,
+        options.width,
+        options.height,
+        options.duration_ms,
+        seek,
+        cardSize,
+      );
+    },
     add(object: THREE.Object3D, addOptions?: { geometry?: boolean }): THREE.Object3D {
       ctx.addObject(object);
       if (addOptions?.geometry !== false) {
@@ -352,6 +390,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       return null;
     },
     applyCamera,
+    usesShots: () => director !== null,
     project(p: Vec3): { x: number; y: number } {
       return projectPoint(p);
     },
