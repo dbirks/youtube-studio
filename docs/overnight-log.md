@@ -91,3 +91,16 @@ Decisions made while building without David present, and what was observed. Newe
 - **Frontend committed.** 227 browser tests and 81 unit tests pass, plus screens checked against the real server at desktop and phone size. Missing: talking while watching (Review and Compare), Record narration, Whole conversation.
 - **Docker images and CI (Qwen4).** Both images build, and the compose stack came up locally: health, page, migrations, director worker, and one demo rendered inside the renderer container. I fixed the workflow before its first run (an invalid database option, no ffmpeg, blocked user namespaces, no backend for the browser tests).
 - **Voices (Qwen4): accepted.** Settings lists 28 Kokoro and 38 Phonon voices, plays one fixed sentence in each, and makes one the default. 30 server tests and 32 settings browser tests pass on my rerun. Four real samples were checked by the recogniser; Phonon's Easton said "Qwen" so that it was heard as "Q when". For David: `backend/out/voice/samples/`.
+
+## 02:35, 2026-12-17
+- GitHub: backend and renderer passed in run 3; the frontend failed on one route test I had missed (Settings asks for the voice list). Fixed, with a race that made the browser tests fail the first time on a fresh clone (several workers wrote the same sample video).
+- Director: third live run, 10 claims, none only assumed; it found that "PLE" means different things at Google and Qwen. Follow-up repair is running.
+- Capture: the fourth acceptance check (talk while watching, seek, change candidate) passes against the real server with a simulated microphone.
+- Renderer: 2 to 10 times faster by skipping unchanged frames. The first version froze 10 of 11 kinds of change made with plain Three.js, without an error; fixed, with a test.
+- Publisher: 24 of 24 proven bugs fixed, plus a crash of the losing process when two claim at the same instant. Never contacted Google.
+- Narration in your own voice: server side works; the page is being connected and laid out as designed.
+- Gap found: nothing turned a spoken review into pinned remarks. Brief written (review-remarks), waits for the director repair.
+
+## 02:55
+- GitHub run 50001116302 on 0dd77bc: backend, frontend, renderer and image builds all pass. Both images are on GHCR and refused without a login (403), so they are private.
+- The first two real scripts are correct but do not teach: no explanation of an n-gram, exact nine-digit numbers read aloud, an opening question that is never answered. Follow-up brief: script-quality (one example, at most 4 rounded spoken numbers, a cold reader that must explain it back).
