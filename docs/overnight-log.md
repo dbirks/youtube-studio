@@ -109,3 +109,12 @@ Decisions made while building without David present, and what was observed. Newe
 - Compared 12 of 14 screens with the designs on the real server: close. Faults that sample data had hidden are in the brief ui-truth ("undefined · 0:31" in Guidance, a card that cannot be shown, black boxes for missing video files, the phone review panel).
 - Publishing endpoints exist. Review found three faults before commit: "approve again" queued nothing, a change could slip in between claim and upload, and an interrupted upload was retried without pause. Sent back with tests first.
 - "Engram" and "n-gram" sound the same when spoken; scripts must show one of them instead of saying it.
+
+## 04:10, first real use of the finished app (Docker image, real models, simulated microphone)
+
+- Note spoken, transcribed word for word, project started and answered in under a minute. Research took 17 minutes.
+- **Biggest faults found:** (1) four of six research tasks ran out of steps and returned no findings, yet were shown as finished, so the answer about Qwen was missed although its config file had been opened; (2) brief, claims, sources and the four video ideas were on no screen; (3) "Sent" never moved on; (4) home said work was running while the panel said nothing was; (5) the director asked what had been answered and wrote about David in the third person. Each has a job.
+- **First scene written by a model:** renders, but starts empty, hardly moves and explains nothing. New job: storyboard first, then code, then review by eye over the whole video.
+- Publish endpoints: committed after a second review. Stopping the app in the middle of an upload continues it later with one video (new test). The models did not know the new table, which would have made the next generated migration drop it; fixed.
+- GitHub run 50011569571 failed twice over: Postgres port taken on the runner (now started with retries), and a race in one offline microphone test (the test, not the app).
+- ADR 0017 had my workers' instructions recorded as David's decision about the app; corrected before commit.
