@@ -120,7 +120,9 @@ function ProposalCard({
         ) : null}
       </div>
       <span className="settings__proposal-title">{proposal.title}</span>
-      <span className="settings__proposal-reason">{proposal.reason}</span>
+      {proposal.reason ? (
+        <span className="settings__proposal-reason">{proposal.reason}</span>
+      ) : null}
       <GuidanceDiff diffText={proposal.diff_text} />
       {proposal.evidence.length > 0 ? (
         <div className="settings__evidence">

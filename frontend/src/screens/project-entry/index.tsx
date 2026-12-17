@@ -7,15 +7,23 @@
  * fields the menu reads, so an archived or finished project resolves too.
  */
 
-import { Navigate, useParams } from 'react-router';
+import { Link, Navigate, useParams } from 'react-router';
 import { ApiError } from '../../api/client';
 import { useProject } from '../../api/queries';
+import { Button } from '../../ui';
 import NotFoundScreen from '../not-found';
 
 /** The side menu's rule (SideMenu.projectHref via shell data): review when
  * there is something to review, research while there is not. */
 export function hasVideoToReview(state: string, suggestedRevisionId: string | null): boolean {
   return state === 'ready' || state === 'producing' || suggestedRevisionId !== null;
+}
+
+function isEndpointDown(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.code === 'network_error' || error.status === 0 || error.status >= 500)
+  );
 }
 
 export default function ProjectEntryScreen() {
@@ -30,10 +38,24 @@ export default function ProjectEntryScreen() {
     if (projectQuery.error instanceof ApiError && projectQuery.error.status === 404) {
       return <NotFoundScreen />;
     }
+    const down = isEndpointDown(projectQuery.error);
     return (
-      <p className="muted" data-testid="project-entry-error">
-        Can’t reach the studio server. This page loads again when the server is back.
-      </p>
+      <div className="screen-placeholder" data-testid="project-entry-error">
+        <h1>Project</h1>
+        <p className="muted">
+          {down
+            ? "Can't reach the studio server. This page loads again when the server is back."
+            : "This project can't be opened right now."}
+        </p>
+        <div className="project-entry__actions">
+          <Button variant="secondary" onClick={() => void projectQuery.refetch()}>
+            Try again
+          </Button>
+          <Link className="btn btn--md btn--quiet" to="/">
+            Back to Home
+          </Link>
+        </div>
+      </div>
     );
   }
 

@@ -82,6 +82,7 @@ describe('Settings error and Escape handling', () => {
       />,
     );
 
+    expect(screen.getByText('Said too fast')).toBeTruthy();
     fireEvent.click(screen.getByTestId('guidance-edit-gp1'));
     const textarea = screen.getByTestId('guidance-edit-diff');
     fireEvent.keyDown(textarea, { key: 'Escape' });

@@ -64,8 +64,9 @@ type ResearchTask = { id; title: string; goal: string; state: Task["state"]; pro
   result: "done"|"partial"|"failed"|"cancelled"|"queued"|"running"; reason: string|null; summary: string|null; started_at; finished_at }
 type ResearchOpenPoint = { prompt: string|null; choices: { id: string; label: string }[]; assumption: string|null }
 type ResearchPage = { note: { text: string; at: string|null } | null; answer: string|null;
-  mental_object: MentalObject|null; claims: ResearchClaim[]; sources: { id; title: string; url: string; retrieved_at }[];
-  treatments: ResearchTreatment[]|null; tasks: ResearchTask[]; open_points: ResearchOpenPoint[]|null }
+  mental_object: MentalObject|null; claims: ResearchClaim[]; sources: { id; title: string; url: string; retrieved_at: string|null }[];
+  treatments: ResearchTreatment[]|null; tasks: ResearchTask[]; open_points: ResearchOpenPoint[]|null;
+  assumptions: string[]|null }
 type LibraryHit = { kind: "research"|"voice_note"|"script"|"claim"; project_id; title; before; match; after; where: string; revision_id?; candidate_id?; at_ms?: number /* script only */ }
 type Guidance = { current: GuidanceVersion|null; versions: GuidanceVersion[]; proposals: GuidanceProposal[] }
 ```
@@ -110,20 +111,32 @@ One append-only table with a monotonic `seq`. Each event has `id: <seq>` and an 
 `claim`, `source` and `task` tables and the artifact kinds `mental_object`, `claim_ledger`,
 `treatments`, `task_note`, `triage` and `calculation`.
 
-- `note` is the owner's own words (the triage quote, else the oldest owner message linked to the
-  project, else the run note); `answer` is the director's newest message for the project.
-- `tasks[].result` mirrors what happened: `done` tasks carry their `task_note` summary; a `failed`
-  or `cancelled` task that kept a note is `partial` (partial results survive, the reason says what
-  stopped it); a task without a note and a failure is `failed` with its error as the reason.
+- `note` is the owner's whole note (the owner message whose text contains a triage quote, else the
+  oldest owner message linked to the project, else the first triage quote, else the run note);
+  `answer` is the director's newest message for the project.
+- `tasks[].summary` is the raw Markdown finding from `task_note` (`summary`, else the first
+  non-empty entry in `findings`). On the screen, each task shows the first real plain-text
+  sentence (headings, fenced code, rules and Markdown signs stripped; prose preferred over list
+  items; cut at a sentence end / ~200 characters), with the full safely-rendered Markdown finding
+  behind `"Show all"`. `tasks[].result` mirrors what happened: `done` tasks report `done`; a
+  `failed` or `cancelled` task that kept a note is `partial` (partial results survive, `reason`
+  says what stopped it); a task with no note and a failure is `failed` with its error as `reason`.
 - `claims` come from the `claim` table; when rows were never persisted but a `claim_ledger` artifact
   exists, claims are read from the ledger. A `measured` or `derived` claim carries its worked-out `calculation`.
-- `open_points` are the triage questions the owner has not answered yet (`choice_id` is null).
+- `open_points` holds only real unanswered questions (`prompt` with `choices` to answer) from
+  unanswered triage items (`choice_id` is null) and open `question` cards; `unclear` alone is an
+  assumption, not an open point.
+- `assumptions` collects the deduplicated `assumption` / `assumption_so_far` lines from unanswered
+  triage items and open `question` cards (`null` when empty), shown under `"WHAT I ASSUME FOR NOW"`
+  instead of repeating them under `"STILL OPEN"`.
 - The screen at `/projects/:id/research` reads this in order: what was asked, the picture in one
   paragraph with its example, where the picture stops being true, what the viewer should predict,
   the treatments (which one is being made is matched by title against the project's candidates),
-  open points, what each task found, claims as sentences with a mark (sourced / worked out /
-  assumed / disputed), sources last. While research runs, `task.updated` and `project.updated`
-  events refetch the page so parts appear as the director writes them.
+  open points (`STILL OPEN`), assumptions (`WHAT I ASSUME FOR NOW`), what each task found
+  (`WHAT EACH TASK FOUND`), with claims (`THE CLAIMS`) and sources (`SOURCES` last) in the side
+  reference panel on wide screens or below on narrow ones. While research runs, `task.updated`,
+  `project.updated`, `message.created` and `message.updated` events refetch the page so parts appear
+  as the director writes them.
 
 ## Voices
 

@@ -518,6 +518,55 @@ test.describe('research: the page the director found', () => {
     expect((await sourceLink.boundingBox())?.height).toBeGreaterThanOrEqual(44);
     await page.screenshot({ path: `${SCREENSHOTS}/research-lookup-explainer-full-phone.png` });
   });
+
+  test('phone: very long unbroken text wraps without horizontal overflow at 390 px', async ({
+    page,
+  }) => {
+    await page.setViewportSize(PHONE);
+    await mockResearchApi(page, 'full');
+    const longToken = 'A'.repeat(40);
+    const longBody = 'Long note explaining KV cache block paging across attention layers. '.repeat(
+      20,
+    );
+    await page.route(`**/api/projects/${PROJECT_ID}/research`, async (route) => {
+      const base = researchFixture('full') as Record<string, unknown>;
+      await route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...base,
+          note: { text: longBody, at: NOW },
+          answer: longBody,
+          treatments: [
+            {
+              title: `Growing shelf — ${longToken} Understanding KV cache`,
+              mental_model: longBody,
+              what_moves_and_why: longBody,
+              spatial_representation: longBody,
+              where_it_breaks: longBody,
+              viewer_can_predict: longBody,
+            },
+          ],
+          claims: [
+            {
+              id: 'c-long',
+              text: `${longToken} ${longBody}`,
+              status: 'sourced',
+              quote: `${longToken} quote`,
+              quote_verified: true,
+              locator: 'line 18',
+              source: { id: 's1', title: 'vLLM docs', url: 'https://docs.vllm.ai/' },
+              calculation: null,
+            },
+          ],
+        }),
+      });
+    });
+    await page.goto(`/projects/${PROJECT_ID}/research`);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page.getByTestId('research')).toBeVisible();
+    await expectNoHorizontalScroll(page);
+  });
 });
 
 test.describe('review without a video', () => {

@@ -131,4 +131,38 @@ test.describe('conversation', () => {
     await page.goto('/conversation');
     await expect(page.getByTestId('conversation-empty')).toBeVisible();
   });
+
+  test('error state offers Try again and Back to Home', async ({ page }) => {
+    await mockApi(page, { state: 'down' });
+    await page.goto('/conversation');
+    const err = page.getByTestId('conversation-error');
+    await expect(err).toBeVisible();
+    await expect(err.getByRole('button', { name: 'Try again' })).toBeVisible();
+    const back = err.getByRole('link', { name: 'Back to Home' });
+    await expect(back).toHaveAttribute('href', '/');
+  });
+
+  test('project entry error state offers Try again and Back to Home', async ({ page }) => {
+    await mockApi(page, { state: 'down' });
+    await page.goto('/projects/p1');
+    const err = page.getByTestId('project-entry-error');
+    await expect(err).toBeVisible();
+    await expect(err.getByRole('button', { name: 'Try again' })).toBeVisible();
+    await expect(err.getByRole('link', { name: 'Back to Home' })).toHaveAttribute('href', '/');
+  });
+
+  test('phone: interactive controls are at least 44 px high', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openConversation(page);
+    for (const locator of [
+      page.locator('.conversation__back'),
+      page.getByTestId('voice-note-play').first(),
+      page.getByTestId('transcript-toggle').first(),
+    ]) {
+      const box = await locator.boundingBox();
+      expect(box, 'control has a bounding box').not.toBeNull();
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+      expect(box?.width ?? 0).toBeGreaterThanOrEqual(43.5);
+    }
+  });
 });

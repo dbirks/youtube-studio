@@ -22,9 +22,10 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { apiGet } from '../../api/client';
+import { ApiError, apiGet } from '../../api/client';
 import type { Message, MessagesResponse } from '../../api/types';
 import { CardView } from '../../cards';
+import { Button } from '../../ui';
 import { formatClock, formatSpoken } from '../home/format';
 import './conversation.css';
 
@@ -262,9 +263,24 @@ export default function ConversationScreen() {
 
       {conversation.isError ? (
         <div className="banner banner--warn" role="alert" data-testid="conversation-error">
-          <div className="banner__title">Can't reach the studio server</div>
+          <div className="banner__title">
+            {conversation.error instanceof ApiError &&
+            conversation.error.code !== 'network_error' &&
+            conversation.error.status > 0 &&
+            conversation.error.status < 500
+              ? "Conversation can't be loaded right now"
+              : "Can't reach the studio server"}
+          </div>
           <div className="banner__body">
             Your messages are safe; this page loads again when the server is back.
+          </div>
+          <div className="banner__actions">
+            <Button variant="secondary" onClick={() => void conversation.refetch()}>
+              Try again
+            </Button>
+            <Link className="btn btn--md btn--quiet" to="/">
+              Back to Home
+            </Link>
           </div>
         </div>
       ) : null}

@@ -150,4 +150,18 @@ body[data-screen="conversation"] .shell-panel {
   .conv__director {
     max-width: 100%;
   }
+  .conversation__back,
+  .conv__transcript-toggle {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .conversation .btn {
+    height: auto;
+    min-height: 44px;
+  }
+  .conv__bubble audio {
+    min-height: 44px;
+  }
 }

@@ -4,6 +4,17 @@
   gap: 10px;
   align-items: flex-start;
 }
+.project-entry__actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+@media (max-width: 699px) {
+  .project-entry__actions .btn {
+    height: auto;
+    min-height: 44px;
+  }
+}
 
 /* Feedback dock: shared by the review and compare screens. */
 /* Feedback dock */

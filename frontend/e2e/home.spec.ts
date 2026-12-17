@@ -115,6 +115,9 @@ test.describe('home: ready', () => {
     // Right column: conversation and working now.
     await expect(page.getByTestId('home-aside')).toBeVisible();
     await expect(page.getByTestId('conv-owner').first()).toBeVisible();
+    await expect(
+      page.getByTestId('conv-director').first().locator('.conv__bubble-meta'),
+    ).toContainText(/Director · \d{1,2}:\d{2}/);
     await expect(page.getByText('Still transcribing (62%)')).toBeVisible();
     await expect(page.getByText(/WORKING NOW · 2/)).toBeVisible();
     await expect(page.getByText('Render “Where memory goes”')).toBeVisible();

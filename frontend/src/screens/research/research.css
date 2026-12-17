@@ -98,6 +98,8 @@ body[data-screen="research"] .shell-panel {
   gap: 6px;
   color: var(--text-2);
   font-size: 14px;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 /* What you asked: the owner's whole note, quoted, folded after ~5 lines. */
@@ -106,6 +108,8 @@ body[data-screen="research"] .shell-panel {
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 .research__note {
   margin: 0;
@@ -114,6 +118,8 @@ body[data-screen="research"] .shell-panel {
   color: var(--text-2);
   font-size: 15px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }
 /* Folded: five lines, the rest one click away. */
 .research__note--clamped {
@@ -151,6 +157,7 @@ body[data-screen="research"] .shell-panel {
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--surface);
+  min-width: 0;
 }
 .research__example-list {
   margin: 0;
@@ -160,6 +167,7 @@ body[data-screen="research"] .shell-panel {
   gap: 4px;
   color: var(--muted);
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 /* Treatment ideas. */
@@ -167,6 +175,7 @@ body[data-screen="research"] .shell-panel {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
 .research__treatment {
   display: flex;
@@ -183,11 +192,14 @@ body[data-screen="research"] .shell-panel {
   align-items: baseline;
   gap: 10px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 .research__treatment-head h3 {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .research__being-made {
   font-family: var(--font-mono);
@@ -206,6 +218,8 @@ body[data-screen="research"] .shell-panel {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .research__field-label {
   font-family: var(--font-mono);
@@ -244,6 +258,8 @@ body[data-screen="research"] .shell-panel {
   border-radius: var(--radius-card);
   background: var(--surface);
   font-size: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .research__open-point p {
   margin: 0;
@@ -329,6 +345,8 @@ body[data-screen="research"] .shell-panel {
   color: var(--text-2);
   line-height: 1.5;
   overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
 }
 .research__markdown h3,
 .research__markdown h4,
@@ -432,6 +450,7 @@ body[data-screen="research"] .shell-panel {
 .research__claim-text {
   flex: 1 1 auto;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .research__mark {
   display: inline-flex;

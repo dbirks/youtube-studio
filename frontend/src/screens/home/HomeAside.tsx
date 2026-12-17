@@ -85,7 +85,7 @@ function MessageBubble({ message }: { message: Message }) {
   }
   return (
     <div className="conv__director" data-testid="conv-director">
-      <span className="conv__bubble-meta">Director</span>
+      <span className="conv__bubble-meta">Director · {formatClock(message.created_at)}</span>
       <span className="conv__director-text text-2">{message.text}</span>
       <TranscriptionNote message={message} />
     </div>
