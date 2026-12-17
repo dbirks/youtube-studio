@@ -118,3 +118,11 @@ Decisions made while building without David present, and what was observed. Newe
 - Publish endpoints: committed after a second review. Stopping the app in the middle of an upload continues it later with one video (new test). The models did not know the new table, which would have made the next generated migration drop it; fixed.
 - GitHub run 50011569571 failed twice over: Postgres port taken on the runner (now started with retries), and a race in one offline microphone test (the test, not the app).
 - ADR 0017 had my workers' instructions recorded as David's decision about the app; corrected before commit.
+
+## 05:05
+
+- **Research page** committed: what you asked, the answer, the picture, four video ideas with "More like this" by voice, claims with quotes, sources. Checked with the rows of the real run.
+- **The first full live video run reached the final render and threw the video away** over label placement. Rule changed: only integrity faults reject a video (ADR 0007), the rest is a warning on the revision. I found this late; it cost several long runs.
+- **Lost update fixed** in the director: a status update could undo what an answer had just changed (reproduced with a lock in a test).
+- **Renderer image:** the attack stage had become the default build target, so the published renderer would have been the attack tester. Found in review before any push. The Kubernetes text lacked `procMount: Unmasked`.
+- New claim status `derived` (worked out from sourced claims), accepted by me as the reversible option; David has not confirmed it.
