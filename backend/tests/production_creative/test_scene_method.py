@@ -30,7 +30,6 @@ from studio.production.creative.scene import (
     pick_preferred_scene,
     sentence_frames,
     sheet_frames,
-    spoken_words_not_shown,
 )
 from studio.production.creative.scene_agents import (
     run_revision_scene,
@@ -508,43 +507,6 @@ async def test_first_good_lines_judges_one_line_alone_when_others_fail():
     )
     assert sum(1 for item in results if item.get("valid")) == 1
     assert len(results) == 3
-
-
-def test_spoken_words_not_shown_one_label_split_missing_apostrophes():
-    code_one = 'const a = k.card({ text: "Diana, Princess of Wales" });\n'
-    assert (
-        spoken_words_not_shown(code_one, ["The model sees 'Diana, Princess of Wales' arrive."])
-        == []
-    )
-
-    code_split = (
-        'const a = k.card({ text: "New" });\n'
-        'const b = k.card({ text: "York" });\n'
-        'const c = k.card({ text: "City" });\n'
-        'const d = k.card({ text: "the" });\n'
-    )
-    assert spoken_words_not_shown(code_split, ["Now in 'New York City'."]) == []
-
-    code_other = 'const a = k.card({ text: "something else" });\n'
-    lines = spoken_words_not_shown(
-        code_other, ["The model sees 'Diana, Princess of Wales' arrive."]
-    )
-    assert lines == [
-        'The speaker says "Diana, Princess of Wales", but these words are nowhere on screen. '
-        "Write them on the things they belong to."
-    ]
-
-    assert spoken_words_not_shown("const a = 1;\n", ["Don't touch it's edge."]) == []
-    assert spoken_words_not_shown("const a = 1;\n", ["Plain speech with no quotes."]) == []
-    assert spoken_words_not_shown(code_other, ["She said “Diana, Princess of Wales” twice."])[
-        0
-    ].startswith('The speaker says "Diana, Princess of Wales"')
-
-    half = 'const a = k.card({ text: "Diana" });\n'
-    assert spoken_words_not_shown(half, ["Say 'Diana, Princess of Wales'."]) == [
-        'The speaker says "Diana, Princess of Wales", but these words are nowhere on screen. '
-        "Write them on the things they belong to."
-    ]
 
 
 def test_word_fact_preference_and_correction_rule():

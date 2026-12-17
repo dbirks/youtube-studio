@@ -53,7 +53,7 @@ from studio.production.media.render import RenderOutcome
 from studio.production.media.script import CheckRow, ClaimInfo
 from studio.voice.captions import Cue, export_srt, export_vtt
 from studio.voice.client import InferenceClient
-from studio.voice.glossary import load_default_glossary
+from studio.voice.glossary import Glossary, glossary_with_overrides, load_default_glossary
 
 
 def models_config() -> RuntimeModels:
@@ -64,6 +64,21 @@ def models_config() -> RuntimeModels:
 
 def database_url() -> str:
     return str(creative_settings().database_url)
+
+
+def run_glossary(start: dict[str, Any] | None) -> Glossary:
+    """The default glossary with the run's guidance snapshot merged on top.
+
+    The owner's accepted pronunciation entries win over the shipped ones.
+    The snapshot was read once at the run's start step and stored in its
+    output, so a restart speaks the same way as the run before it.
+    """
+    snapshot = (start or {}).get("guidance") or {}
+    overrides = snapshot.get("glossary") or {}
+    base = load_default_glossary()
+    if not overrides:
+        return base
+    return glossary_with_overrides(base, overrides)
 
 
 def media_dir() -> Path:
@@ -326,6 +341,7 @@ async def step_checks(
     final_json: str,
     extra_checks_json: str,
     marker: str = "creative.checks",
+    guidance_glossary_json: str = "{}",
 ) -> str:
     from studio.production.media.render import RenderResult
 
@@ -379,7 +395,10 @@ async def step_checks(
             items = await check(
                 final_input,
                 client=client,
-                glossary=load_default_glossary(),
+                # The narration was spoken with the owner's entries: check it against the same list.
+                glossary=run_glossary(
+                    {"guidance": {"glossary": json.loads(guidance_glossary_json)}}
+                ),
             )
         finally:
             await close_client(client)

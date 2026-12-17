@@ -295,12 +295,18 @@ def build_replacement_prompt(*, note: str, draft: str, sentences: list[str]) -> 
     )
 
 
-def build_word_remark_prompt(*, draft: str, remark: str) -> str:
+def build_word_remark_prompt(*, draft: str, remark: str, guidance: str = "") -> str:
     """A revision from a remark about the words (orchestrator 09:35/12:52):
     the same replacement mechanism as step 4 — change only what the remark
-    asks for, everything else word for word."""
+    asks for, everything else word for word. The owner's accepted teaching
+    text (``guidance``) goes on top when it is not empty; empty guidance
+    leaves the prompt exactly as it is."""
+    from studio.production.creative.prompts import owner_guidance_block
+
+    block = owner_guidance_block(guidance)
+    prefix = f"{block}\n\n" if block else ""
     return (
-        "The finished script:\n"
+        f"{prefix}The finished script:\n"
         f"{draft}\n\n"
         f'The owner remarked: "{remark}"\n\n'
         "Return replacements for exactly the sentences that need to change to "

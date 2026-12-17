@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -166,6 +167,26 @@ def spoken_from_written(written_text: str, glossary: Glossary | None) -> str:
     if glossary is None:
         return written_text
     return glossary.expand(written_text).spoken_text
+
+
+def glossary_with_overrides(base: Glossary, overrides: Mapping[str, str]) -> Glossary:
+    """``base`` with the owner's *overrides* merged on top; an override wins.
+
+    The accepted guidance glossary is written over the shipped one at every
+    narration call: a term the owner gave a pronunciation for is spoken that
+    way even when the default glossary has another entry for it. Written
+    forms are compared case-insensitively without surrounding whitespace,
+    the same way :meth:`Glossary.entry_for_written` matches.
+    """
+    if not overrides:
+        return base
+    overridden = {str(written).strip().lower() for written in overrides}
+    entries = [entry for entry in base.entries if entry.written.strip().lower() not in overridden]
+    entries.extend(
+        GlossaryEntry(written=str(written), spoken=str(spoken))
+        for written, spoken in overrides.items()
+    )
+    return Glossary(entries)
 
 
 #: Default glossary shipped with the module (package data).

@@ -30,6 +30,7 @@ from studio.production.creative.config import (
     scene_model_name,
 )
 from studio.production.creative.prompts import (
+    owner_guidance_block,
     plan_viewer_prompt,
     scene_compile_fix_prompt,
     scene_edit_prompt,
@@ -179,13 +180,19 @@ def scene_candidate_angles(treatment: dict[str, Any], count: int = 3) -> list[st
 
 
 async def run_plan_initial(
-    *, speech: str, angle: str, models_cfg: RuntimeModels
+    *, speech: str, angle: str, models_cfg: RuntimeModels, guidance: str = ""
 ) -> tuple[str, Usage]:
-    """One plan without code or toolkit types, temperature 0.9."""
+    """One plan without code or toolkit types, temperature 0.9.
+
+    ``guidance`` is the owner's accepted visual text: it goes on top of the
+    plan prompt when it is not empty and never overrides the speech.
+    """
+    block = owner_guidance_block(guidance)
+    prefix = f"{block}\n\n" if block else ""
     call = _plan_text_call(
         role_hint="creative_scene_plan",
         system_prompt=scene_plan_prompt(),
-        prompt=f"{speech}\n\nOne way to look at it (from the treatment): {angle}",
+        prompt=f"{prefix}{speech}\n\nOne way to look at it (from the treatment): {angle}",
         models_cfg=models_cfg,
         temperature=0.9,
     )
@@ -205,14 +212,22 @@ async def run_plan_critic(*, plan: str, models_cfg: RuntimeModels) -> tuple[str,
 
 
 async def run_plan_rewrite(
-    *, speech: str, angle: str, initial_plan: str, critic: str, models_cfg: RuntimeModels
+    *,
+    speech: str,
+    angle: str,
+    initial_plan: str,
+    critic: str,
+    models_cfg: RuntimeModels,
+    guidance: str = "",
 ) -> tuple[str, Usage]:
     """The plan written again after the sound-off viewer's critique."""
+    block = owner_guidance_block(guidance)
+    prefix = f"{block}\n\n" if block else ""
     call = _plan_text_call(
         role_hint="creative_scene_plan_rewrite",
         system_prompt=scene_plan_prompt(),
         prompt=(
-            f"{speech}\n\nOne way to look at it (from the treatment): {angle}\n\n"
+            f"{prefix}{speech}\n\nOne way to look at it (from the treatment): {angle}\n\n"
             f"First plan:\n{initial_plan}\n\nA viewer without sound says:\n{critic}\n\n"
             "Write the plan again, better. Keep what works and keep the object table at the "
             "end: | object | from | until |."
@@ -224,7 +239,7 @@ async def run_plan_rewrite(
 
 
 async def run_scene_code_from_plan(
-    *, speech: str, angle: str, plan: str, models_cfg: RuntimeModels
+    *, speech: str, angle: str, plan: str, models_cfg: RuntimeModels, guidance: str = ""
 ) -> tuple[str, Usage]:
     """Write code for one plan, exactly as planned; no plan picking before code."""
     agent, _model, model_name = _scene_agent(
@@ -233,8 +248,10 @@ async def run_scene_code_from_plan(
         effort=os.environ.get("STUDIO_CREATIVE_SCENE_EFFORT", "none").strip() or "none",
         temperature=0.8,
     )
+    block = owner_guidance_block(guidance)
+    prefix = f"{block}\n\n" if block else ""
     prompt = (
-        f"{speech}\n\nOne way to look at it (from the treatment): {angle}"
+        f"{prefix}{speech}\n\nOne way to look at it (from the treatment): {angle}"
         f"\n\nThe plan to build, exactly:\n{plan}"
         f"\n\nObject table from the plan (each object gets its k.during):\n"
         f"{object_table_text(plan)}"
@@ -402,6 +419,7 @@ async def run_revision_scene(
     context_prompt: str,
     models_cfg: RuntimeModels,
     frames: list[dict[str, Any]] | None = None,
+    guidance: str = "",
 ) -> tuple[str, str, Usage]:
     """Revise the plan sentence for each remark first, then edit the scene code."""
     requests = json.loads(requests_json)
@@ -411,11 +429,15 @@ async def run_revision_scene(
             f"- REQUEST id={request.get('id', '')} at {int(request.get('at_ms', 0))} ms in scene "
             f"'{request.get('scene_title', '')}', the owner's quote: \"{request.get('quote', '')}\""
         )
-    parts: list[Any] = [
-        scene_revision_prompt(),
-        context_prompt,
-        "Remarks to satisfy (change only what is asked):\n" + ("\n".join(lines) or "- none"),
-    ]
+    parts: list[Any] = []
+    block = owner_guidance_block(guidance)
+    if block:
+        parts.append(block)
+    parts.append(scene_revision_prompt())
+    parts.append(context_prompt)
+    parts.append(
+        "Remarks to satisfy (change only what is asked):\n" + ("\n".join(lines) or "- none")
+    )
     for frame in frames or []:
         parts.append(
             f"FRAME for request {frame['request_id']} at {int(frame['at_ms'])} ms: "

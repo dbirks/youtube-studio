@@ -31,6 +31,7 @@ from studio.production.creative.common_steps import (
     database_url,
     make_client,
     models_config,
+    run_glossary,
     step_abandon_run,
     step_checks,
     step_final_sanity,
@@ -52,6 +53,7 @@ from studio.production.creative.db import (
     save_creative_artifact,
     save_failed_checks,
     save_scene_source_artifact,
+    set_revision_guidance_version,
     transition_revision,
 )
 from studio.production.creative.scene import (
@@ -69,7 +71,6 @@ from studio.production.creative.scene import (
     sentence_frames,
     sheet_frames,
     speech_prompt,
-    spoken_words_not_shown,
     word_facts_of,
 )
 from studio.production.creative.scene_agents import (
@@ -83,12 +84,13 @@ from studio.production.creative.scene_agents import (
     scene_candidate_angles,
 )
 from studio.production.creative.schemas import ScreenScript
-from studio.production.creative.screen_words import run_screen_words_check
+from studio.production.creative.screen_words import run_screen_words_check, spoken_words_not_shown
 from studio.production.creative.scripting import (
     apply_candidate_titles,
     divide_project,
     load_candidate_index,
     load_division,
+    load_guidance,
     load_owner_words,
     load_project_angles,
     load_sibling_videos,
@@ -110,7 +112,6 @@ from studio.production.media.narration import NarrationResult
 from studio.production.media.render import RenderJob, render
 from studio.production.media.script import CheckRow
 from studio.production.media.timing import time as time_stage
-from studio.voice.glossary import load_default_glossary
 
 
 def _json(data: Any) -> str:
@@ -306,7 +307,17 @@ async def step_start_produce(
             workflow_id=DBOS.workflow_id,
         )
     combine = _combine_payload(input_data, Path(creative_settings().media_dir))
-    return _json({"input": input_data, "combine": combine})
+    # The owner's accepted guidance is read once per run and stored in this
+    # step's output, so a restart after a new version was accepted keeps the
+    # text this video was made with; the version id lands on the revision.
+    guidance = await asyncio.to_thread(load_guidance, database_url(), uuid.UUID(project_id_str))
+    await asyncio.to_thread(
+        set_revision_guidance_version,
+        database_url(),
+        uuid.UUID(revision_id_str),
+        guidance.get("version_id"),
+    )
+    return _json({"input": input_data, "combine": combine, "guidance": guidance})
 
 
 @DBOS.step(name="creative.script.write", preemptible=True)
@@ -419,6 +430,7 @@ async def step_script_write(
         other_ideas=other_ideas,
         other_fact_ids=other_fact_ids,
         comparison=comparison,
+        guidance=str((start.get("guidance") or {}).get("teaching") or ""),
     )
     usage: list[dict[str, Any]] = written["usages"]
     payload = {
@@ -471,7 +483,7 @@ async def step_narrate_full(
         result = await narrate(
             script,
             client,
-            glossary=load_default_glossary(),
+            glossary=run_glossary(start),
             out_dir=workdir / "narration",
         )
     finally:
@@ -516,7 +528,7 @@ async def step_time_produce(
     screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
     voice = voice_from_script({"voice": input_data.get("revision", {}).get("voice", {})})
     script = script_from_screen(screen.model_dump(mode="json"), voice)
-    glossary = load_default_glossary()
+    glossary = run_glossary(start)
     narration = _narration_from_json(json.loads(narration_json), glossary)
     models_cfg = models_config()
     client = make_client(models_cfg)
@@ -593,7 +605,10 @@ async def _scene_plan(
     index = int(line_key[4:]) - 1
     angle = angles[index % len(angles)]
     plan, usage = await run_plan_initial(
-        speech=speech_prompt(timing, screen), angle=angle, models_cfg=models_config()
+        speech=speech_prompt(timing, screen),
+        angle=angle,
+        models_cfg=models_config(),
+        guidance=str((start.get("guidance") or {}).get("visual") or ""),
     )
     payload = {
         "line": line_key,
@@ -638,12 +653,14 @@ async def _scene_rewrite(
     screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
     meta = load_checkpoint(workdir, f"scene_line_{line_key}_plan") or {}
     angle = str(meta.get("angle") or f"angle {line_key}")
+    guidance = str((json.loads(start_json).get("guidance") or {}).get("visual") or "")
     plan, usage = await run_plan_rewrite(
         speech=speech_prompt(timing, screen),
         angle=angle,
         initial_plan=initial_plan,
         critic=critic,
         models_cfg=models_config(),
+        guidance=guidance,
     )
     payload = {"line": line_key, "plan": plan, "usage": usage.model_dump()}
     save_checkpoint(workdir, name, payload)
@@ -663,8 +680,13 @@ async def _scene_code(
     screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
     meta = load_checkpoint(workdir, f"scene_line_{line_key}_plan") or {}
     angle = str(meta.get("angle") or f"angle {line_key}")
+    guidance = str((json.loads(start_json).get("guidance") or {}).get("visual") or "")
     code, usage = await run_scene_code_from_plan(
-        speech=speech_prompt(timing, screen), angle=angle, plan=plan, models_cfg=models_config()
+        speech=speech_prompt(timing, screen),
+        angle=angle,
+        plan=plan,
+        models_cfg=models_config(),
+        guidance=guidance,
     )
     payload = {
         "line": line_key,
@@ -910,7 +932,6 @@ async def _compile_candidate_preview(
     screen_json = _screen_json(script_out_json)
     screen = ScreenScript.model_validate(json.loads(screen_json))
     timing = json.loads(timing_json)
-    screen_texts = [line.text for line in screen.lines]
     fixes = 0
     during_fixes = 0
     during_report = during_problems(code, plan)
@@ -950,7 +971,7 @@ async def _compile_candidate_preview(
                 sentences,
             )
             usages.extend(words_out.get("usages") or [])
-            word_facts = spoken_words_not_shown(code, screen_texts) + list(
+            word_facts = spoken_words_not_shown(outcome.get("report") or {}, sentences) + list(
                 words_out.get("lines") or []
             )
             return {
@@ -1520,6 +1541,7 @@ async def _drive_produce(
         final_json,
         _json(extra_checks),
         "produce.checks",
+        _json((start_data.get("guidance") or {}).get("glossary") or {}),
     )
     checks_data = json.loads(checks_json)
     if checks_data.get("failed"):

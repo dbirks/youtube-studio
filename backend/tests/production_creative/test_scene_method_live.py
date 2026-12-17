@@ -39,7 +39,6 @@ from studio.production.creative.scene import (
     sentence_frames,
     sheet_frames,
     speech_prompt,
-    spoken_words_not_shown,
     word_facts_of,
 )
 from studio.production.creative.scene_agents import (
@@ -53,7 +52,7 @@ from studio.production.creative.scene_agents import (
     scene_candidate_angles,
 )
 from studio.production.creative.schemas import ScreenScript
-from studio.production.creative.screen_words import run_screen_words_check
+from studio.production.creative.screen_words import run_screen_words_check, spoken_words_not_shown
 from studio.production.creative.state import script_from_screen, voice_from_script
 from studio.production.creative.vision_agents import run_scene_judge
 from studio.production.media.narration import narrate
@@ -261,7 +260,6 @@ async def _compile_preview(
     timings: dict[str, float],
 ) -> dict[str, Any]:
     speech = speech_prompt(timing, screen)
-    screen_texts = [line.text for line in screen.lines]
     during_report = during_problems(code, plan)
     during_fixes = 0
     while during_report and during_fixes < 2:
@@ -300,7 +298,9 @@ async def _compile_preview(
                 usages.extend(usage.model_dump() for usage in screen_usages)
             except Exception as exc:  # noqa: BLE001
                 print(f"[screen words] check failed for {key}: {str(exc)[:200]}", flush=True)
-            word_facts = spoken_words_not_shown(code, screen_texts) + list(screen_lines)
+            word_facts = spoken_words_not_shown(report, sentence_frames(timing, screen)) + list(
+                screen_lines
+            )
             return {
                 **sheet,
                 "code": code,

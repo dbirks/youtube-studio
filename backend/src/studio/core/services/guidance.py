@@ -88,17 +88,22 @@ async def _proposal_out(session: AsyncSession, prop: GuidanceProposal) -> dict:
     return out
 
 
-def _apply_proposal_to_version(
-    current: GuidanceVersion | None,
+def merge_guidance_contents(
+    teaching: str,
+    visual: str,
+    glossary: dict[str, str],
     kind: str,
     proposed_content: dict[str, Any],
-    next_num: int,
-    now: datetime,
-) -> GuidanceVersion:
-    teaching = current.teaching_guide if current else ""
-    visual = current.visual_guide if current else ""
-    glossary = dict(current.pronunciation_glossary or {}) if current else {}
+) -> tuple[str, str, dict[str, str]]:
+    """One proposal's content applied to the current texts (pure, no ORM).
 
+    The single version of the merge rules: :func:`_apply_proposal_to_version`
+    (the async accept path) and the sync reader
+    ``studio.production.creative.scripting.owner.load_guidance`` both call it,
+    so the text a running video reads is built by the same code that stored
+    it. ``full_text`` replaces, ``text`` appends on a new line, glossary
+    entries merge term by term.
+    """
     if kind == "teaching_guide":
         addition = str(proposed_content.get("text") or "").strip()
         if "full_text" in proposed_content:
@@ -116,6 +121,22 @@ def _apply_proposal_to_version(
             glossary.update(proposed_content["entries"])
         elif "term" in proposed_content and "pronunciation" in proposed_content:
             glossary[str(proposed_content["term"])] = str(proposed_content["pronunciation"])
+    return teaching, visual, glossary
+
+
+def _apply_proposal_to_version(
+    current: GuidanceVersion | None,
+    kind: str,
+    proposed_content: dict[str, Any],
+    next_num: int,
+    now: datetime,
+) -> GuidanceVersion:
+    teaching = current.teaching_guide if current else ""
+    visual = current.visual_guide if current else ""
+    glossary = dict(current.pronunciation_glossary or {}) if current else {}
+    teaching, visual, glossary = merge_guidance_contents(
+        teaching, visual, glossary, kind, proposed_content
+    )
 
     return GuidanceVersion(
         version=next_num,

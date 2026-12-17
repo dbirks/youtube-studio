@@ -21,6 +21,23 @@ PLAIN_STYLE = (
 )
 
 
+def owner_guidance_block(text: str) -> str:
+    """The owner's accepted guidance as one short prompt block; empty when there is none.
+
+    The block is placed at the very top of the prompt it belongs to, ahead of
+    the general advice that follows it. It never overrides the checked facts:
+    it says what the owner wants in every video, and the facts stay the
+    facts. An empty or missing text returns "" so every prompt stays
+    exactly as it is without guidance.
+    """
+    text = str(text or "").strip()
+    if not text:
+        return ""
+    return (
+        "What the owner wants in every video (this goes before the general advice above):\n" + text
+    )
+
+
 def _example_scene_path():
     import os
     from pathlib import Path
@@ -187,7 +204,7 @@ Practical: the camera is isometric; screen right is world (+1,0,-1), screen left
 First write 6 to 10 short lines: for each marker what the viewer sees happen. Then the complete scene in one ```ts block."""
 
 
-PLAN_INSTRUCTIONS = """The scene is built from simple things: cards with a word or value, stacks of layers or rows whose single slabs can light up, boxes, grids of cells, arrows; the camera can go close and back.
+PLAN_INSTRUCTIONS = """The scene is built from simple things: cards with one word or value, lines of words (a sentence, a name) in which single words can light up or come apart, stacks of layers or rows whose single slabs can light up, boxes, grids of cells, arrows; the camera can go close and back.
 You only plan now, no code. For every marker write: SEEN (at most 4 objects in one picture: every object that is there, where it stands: left, middle, right, above; the exact text of each card), HAPPENS (the one movement or change that shows this sentence), CAMERA (what fills the picture), GONE (what has left the picture). An object appears only at the sentence that needs it and leaves when it is not needed any more. For every card the plan writes the exact words it shows at each sentence. Example words on a card are written out in full and read as correct language; a word that describes a thing ("common") is not an example of it.
 End the plan with the object table: | object | from | until |. One row per object that appears or leaves before the end. Use the exact variable name you will use in code in the object column; from and until are the exact marker names supplied (or start / end). Every object in this table gets its time with k.during exactly as this table says."""
 

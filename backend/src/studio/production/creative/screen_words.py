@@ -8,6 +8,7 @@ words finds it at once.
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -79,6 +80,46 @@ def words_on_screen(report: dict[str, Any], sentences: list[dict[str, Any]]) -> 
         if words and words not in shown[nearest]:
             shown[nearest].append(words)
     return shown
+
+
+def _quoted_phrases(sentences: list[str]) -> list[str]:
+    """Phrases put in quotation marks by the narration (not apostrophes in words)."""
+    text = " ".join(sentences)
+    pattern = re.compile(
+        r"""\"([^\"]+)\"|“([^”]+)”|(?<![A-Za-z0-9])'([^']+)'(?![A-Za-z0-9])|‘([^’]+)’"""
+    )
+    phrases: list[str] = []
+    for match in pattern.finditer(text):
+        phrase = next((group for group in match.groups() if group is not None), "")
+        if phrase and phrase not in phrases:
+            phrases.append(phrase)
+    return phrases
+
+
+def _norm_words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+(?:'[a-z0-9]+)?", re.sub(r"[’‘]", "'", text.casefold()))
+
+
+def spoken_words_not_shown(report: dict[str, Any], sentences: list[dict[str, Any]]) -> list[str]:
+    """One plain line for every phrase quoted by the voice that is not on screen while it is said.
+
+    That the words are somewhere in the scene is not enough: a name that appears one sentence late
+    leaves the viewer with blank blocks while the voice speaks about it.
+    """
+    if not report.get("problem_frames"):
+        return []
+    facts: list[str] = []
+    for sentence, shown in zip(sentences, words_on_screen(report, sentences), strict=True):
+        on_screen = set(_norm_words(" ".join(shown)))
+        for phrase in _quoted_phrases([str(sentence["text"])]):
+            words = _norm_words(phrase)
+            if words and sum(word in on_screen for word in words) * 2 < len(words):
+                facts.append(
+                    f'Sentence {sentence["line_id"]}: the speaker says "{phrase}", but these '
+                    "words are not on screen during this sentence. Write them on the things they "
+                    "belong to."
+                )
+    return facts
 
 
 async def run_screen_words_check(

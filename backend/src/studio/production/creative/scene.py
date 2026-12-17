@@ -294,54 +294,6 @@ def during_problems(scene_ts: str, plan: str) -> list[str]:
     return problems
 
 
-def _quoted_phrases(sentences: list[str]) -> list[str]:
-    """Phrases put in quotation marks by the narration (not apostrophes in words)."""
-    text = " ".join(sentences)
-    pattern = re.compile(
-        r"""\"([^\"]+)\"|“([^”]+)”|(?<![A-Za-z0-9])'([^']+)'(?![A-Za-z0-9])|‘([^’]+)’"""
-    )
-    phrases: list[str] = []
-    for match in pattern.finditer(text):
-        phrase = next((group for group in match.groups() if group is not None), "")
-        if phrase and phrase not in phrases:
-            phrases.append(phrase)
-    return phrases
-
-
-def _norm_words(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+(?:'[a-z0-9]+)?", re.sub(r"[’‘]", "'", text.casefold()))
-
-
-def _string_literal_words(scene_ts: str) -> set[str]:
-    """Words that stand in the scene code's ordinary string literals."""
-    literals = re.findall(
-        r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'|`(?:[^`\\]|\\.)*`',
-        scene_ts,
-    )
-    words: set[str] = set()
-    for literal in literals:
-        for word in _norm_words(literal[1:-1] if len(literal) >= 2 else literal):
-            words.add(word)
-    return words
-
-
-def spoken_words_not_shown(scene_ts: str, sentences: list[str]) -> list[str]:
-    """Plain lines for quoted spoken phrases whose words are mostly not on screen."""
-    shown = _string_literal_words(scene_ts)
-    facts: list[str] = []
-    for phrase in _quoted_phrases(sentences):
-        words = _norm_words(phrase)
-        if not words:
-            continue
-        have = sum(1 for word in words if word in shown)
-        if have * 2 < len(words):
-            facts.append(
-                f'The speaker says "{phrase}", but these words are nowhere on screen. '
-                "Write them on the things they belong to."
-            )
-    return facts
-
-
 def word_facts_of(record: dict[str, Any]) -> list[str]:
     return [str(item) for item in record.get("word_facts") or []]
 

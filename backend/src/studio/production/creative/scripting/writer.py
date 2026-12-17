@@ -28,6 +28,7 @@ from studio.production.creative.claims import (
     ledger_prompt,
 )
 from studio.production.creative.config import script_model_name
+from studio.production.creative.prompts import owner_guidance_block
 from studio.production.creative.schemas import (
     ScreenScript,
     ScriptCritique,
@@ -483,11 +484,17 @@ async def _check_one_draft(
     model_name: str,
     usages: list[dict[str, Any]],
     warnings: list[str],
+    rewrite_note: str | None = None,
 ) -> FinishedDraft:
     """One draft on its own (orchestrator 12:52 step 2): one truth check
     against ALL facts; only if there are faults, ONE rewrite with those
     faults and the length 130 to 190. A failed check or rewrite costs only
-    this draft: it stays word for word and the failure is a warning."""
+    this draft: it stays word for word and the failure is a warning.
+
+    The truth check never sees the owner's guidance block (it checks facts
+    only); the rewrite does, through ``rewrite_note`` (the draft's note with
+    the guidance block on top).
+    """
     try:
         check, usage = await run_check(
             note=note,
@@ -510,7 +517,9 @@ async def _check_one_draft(
         rewritten, usage = await run_text_agent(
             system_prompt=SYS_PROMPT,
             user_prompt=build_rewrite_prompt(
-                note=note, draft=record.text, faults=check.as_prompt_text()
+                note=rewrite_note if rewrite_note is not None else note,
+                draft=record.text,
+                faults=check.as_prompt_text(),
             ),
             models_cfg=models_cfg,
             model_name=model_name,
@@ -623,6 +632,7 @@ async def write_script(
     comparison: bool = False,
     drafts: int = 5,
     model_name: str | None = None,
+    guidance: str = "",
 ) -> dict[str, Any]:
     """The script-quality entry point (orchestrator 12:52).
 
@@ -637,6 +647,9 @@ async def write_script(
     facts) — with the other videos' ``other_ideas`` as "told elsewhere";
     otherwise it writes from the angle and the full fact list.
     ``mental_object`` is accepted for workflow compatibility and not used.
+    ``guidance`` is the owner's accepted teaching text for every video: it
+    goes on top of the draft and the rewrite notes only, never into the
+    truth check or the pick, and never overrides the facts.
     """
     started = time.monotonic()
     name = model_name or script_model_name(models_cfg)
@@ -668,12 +681,22 @@ async def write_script(
             angle=_angle(treatment),
             sibling_videos=sibling_videos,
         )
+    # The owner's accepted teaching text sits on top of the draft note (and
+    # therefore of the rewrite); the truth check and the pick keep the plain
+    # note so guidance never reaches the fact check or overrides facts.
+    _block = owner_guidance_block(guidance)
+    draft_note = f"{_block}\n\n{note}" if _block else note
 
     # 1. Five free drafts at the same time (2 to 6 seconds each, so cheap);
     # a failed draft costs only itself.
     results = await asyncio.gather(
         *(
-            _draft_once(label=f"draft-{index}", note=note, models_cfg=models_cfg, model_name=name)
+            _draft_once(
+                label=f"draft-{index}",
+                note=draft_note,
+                models_cfg=models_cfg,
+                model_name=name,
+            )
             for index in range(1, drafts + 1)
         ),
         return_exceptions=True,
@@ -706,6 +729,7 @@ async def write_script(
                     model_name=name,
                     usages=usages,
                     warnings=warnings,
+                    rewrite_note=draft_note,
                 )
                 for record in records
             )
@@ -822,13 +846,16 @@ async def revise_script_words(
     models_cfg: RuntimeModels,
     model_name: str | None = None,
     title: str | None = None,
+    guidance: str = "",
 ) -> dict[str, Any]:
     """Revise a finished script from remarks about the words (orchestrator
     09:35/12:52): each remark goes through the same replacement mechanism as
     step 4 — one call returns replacements for exactly the sentences that
     need to change, code replaces them, and every other word stays word for
     word; then the text is cut and grouped again. A remark about memory
-    leaves every other word untouched.
+    leaves every other word untouched. ``guidance`` is the owner's accepted
+    teaching text: it goes on top of every remark's prompt, and never
+    overrides the facts.
     """
     started = time.monotonic()
     name = model_name or script_model_name(models_cfg)
@@ -842,7 +869,7 @@ async def revise_script_words(
         try:
             output, usage = await run_struct_agent(
                 system_prompt=REPLACEMENT_SYSTEM,
-                user_prompt=build_word_remark_prompt(draft=text, remark=remark),
+                user_prompt=build_word_remark_prompt(draft=text, remark=remark, guidance=guidance),
                 schema=SentenceReplacements,
                 models_cfg=models_cfg,
                 model_name=name,

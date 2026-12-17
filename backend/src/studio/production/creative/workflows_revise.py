@@ -25,6 +25,7 @@ from studio.production.creative.common_steps import (
     make_client,
     media_dir,
     models_config,
+    run_glossary,
     step_abandon_run,
     step_checks,
     step_final_sanity,
@@ -47,6 +48,7 @@ from studio.production.creative.db import (
     save_creative_artifact,
     save_failed_checks,
     save_scene_source_artifact,
+    set_revision_guidance_version,
     transition_revision,
 )
 from studio.production.creative.scene import extract_frame_at, scene_context_prompt
@@ -55,7 +57,7 @@ from studio.production.creative.scene_agents import (
     run_scene_compile_fix,
 )
 from studio.production.creative.schemas import ScreenScript
-from studio.production.creative.scripting import revise_script_words
+from studio.production.creative.scripting import load_guidance, revise_script_words
 from studio.production.creative.selective_narration import selective_narrate
 from studio.production.creative.state import (
     load_checkpoint,
@@ -68,7 +70,6 @@ from studio.production.creative.state import (
 from studio.production.creative.vision_agents import run_revision_compare
 from studio.production.media.script import CheckRow
 from studio.production.media.timing import time as time_stage
-from studio.voice.glossary import load_default_glossary
 
 
 def _json(data: Any) -> str:
@@ -161,6 +162,13 @@ async def step_start_revise(
         "requests": requests,
         "run_id": run_id_str,
     }
+    # The owner's accepted guidance is read once per run and stored in this
+    # step's output, so a restart after a new version was accepted keeps the
+    # text this revision was made with; a revision of an old video carries
+    # the guidance of today, not the base's version id.
+    guidance = load_guidance(db, uuid.UUID(project_id_str))
+    set_revision_guidance_version(db, new_id, guidance.get("version_id"))
+    payload["guidance"] = guidance
     save_checkpoint(
         workdir_for(revision_id_str),
         "mode",
@@ -217,6 +225,7 @@ async def step_revise_script(revision_id_str: str, start_json: str) -> str:
             ledger=ledger,
             models_cfg=models_config(),
             title=str(input_data.get("project_title", "")),
+            guidance=str((start.get("guidance") or {}).get("teaching") or ""),
         )
         cached = {
             "screen": revised["screen"],
@@ -259,7 +268,7 @@ async def step_revise_narrate(revision_id_str: str, start_json: str, script_out_
         result = await selective_narrate(
             script,
             client,
-            glossary=load_default_glossary(),
+            glossary=run_glossary(start),
             out_dir=workdir / "narration",
             old_manifest=start.get("base_manifest"),
             media_dir=media_dir(),
@@ -300,7 +309,7 @@ async def step_revise_time(
         screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
         voice = voice_from_script({"voice": input_data.get("revision", {}).get("voice", {})})
         script = script_from_screen(screen.model_dump(mode="json"), voice)
-        glossary = load_default_glossary()
+        glossary = run_glossary(start)
         narration = deserialize_narration(json.loads(narration_json), glossary)
         client = make_client(models_config())
         try:
@@ -392,6 +401,7 @@ async def step_revise_scene_initial(
         context_prompt=context,
         models_cfg=models_config(),
         frames=frames,
+        guidance=str((start.get("guidance") or {}).get("visual") or ""),
     )
     payload = {"code": code, "plan": plan, "usage": usage.model_dump()}
     save_checkpoint(workdir, "revise_scene_initial", payload)
@@ -801,6 +811,7 @@ async def _drive_revise(
         final_json,
         _json(extra_checks),
         "revise.checks",
+        _json((start.get("guidance") or {}).get("glossary") or {}),
     )
     checks_data = json.loads(checks_json)
     if checks_data.get("failed"):

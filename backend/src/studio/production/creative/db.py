@@ -492,7 +492,10 @@ def create_revision_from_base(
                 "cues": json.dumps(list(base["cues"] or [])),
                 "claims": json.dumps(list(base["claim_ids"] or [])),
                 "voice": json.dumps(dict(base["voice"] or {})),
-                "gv": base["guidance_version_id"],
+                # The guidance of today, not the base's: the revise start
+                # step reads the accepted guidance once and writes its
+                # version id on this revision (set_revision_guidance_version).
+                "gv": None,
                 "stext": base["script_text"],
                 "now": now,
             },
@@ -501,6 +504,27 @@ def create_revision_from_base(
     if run_id is not None:
         update_run_state(database_url, run_id=run_id, state="running")
     return new_id
+
+
+def set_revision_guidance_version(
+    database_url: str, revision_id: uuid.UUID, version_id: str | None
+) -> None:
+    """Record the guidance version a revision was made with; no-op without one.
+
+    A revision of an old video carries the guidance of today, not the base's
+    id, so the revise start step writes the version it read once.
+    """
+    if version_id is None:
+        return
+    eng = get_sync_engine(database_url)
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE revision SET guidance_version_id = CAST(:gv AS uuid), "
+                "updated_at = :now WHERE id = :id"
+            ),
+            {"gv": version_id, "now": utcnow(), "id": revision_id},
+        )
 
 
 def save_creative_artifact(

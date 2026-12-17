@@ -7,7 +7,11 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from studio.director.config import set_model_override
 from studio.production.creative.common_steps import models_config
-from studio.production.creative.screen_words import run_screen_words_check, words_on_screen
+from studio.production.creative.screen_words import (
+    run_screen_words_check,
+    spoken_words_not_shown,
+    words_on_screen,
+)
 
 SENTENCES = [
     {"line_id": "l1", "text": "The clerk looks up the red folder.", "at_ms": 1000},
@@ -88,3 +92,27 @@ def test_a_line_of_words_is_read_as_one_sentence():
     other = [_item(w, 0, 0, kind="words", groupId="words-2") for w in ("row", "7")]
     report = {"problem_frames": [{"t_ms": 1000, "items": [*line, *other, _item("?", 0, 0)]}]}
     assert words_on_screen(report, SENTENCES)[0] == ["the red folder | row 7 | ?"]
+
+
+def _report(*frames: tuple[int, list[str]]) -> dict:
+    return {
+        "problem_frames": [
+            {"t_ms": t, "items": [{"kind": "card", "text": text, "alpha": 1} for text in texts]}
+            for t, texts in frames
+        ]
+    }
+
+
+def test_a_quoted_phrase_must_be_on_screen_while_it_is_said():
+    sentences = [
+        {"line_id": "l1", "at_ms": 1000, "text": "She asks for 'The Old Man and the Sea' first."},
+        {"line_id": "l2", "at_ms": 5000, "text": "Don't worry, it's the same “sea” again."},
+    ]
+    late = spoken_words_not_shown(
+        _report((1000, ["0 books"]), (5000, ["The Old Man and the Sea"])), sentences
+    )
+    assert len(late) == 1
+    assert late[0].startswith('Sentence l1: the speaker says "The Old Man and the Sea"')
+    in_pieces = _report((1000, ["The Old", "Man and", "the Sea"]), (5000, ["sea"]))
+    assert spoken_words_not_shown(in_pieces, sentences) == []
+    assert spoken_words_not_shown({}, sentences) == []

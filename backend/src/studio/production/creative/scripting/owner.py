@@ -14,8 +14,74 @@ from typing import Any
 
 from sqlalchemy import text
 
+from studio.core.services.guidance import merge_guidance_contents
 from studio.director.db import det_uuid, utcnow
 from studio.production.creative.db import get_sync_engine
+
+
+def load_guidance(database_url: str, project_id: uuid.UUID) -> dict[str, Any]:
+    """The accepted guidance a production run reads once at its start.
+
+    Same meaning as ``core.services.guidance.current_guidance_for`` (the
+    latest accepted version, plus the "Only for this project" additions of
+    this project), built by the same merge rules: both paths call
+    :func:`studio.core.services.guidance.merge_guidance_contents`. The
+    version number and id are the accepted version's; project-only
+    additions never change them. Returns ``{"version", "version_id",
+    "teaching", "visual", "glossary"}``; ``version``/``version_id`` are
+    ``None`` while nothing has been accepted and the texts are empty.
+    """
+    eng = get_sync_engine(database_url)
+    with eng.connect() as conn:
+        row = (
+            conn.execute(
+                text(
+                    "SELECT id, version, teaching_guide, visual_guide, "
+                    "pronunciation_glossary FROM guidance_version "
+                    "ORDER BY version DESC LIMIT 1"
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            version: int | None = None
+            version_id: str | None = None
+            teaching = ""
+            visual = ""
+            glossary: dict[str, str] = {}
+        else:
+            version = int(row["version"])
+            version_id = str(row["id"])
+            teaching = str(row["teaching_guide"] or "")
+            visual = str(row["visual_guide"] or "")
+            glossary = dict(row["pronunciation_glossary"] or {})
+        prop_rows = (
+            conn.execute(
+                text(
+                    "SELECT kind, proposed_content FROM guidance_proposal "
+                    "WHERE state = 'project_only' AND project_id = :pid "
+                    "ORDER BY resolved_at"
+                ),
+                {"pid": project_id},
+            )
+            .mappings()
+            .all()
+        )
+        proposals = [
+            (str(item["kind"]), dict(item["proposed_content"] or {})) for item in prop_rows
+        ]
+    for kind, proposed_content in proposals:
+        teaching, visual, glossary = merge_guidance_contents(
+            teaching, visual, glossary, kind, proposed_content
+        )
+    return {
+        "version": version,
+        "version_id": version_id,
+        "teaching": teaching,
+        "visual": visual,
+        "glossary": glossary,
+    }
 
 
 def load_owner_words(database_url: str, project_id: uuid.UUID, goal: str) -> str:

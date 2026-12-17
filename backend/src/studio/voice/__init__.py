@@ -56,6 +56,7 @@ from studio.voice.glossary import (
     SpokenExpansion,
     WrittenSpan,
     default_glossary_path,
+    glossary_with_overrides,
     load_default_glossary,
 )
 from studio.voice.retake import (
@@ -137,6 +138,7 @@ __all__ = [
     "export_srt",
     "export_vtt",
     "global_written_spans",
+    "glossary_with_overrides",
     "is_fatal",
     "load_default_glossary",
     "local_onset_estimate",
