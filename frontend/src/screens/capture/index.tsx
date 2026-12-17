@@ -5,8 +5,8 @@
  */
 
 import { useEffect, useState } from 'react';
-import type { CaptureSnapshot } from '../../capture/controller';
-import { describeServerStatus } from '../../capture/controller';
+import { type CaptureSnapshot, describeServerStatus } from '../../capture/controller';
+import { CaptureLiveBanners, CaptureSessionBanners } from '../../capture/states';
 import { Icon } from '../../ui';
 import { Waveform } from './Waveform';
 import './capture.css';
@@ -96,45 +96,7 @@ export default function CaptureScreen() {
     <div className="capture" data-testid="capture-screen" data-state={snapshot.state}>
       {showOffers ? <RecoveryOffers controller={controller} snapshot={snapshot} /> : null}
 
-      {snapshot.notice ? (
-        <div className="banner banner--warn" role="status" data-testid="capture-notice">
-          <div className="banner__title">Cannot do that</div>
-          <div className="banner__body">{snapshot.notice}</div>
-        </div>
-      ) : null}
-
-      {snapshot.gap ? (
-        <div className="banner banner--warn" role="status" data-testid="capture-gap">
-          <div className="banner__title">Part of the recording is missing</div>
-          <div className="banner__body">
-            {snapshot.gap.missingSeqs.length} chunks (about {formatClock(snapshot.gap.missingMs)} of
-            audio) are gone and cannot be recovered.
-          </div>
-          <div className="banner__actions">
-            <button
-              type="button"
-              className="btn btn--md btn--primary"
-              onClick={() => void controller.sendWhatWasSaved()}
-            >
-              Send what was saved
-            </button>
-            <button
-              type="button"
-              className="btn btn--md btn--secondary"
-              onClick={() => void controller.keepTrying()}
-            >
-              Keep trying
-            </button>
-          </div>
-        </div>
-      ) : null}
-
-      {snapshot.suspendedNotice ? (
-        <div className="banner banner--warn" role="status" data-testid="capture-suspended">
-          <div className="banner__title">Recording was suspended</div>
-          <div className="banner__body">{snapshot.error}</div>
-        </div>
-      ) : null}
+      <CaptureSessionBanners controller={controller} snapshot={snapshot} />
 
       {snapshot.state === 'idle' ||
       snapshot.state === 'requesting' ||
@@ -149,8 +111,8 @@ export default function CaptureScreen() {
           <h1>Sent</h1>
           <p className="muted">
             {formatClock(snapshot.sent?.durationMs ?? 0)} recorded · saved on the server through{' '}
-            {formatClock(snapshot.sent?.savedThroughMs ?? 0)}. The transcript appears after you
-            stop.
+            {formatClock(snapshot.sent?.savedThroughMs ?? 0)}. You stopped; the transcript appears
+            when the server finishes it.
           </p>
           {serverStatusText ? (
             <div
@@ -235,89 +197,12 @@ export default function CaptureScreen() {
           />
 
           <div className="capture__stack">
+            <CaptureLiveBanners controller={controller} snapshot={snapshot} />
             {snapshot.state === 'silent_warning' ? (
-              <>
-                <div className="banner banner--warn" role="status" data-testid="capture-silence">
-                  <div className="banner__title">I'm not hearing anything</div>
-                  <div className="banner__body">
-                    No sound for 8 seconds. Check that the right microphone is on and not muted.
-                    Silence isn't saved as a note.
-                  </div>
-                  <div className="banner__actions">
-                    <button
-                      type="button"
-                      className="btn btn--md btn--secondary"
-                      onClick={() => document.getElementById('capture-device')?.focus()}
-                    >
-                      Switch microphone
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn--md btn--secondary"
-                      onClick={() => controller.keepListening()}
-                    >
-                      Keep listening
-                    </button>
-                  </div>
-                </div>
-                <p className="capture__footnote">
-                  After 30 s of silence the recording pauses itself. Anything you said before that
-                  is already saved.
-                </p>
-              </>
-            ) : null}
-
-            {snapshot.state === 'auto_paused' ? (
-              <div className="banner banner--warn" role="status" data-testid="capture-auto-paused">
-                <div className="banner__title">The recording paused itself</div>
-                <div className="banner__body">
-                  30 seconds of silence. Anything you said before that is already saved. Recording
-                  resumes only when you say so.
-                </div>
-                <div className="banner__actions">
-                  <button
-                    type="button"
-                    className="btn btn--md btn--primary"
-                    onClick={() => controller.resume()}
-                  >
-                    Resume recording
-                  </button>
-                </div>
-              </div>
-            ) : null}
-
-            {snapshot.offline && (live || snapshot.state === 'stopping') ? (
-              <div className="banner banner--warn" role="status" data-testid="capture-offline">
-                <div className="banner__title">No connection</div>
-                <div className="banner__body">
-                  Keep talking. Audio is saved on this device; {formatClock(snapshot.pendingMs)}{' '}
-                  will upload when you're back online. Saved on the server through{' '}
-                  {formatClock(snapshot.savedThroughMs)}.
-                </div>
-              </div>
-            ) : null}
-
-            {snapshot.storageWarning ? (
-              <div className="banner banner--warn" role="status" data-testid="capture-storage-full">
-                <div className="banner__title">Storage is full</div>
-                <div className="banner__body">{snapshot.storageWarning}</div>
-              </div>
-            ) : null}
-
-            {snapshot.error && !snapshot.suspendedNotice ? (
-              <div className="banner banner--warn" role="status" data-testid="capture-error">
-                <div className="banner__title">Upload problem</div>
-                <div className="banner__body">{snapshot.error}</div>
-                <div className="banner__actions">
-                  <button
-                    type="button"
-                    className="btn btn--md btn--secondary"
-                    onClick={() => void controller.retry()}
-                  >
-                    Try again
-                  </button>
-                </div>
-              </div>
+              <p className="capture__footnote">
+                After 30 s of silence the recording pauses itself. Anything you said before that is
+                already saved.
+              </p>
             ) : null}
           </div>
 

@@ -5,6 +5,7 @@
 
 import type { Page, Route } from '@playwright/test';
 import type { Revision } from '../../src/api/types';
+import { voicesResponse } from '../fixtures-c/settingsData';
 import * as data from './data';
 import { ensurePosters, ensureSampleVideo, fulfillMedia } from './video';
 
@@ -26,6 +27,32 @@ function json(route: Route, body: unknown, status = 200): Promise<void> {
 
 function error(route: Route, code: string, message: string, status: number): Promise<void> {
   return json(route, { error: { code, message } }, status);
+}
+
+/** A short silent WAV (0.2 s, 8 kHz mono) standing in for stored audio. */
+function tinyWav(): Uint8Array {
+  const sampleRate = 8000;
+  const samples = (sampleRate * 0.2) | 0;
+  const dataBytes = samples * 2;
+  const bytes = new Uint8Array(44 + dataBytes);
+  const view = new DataView(bytes.buffer);
+  const ascii = (offset: number, text: string): void => {
+    for (let i = 0; i < text.length; i += 1) bytes[offset + i] = text.charCodeAt(i);
+  };
+  ascii(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  ascii(8, 'WAVE');
+  ascii(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  ascii(36, 'data');
+  view.setUint32(40, dataBytes, true);
+  return bytes; // silence: the data section stays zero
 }
 
 export async function mockApi(page: Page, options: MockOptions = {}): Promise<void> {
@@ -76,12 +103,31 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
       return;
     }
     if (path === '/api/messages') {
-      await json(route, { messages: data.messages, has_more: false });
+      if (state === 'empty') {
+        await json(route, { messages: [], has_more: false });
+        return;
+      }
+      // The backend returns messages newest first (contract); the fixture
+      // list is oldest first.
+      await json(route, { messages: [...data.messages].reverse(), has_more: false });
       return;
     }
     if (path === '/api/captures') {
       // The capture screen lists interrupted captures on mount; none here.
       await json(route, { captures: [] });
+      return;
+    }
+    const captureAudioMatch = /^\/api\/captures\/([^/]+)\/audio$/.exec(path);
+    if (captureAudioMatch !== null) {
+      // A short silent WAV stands in for a stored voice-note recording.
+      const wav = tinyWav();
+      const body = Buffer.alloc(wav.length);
+      body.set(wav);
+      await route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'audio/wav' },
+        body,
+      });
       return;
     }
     if (path === '/api/library') {
@@ -221,6 +267,10 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
         secrets: sectionSecrets[section] ?? {},
         updated_at: '2026-12-16T17:00:00Z',
       });
+      return;
+    }
+    if (path === '/api/voices' && route.request().method() === 'GET') {
+      await json(route, voicesResponse());
       return;
     }
     if (path === '/api/guidance') {

@@ -37,6 +37,16 @@ const captureProjects = captureAudio
           launchOptions: { args: fakeAudioArgs(captureAudio.speech) },
         },
       },
+      {
+        // Talk-while-you-watch on the real seeded server with a fake
+        // microphone clip (handoff acceptance check 4).
+        name: 'review-voice',
+        testMatch: /review-voice\.spec\.ts/,
+        use: {
+          viewport: DESKTOP_VIEWPORT,
+          launchOptions: { args: fakeAudioArgs(captureAudio.speech) },
+        },
+      },
     ]
   : [];
 
@@ -52,12 +62,12 @@ export default defineConfig({
     {
       name: 'desktop',
       use: { viewport: DESKTOP_VIEWPORT },
-      testIgnore: /capture-/,
+      testIgnore: [/capture-/, /review-voice/],
     },
     {
       name: 'phone',
       use: { viewport: PHONE_VIEWPORT },
-      testIgnore: /capture-/,
+      testIgnore: [/capture-/, /review-voice/],
     },
     ...captureProjects,
   ],

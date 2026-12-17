@@ -22,6 +22,11 @@ export interface VideoStageProps {
   durationMs: number;
   timeMs: number;
   playing: boolean;
+  /**
+   * A review session is recording: the video plays on, ducked, while the
+   * owner speaks (handoff 02). Volume is restored when it stops.
+   */
+  ducking?: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
   /** reason: frame = playhead clock, seek = user moved the playhead. */
   onTimeChange: (timeMs: number, reason: 'frame' | 'seek') => void;
@@ -51,6 +56,7 @@ export function VideoStage({
   durationMs,
   timeMs,
   playing,
+  ducking = false,
   videoRef,
   onTimeChange,
   onPlayStateChange,
@@ -60,6 +66,16 @@ export function VideoStage({
   const state = revision.state;
   const failed = state === 'failed';
   const playable = state === 'ready';
+
+  /* Duck while a review session records: the picture and sound play on,
+     quieter, so remarks land over what David is watching. playable
+     re-runs it when the video element appears or goes away. */
+  // biome-ignore lint/correctness/useExhaustiveDependencies: playable is a deliberate re-run trigger
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video === null) return;
+    video.volume = ducking ? 0.25 : 1;
+  }, [ducking, videoRef, playable]);
 
   /* Playhead clock: rVFC while playing, plus play/pause/seeked events. */
   const clockHandlers = useMemo(

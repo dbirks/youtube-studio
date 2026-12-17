@@ -312,17 +312,19 @@ select.capture__device {
   border-radius: var(--radius-card);
   background: var(--surface);
   border: 1px solid var(--line);
+  flex-wrap: wrap;
 }
 
 .capture__offer p {
   flex: 1;
-  min-width: 0;
+  min-width: 200px;
   margin: 0;
   font-size: 13px;
   color: var(--text-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* The time and the saved length must stay readable: wrap instead of
+     cutting the sentence off ("A recording from 1:01 AM wa..."). */
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .capture__offer-actions {

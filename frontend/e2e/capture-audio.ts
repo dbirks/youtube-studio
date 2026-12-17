@@ -6,8 +6,8 @@
  * recording) with margin. Nothing is downloaded; output stays in out/.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, renameSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -34,7 +34,10 @@ function ffmpeg(): string {
 
 function build(binary: string, args: string[], target: string): void {
   if (existsSync(target)) return;
-  execFileSync(binary, ['-y', ...args, target], { stdio: 'pipe', timeout: 60_000 });
+  // Workers build this at the same time: name the file only when it is complete.
+  const partial = join(dirname(target), `.${process.pid}-${basename(target)}`);
+  execFileSync(binary, ['-y', ...args, partial], { stdio: 'pipe', timeout: 60_000 });
+  renameSync(partial, target);
 }
 
 /** Digital silence: RMS stays far below the speech threshold. */

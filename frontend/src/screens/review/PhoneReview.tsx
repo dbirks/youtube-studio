@@ -7,8 +7,11 @@
  * same chips and the Now content plus the mic.
  */
 
-import { type RefObject, type TouchEvent, useMemo, useRef } from 'react';
+import { type RefObject, type TouchEvent, useEffect, useMemo, useRef } from 'react';
 import { Link } from 'react-router';
+import type { CaptureController, CaptureSnapshot } from '../../capture/controller';
+import { CaptureStateBanners } from '../../capture/states';
+import { formatClock } from '../capture/useCaptureController';
 import { formatTimecode, formatTimecodeRange, stripRenderFailedPrefix } from '../home/format';
 import { Scrubber } from './Scrubber';
 import { usePlayheadClock } from './usePlayheadClock';
@@ -22,7 +25,10 @@ export interface PhoneReviewProps {
   onTimeChange: (timeMs: number, reason: 'frame' | 'seek') => void;
   onPlayStateChange: (playing: boolean) => void;
   onTogglePlay: () => void;
-  talking: boolean;
+  controller: CaptureController;
+  snapshot: CaptureSnapshot;
+  /** True while a review session is live (handoff 14: the mic in the sheet). */
+  recording: boolean;
   onTalkToggle: () => void;
 }
 
@@ -32,10 +38,22 @@ export function PhoneReview({
   onTimeChange,
   onPlayStateChange,
   onTogglePlay,
-  talking,
+  controller,
+  snapshot,
+  recording,
   onTalkToggle,
 }: PhoneReviewProps) {
   const { revision, durationMs, timeMs, activeScene, activeLine } = model;
+
+  /* Duck while recording, like the desktop stage. revision?.state
+     re-runs it when the video element is replaced by another revision. */
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision.state is a deliberate re-run trigger
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video === null) return;
+    video.volume = recording ? 0.25 : 1;
+  }, [recording, videoRef, revision?.state]);
+
   const startTouchX = useRef<number | null>(null);
   const lastTouchX = useRef<number | null>(null);
   const clockHandlers = useMemo(
@@ -211,12 +229,15 @@ export function PhoneReview({
             ) : null}
             <div className="phone-sheet__mic-row">
               <span className="muted" data-testid="phone-pin-note">
-                Remarks pin to {formatTimecode(timeMs)} and this panel
+                {recording
+                  ? `Recording · ${formatClock(snapshot.elapsedMs)} · saved through ${formatClock(snapshot.savedThroughMs)}`
+                  : `Remarks pin to ${formatTimecode(timeMs)} and this panel`}
               </span>
               <button
                 type="button"
-                className={`mic${talking ? ' mic--recording' : ''}`}
-                aria-label={talking ? 'Stop the review session' : 'Talk about this'}
+                className={`mic${recording ? ' mic--recording' : ''}`}
+                aria-label={recording ? 'Stop the review session' : 'Talk about this'}
+                data-testid="phone-dock-mic"
                 onClick={onTalkToggle}
               >
                 <svg
@@ -234,6 +255,12 @@ export function PhoneReview({
                 </svg>
               </button>
             </div>
+            {snapshot.state === 'error' && snapshot.error !== null ? (
+              <p className="dock__status muted" data-testid="phone-dock-status">
+                {snapshot.error}
+              </p>
+            ) : null}
+            <CaptureStateBanners controller={controller} snapshot={snapshot} />
           </div>
         ) : null}
       </section>

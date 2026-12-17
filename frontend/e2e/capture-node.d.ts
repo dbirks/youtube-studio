@@ -10,6 +10,7 @@ declare const process: {
   env: Record<string, string | undefined>;
   cwd(): string;
   kill(pid: number, signal?: number | string): boolean;
+  pid: number;
 };
 
 declare module 'node:child_process' {
@@ -56,6 +57,12 @@ declare module 'node:fs' {
   export function writeFileSync(path: string, data: string | Uint8Array): void;
   export function mkdirSync(path: string, options?: { recursive?: boolean }): void;
   export function existsSync(path: string): boolean;
+  export function renameSync(from: string, to: string): void;
+}
+
+declare module 'node:path' {
+  export function basename(path: string): string;
+  export function dirname(path: string): string;
 }
 
 declare module 'node:net' {

@@ -10,12 +10,23 @@
  * Fewer than two ready revisions: say so and link to Review.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../api/client';
 import { useProject, useRevision } from '../../api/queries';
 import type { Candidate, Revision, RevisionSummary } from '../../api/types';
+import { CaptureStateBanners, isLiveState } from '../../capture/states';
 import { Button, Card, ProgressBar, SectionLabel } from '../../ui';
+import { formatClock, useCaptureController } from '../capture/useCaptureController';
 import { useCombine } from './queries';
 import { useCompareSync } from './useCompareSync';
 import './compare.css';
@@ -60,6 +71,63 @@ function isEndpointDown(error: unknown): boolean {
   );
 }
 
+/**
+ * A video without a poster shows as an empty black box until the first
+ * frame decodes (handoff review item: show its first frame). With
+ * preload="metadata" the browser may decode no frame at all, so nudge the
+ * playhead by a few centiseconds, draw the frame to a canvas and show it
+ * as an overlay until playback starts. The playhead goes back to 0.
+ */
+function FirstFrame({
+  videoRef,
+  playing,
+}: {
+  videoRef: RefObject<HTMLVideoElement | null>;
+  playing: boolean;
+}): ReactNode {
+  const [frame, setFrame] = useState<string | null>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video === null || playing) return;
+    let cancelled = false;
+    const draw = (): void => {
+      if (cancelled || video.videoWidth === 0) return;
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      if (ctx === null) return;
+      ctx.drawImage(video, 0, 0);
+      setFrame(canvas.toDataURL('image/jpeg', 0.7));
+      if (!video.paused) return;
+      video.currentTime = 0;
+    };
+    if (video.readyState >= 2) {
+      draw();
+      return;
+    }
+    const onReady = (): void => {
+      video.addEventListener('seeked', draw, { once: true });
+      video.currentTime = Math.min(0.05, (video.duration || 0.1) / 2);
+    };
+    video.addEventListener('loadedmetadata', onReady, { once: true });
+    return () => {
+      cancelled = true;
+      video.removeEventListener('loadedmetadata', onReady);
+    };
+  }, [videoRef, playing]);
+  if (frame === null) return null;
+  return (
+    <img
+      className="compare__first-frame"
+      src={frame}
+      alt=""
+      aria-hidden="true"
+      data-testid="compare-first-frame"
+    />
+  );
+}
+
 /** Marks the active screen so this stylesheet can adapt the shell panel. */
 function useBodyScreen(name: string): void {
   useEffect(() => {
@@ -75,6 +143,11 @@ export default function CompareScreen() {
   const { projectId = '' } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const projectQuery = useProject(projectId);
+  /* The shared capture controller: the Compare dock records a review session
+     pinned to BOTH revisions and both playheads (handoff 03). One instance
+     per page load, so leaving mid-recording never loses audio. */
+  const { controller, snapshot } = useCaptureController();
+  const recording = isLiveState(snapshot.state);
   const readyRevisions = useMemo(
     () => flattenReadyRevisions(projectQuery.data?.candidates ?? []),
     [projectQuery.data],
@@ -120,6 +193,89 @@ export default function CompareScreen() {
   const [combineError, setCombineError] = useState<string | null>(null);
   const [visualsId, setVisualsId] = useState<string | null>(null);
   const [scriptId, setScriptId] = useState<string | null>(null);
+
+  /* Context events for the dock session: both revision ids and both
+     playheads ride on every event (capture-api "Context events"; the
+     director resolves remarks to a revision and time from these). */
+  const aIdRef = useRef<string | null>(null);
+  const bIdRef = useRef<string | null>(null);
+  aIdRef.current = aId;
+  bIdRef.current = bId;
+  const recordIfLive = useCallback(
+    (type: string, payload: Record<string, unknown>): void => {
+      if (!isLiveState(controller.getSnapshot().state)) return;
+      void controller.recordContext(type as never, payload);
+    },
+    [controller],
+  );
+  const bothPlayheads = useCallback((): Record<string, unknown> => {
+    const a = sync.aRef.current;
+    const b = sync.bRef.current;
+    return {
+      at_ms: a !== null ? Math.round(a.currentTime * 1000) : sync.timeMs,
+      at_ms_b: b !== null ? Math.round(b.currentTime * 1000) : sync.timeMs,
+    };
+  }, [sync.aRef, sync.bRef, sync.timeMs]);
+
+  useEffect(() => {
+    if (!recording || aId === null || bId === null) return;
+    recordIfLive('revision', {
+      revision_id: aId,
+      revision_id_b: bId,
+      ...bothPlayheads(),
+    });
+  }, [recording, aId, bId, recordIfLive, bothPlayheads]);
+
+  useEffect(() => {
+    if (!recording) return;
+    recordIfLive(sync.playing ? 'play' : 'pause', {
+      revision_id: aIdRef.current ?? '',
+      revision_id_b: bIdRef.current ?? '',
+      ...bothPlayheads(),
+    });
+  }, [recording, sync.playing, recordIfLive, bothPlayheads]);
+
+  /* A playhead anchor once a second while recording. */
+  useEffect(() => {
+    if (!recording) return;
+    const timer = setInterval(() => {
+      recordIfLive('playhead', {
+        revision_id: aIdRef.current ?? '',
+        revision_id_b: bIdRef.current ?? '',
+        ...bothPlayheads(),
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [recording, recordIfLive, bothPlayheads]);
+
+  const toggleTalk = useCallback((): void => {
+    const state = controller.getSnapshot().state;
+    if (isLiveState(state) || state === 'stopping') {
+      void controller.stop();
+    } else {
+      void controller.start(undefined, 'review');
+    }
+  }, [controller]);
+
+  /* Duck both videos while recording (the sounding side gets quieter).
+     sync.playing re-runs it when playback starts so the duck lands on a
+     mounted, playing element. */
+  // biome-ignore lint/correctness/useExhaustiveDependencies: sync.playing is a deliberate re-run trigger
+  useEffect(() => {
+    for (const video of [sync.aRef.current, sync.bRef.current]) {
+      if (video !== null) video.volume = recording ? 0.25 : 1;
+    }
+  }, [recording, sync.aRef, sync.bRef, sync.playing]);
+
+  /* Once the server has a sent recording, refetch so new remarks show. */
+  const serverStatus = snapshot.serverStatus;
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (serverStatus === null) return;
+    void queryClient.invalidateQueries({ queryKey: ['project', projectId] });
+    if (aId !== null) void queryClient.invalidateQueries({ queryKey: ['revision', aId] });
+    if (bId !== null) void queryClient.invalidateQueries({ queryKey: ['revision', bId] });
+  }, [serverStatus, queryClient, projectId, aId, bId]);
 
   if (projectQuery.isPending) {
     return (
@@ -218,16 +374,21 @@ export default function CompareScreen() {
         {loaded === null ? (
           <span className="muted compare__video-loading">Loading…</span>
         ) : (
-          <video
-            ref={videoRef}
-            data-testid={side === 'a' ? 'compare-video-a' : 'compare-video-b'}
-            src={loaded.video_url}
-            poster={loaded.poster_url === '' ? undefined : loaded.poster_url}
-            muted={sync.sound !== side}
-            playsInline
-            preload="metadata"
-            onClick={sync.toggle}
-          />
+          <>
+            <video
+              ref={videoRef}
+              data-testid={side === 'a' ? 'compare-video-a' : 'compare-video-b'}
+              src={loaded.video_url}
+              poster={loaded.poster_url === '' ? undefined : loaded.poster_url}
+              muted={sync.sound !== side}
+              playsInline
+              preload="metadata"
+              onClick={sync.toggle}
+            />
+            {loaded.poster_url === '' ? (
+              <FirstFrame videoRef={videoRef} playing={sync.playing} />
+            ) : null}
+          </>
         )}
       </div>
       <button
@@ -358,7 +519,16 @@ export default function CompareScreen() {
           max={Math.max(1, durationMs)}
           step={50}
           value={Math.min(sync.timeMs, durationMs)}
-          onChange={(event) => sync.seek(Number(event.target.value))}
+          onChange={(event) => {
+            const ms = Number(event.target.value);
+            sync.seek(ms);
+            recordIfLive('seek', {
+              revision_id: aId ?? '',
+              revision_id_b: bId ?? '',
+              at_ms: ms,
+              at_ms_b: ms,
+            });
+          }}
         />
         <span className="mono compare__timecode" data-testid="compare-timecode">
           {formatTimecode(sync.timeMs)} / {formatTimecode(durationMs)}
@@ -370,17 +540,78 @@ export default function CompareScreen() {
         ) : null}
       </div>
 
-      <div className="compare__dock" data-testid="compare-dock">
-        {entryA !== null && entryB !== null ? (
-          <span className="chip compare__dock-chip">
-            {entryA.candidate.title} {revLabel(entryA.revision, allSummaries)} vs{' '}
-            {entryB.candidate.title} {revLabel(entryB.revision, allSummaries)}
-          </span>
-        ) : null}
-        <span className="chip compare__dock-chip mono">{formatTimecode(sync.timeMs)}</span>
-        <span className="compare__dock-note muted">
-          Remarks are made in Review. <Link to={`/projects/${projectId}/review`}>Open Review</Link>
-        </span>
+      <div className="compare__dock dock" data-testid="compare-dock" data-state={snapshot.state}>
+        <button
+          type="button"
+          className={`mic dock__mic${recording ? ' mic--recording' : ''}`}
+          aria-label={recording ? 'Stop the review session' : 'Start a review session'}
+          data-testid="compare-dock-mic"
+          onClick={toggleTalk}
+        >
+          <svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="var(--on-record)"
+            strokeWidth="2"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <rect x="9" y="3" width="6" height="11" rx="3" />
+            <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+          </svg>
+        </button>
+        <div className="dock__copy">
+          <div className="dock__title-row">
+            <span className="dock__title">
+              {recording ? 'Recording your remarks' : 'Talk while you watch'}
+            </span>
+            {recording ? (
+              <span className="dock__recording-time mono" data-testid="compare-dock-elapsed">
+                {formatClock(snapshot.elapsedMs)}
+              </span>
+            ) : null}
+            {recording && snapshot.micOk ? (
+              <span className="dock__mic-ok" data-testid="compare-mic-ok">
+                mic OK
+              </span>
+            ) : null}
+          </div>
+          <div className="dock__chips mono" data-testid="compare-dock-chips">
+            {entryA !== null && entryB !== null ? (
+              <span className="dock__chip">
+                {entryA.candidate.title} {revLabel(entryA.revision, allSummaries)} vs{' '}
+                {entryB.candidate.title} {revLabel(entryB.revision, allSummaries)}
+              </span>
+            ) : null}
+            <span className="dock__chip">{formatTimecode(sync.timeMs)}</span>
+            {sceneLabel(loadedA) !== null ? (
+              <span className="dock__chip">{sceneLabel(loadedA)}</span>
+            ) : null}
+            {recording ? (
+              <span className="dock__chip" data-testid="compare-dock-saved">
+                saved through {formatClock(snapshot.savedThroughMs)}
+              </span>
+            ) : null}
+          </div>
+          {snapshot.state === 'nothing_heard' ? (
+            <p className="dock__status muted" data-testid="compare-dock-status">
+              Nothing was heard, so nothing was sent.
+            </p>
+          ) : null}
+          {snapshot.state === 'error' && snapshot.error !== null ? (
+            <p className="dock__status muted" data-testid="compare-dock-status">
+              {snapshot.error}
+            </p>
+          ) : null}
+          {snapshot.state === 'sent' ? (
+            <p className="dock__status muted" data-testid="compare-dock-status">
+              Sent to the director; remarks appear on the revisions when the server has them.
+            </p>
+          ) : null}
+          <CaptureStateBanners controller={controller} snapshot={snapshot} />
+        </div>
       </div>
     </div>
   );

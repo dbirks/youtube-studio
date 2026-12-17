@@ -7,11 +7,11 @@
  * Range-aware serving because the video element asks for byte ranges.
  */
 
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Route } from '@playwright/test';
+import { ffmpegOnce } from '../fixtures/ffmpeg-once';
 
 /** readFileSync's return type: @types/node globals are not in this tsconfig. */
 type MediaBuffer = ReturnType<typeof readFileSync>;
@@ -25,58 +25,34 @@ const TONE_WAV_PATH = join(MEDIA_DIR, 'sample-c-tone.wav');
 
 /** 6 s of 270x480 (9:16) test pattern; the publish preview shape. */
 export function ensureSampleVideoC(): MediaBuffer {
-  if (!existsSync(SAMPLE_PATH)) {
-    mkdirSync(MEDIA_DIR, { recursive: true });
-    execFileSync(
-      'ffmpeg',
-      [
-        '-y',
-        '-f',
-        'lavfi',
-        '-i',
-        'testsrc2=size=270x480:rate=25',
-        '-t',
-        '6',
-        '-pix_fmt',
-        'yuv420p',
-        '-movflags',
-        '+faststart',
-        SAMPLE_PATH,
-      ],
-      { stdio: 'pipe' },
-    );
-  }
+  ffmpegOnce(SAMPLE_PATH, [
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=size=270x480:rate=25',
+    '-t',
+    '6',
+    '-pix_fmt',
+    'yuv420p',
+    '-movflags',
+    '+faststart',
+  ]);
   return readFileSync(SAMPLE_PATH);
 }
 
 /** Real poster frames (1 s and 4 s into the sample video), cached in out/. */
 export function ensurePostersC(): MediaBuffer[] {
   ensureSampleVideoC();
-  if (POSTER_PATHS.some((posterPath) => !existsSync(posterPath))) {
-    mkdirSync(MEDIA_DIR, { recursive: true });
-    const times = [1, 4];
-    POSTER_PATHS.forEach((posterPath, index) => {
-      if (existsSync(posterPath)) return;
-      execFileSync(
-        'ffmpeg',
-        ['-y', '-ss', String(times[index]), '-i', SAMPLE_PATH, '-frames:v', '1', posterPath],
-        { stdio: 'pipe' },
-      );
-    });
-  }
+  const times = ['1', '4'];
+  POSTER_PATHS.forEach((posterPath, index) => {
+    ffmpegOnce(posterPath, ['-ss', times[index] ?? '1', '-i', SAMPLE_PATH, '-frames:v', '1']);
+  });
   return POSTER_PATHS.map((posterPath) => readFileSync(posterPath));
 }
 
 /** A short tone standing in for a generated voice sample. */
 export function ensureSampleToneC(): MediaBuffer {
-  if (!existsSync(TONE_PATH)) {
-    mkdirSync(MEDIA_DIR, { recursive: true });
-    execFileSync(
-      'ffmpeg',
-      ['-y', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=2', '-c:a', 'aac', TONE_PATH],
-      { stdio: 'pipe' },
-    );
-  }
+  ffmpegOnce(TONE_PATH, ['-f', 'lavfi', '-i', 'sine=frequency=220:duration=2', '-c:a', 'aac']);
   return readFileSync(TONE_PATH);
 }
 
@@ -86,23 +62,14 @@ export function ensureSampleToneC(): MediaBuffer {
  * proprietary codec the test browser may lack).
  */
 export function ensureSampleVoiceWavC(): MediaBuffer {
-  if (!existsSync(TONE_WAV_PATH)) {
-    mkdirSync(MEDIA_DIR, { recursive: true });
-    execFileSync(
-      'ffmpeg',
-      [
-        '-y',
-        '-f',
-        'lavfi',
-        '-i',
-        'sine=frequency=220:duration=2',
-        '-c:a',
-        'pcm_s16le',
-        TONE_WAV_PATH,
-      ],
-      { stdio: 'pipe' },
-    );
-  }
+  ffmpegOnce(TONE_WAV_PATH, [
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=220:duration=2',
+    '-c:a',
+    'pcm_s16le',
+  ]);
   return readFileSync(TONE_WAV_PATH);
 }
 

@@ -25,6 +25,7 @@ import { type CaptureStore, idbStore } from './store';
 import type {
   AudioDeviceInfo,
   AudioProblem,
+  CaptureKind,
   CaptureMeta,
   CaptureState,
   ChunkRecord,
@@ -42,6 +43,8 @@ export interface CaptureServerStatus {
 
 export interface CaptureSnapshot {
   state: CaptureState;
+  /** What the live (or last) recording is for: a voice note or a review session. */
+  kind: CaptureKind;
   elapsedMs: number;
   savedThroughMs: number;
   pendingMs: number;
@@ -87,6 +90,7 @@ export interface CaptureControllerOptions {
 
 const INITIAL_SNAPSHOT: CaptureSnapshot = {
   state: 'idle',
+  kind: 'note',
   elapsedMs: 0,
   savedThroughMs: 0,
   pendingMs: 0,
@@ -302,7 +306,13 @@ export class CaptureController {
     }
   }
 
-  async start(deviceId?: string): Promise<void> {
+  /**
+   * Start a recording. `kind` is 'note' (a voice note from Home or the
+   * capture screen) or 'review' (a talk-while-you-watch session from the
+   * review or compare dock); the server stores it on the capture so the
+   * director resolves remarks against context events (capture-api).
+   */
+  async start(deviceId?: string, kind: CaptureKind = 'note'): Promise<void> {
     if (this.snapshot.state === 'requesting') {
       this.refuse('Already asking for the microphone; wait for the browser prompt.');
       return;
@@ -315,6 +325,7 @@ export class CaptureController {
     this.sentServerId = null;
     this.set({
       state: 'requesting',
+      kind,
       error: null,
       notice: null,
       storageWarning: null,
@@ -337,7 +348,7 @@ export class CaptureController {
     this.meta = {
       clientId,
       serverId: null,
-      kind: 'note',
+      kind,
       mimeType,
       deviceLabel: null,
       startedAt: new Date(this.now()).toISOString(),

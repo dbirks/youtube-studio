@@ -9,7 +9,12 @@ import { CaptureController, type CaptureSnapshot } from '../../capture/controlle
 
 let sharedController: CaptureController | null = null;
 
-function getSharedController(): CaptureController {
+/**
+ * The one controller for this page load. Every screen that records (capture,
+ * review dock, compare dock) uses this instance, so navigating away
+ * mid-recording never stops it and two screens never fight over the mic.
+ */
+export function getSharedController(): CaptureController {
   sharedController ??= new CaptureController();
   return sharedController;
 }

@@ -60,6 +60,7 @@
   width: 100%;
 }
 .compare__video-frame {
+  position: relative;
   width: 270px;
   max-width: 100%;
   height: 480px;
@@ -198,6 +199,16 @@
 .compare__dock-note a {
   color: var(--info);
   text-decoration: underline;
+}
+
+/* First-frame overlay for videos without a poster (item: no black box). */
+.compare__first-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
 }
 
 /* Phone: one column, no horizontal scroll, 44px targets */

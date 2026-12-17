@@ -87,7 +87,7 @@ test.describe('compare: ready project', () => {
     // a candidate with itself says nothing.
     await expect(page.getByTestId('compare-picker-a')).toHaveValue('r3');
     await expect(page.getByTestId('compare-picker-b')).toHaveValue('r-c2-1');
-    await expect(page.locator('.compare__dock-chip').first()).toContainText(
+    await expect(page.getByTestId('compare-dock-chips')).toContainText(
       'Growing shelf rev 3 vs Bytes per token rev 1',
     );
     await expect(page.getByTestId('compare-video-a')).toBeVisible();
@@ -254,5 +254,59 @@ test.describe('compare: states', () => {
     await expect(page.getByTestId('compare-loading')).toBeVisible();
     await page.screenshot({ path: `${SCREENSHOTS}/compare-loading-1440x900.png` });
     await expect(page.getByTestId('compare')).toBeVisible({ timeout: 5000 });
+  });
+});
+
+test.describe('compare: the feedback dock', () => {
+  test('the mic is pinned to both revisions; the old note is gone', async ({ page }) => {
+    await mockApiB(page, {});
+    await page.goto('/projects/p1/compare');
+    await page.getByTestId('compare-video-a').waitFor();
+    await expect(page.getByTestId('compare-dock-mic')).toBeVisible();
+    await expect(page.getByTestId('compare-dock-mic')).toHaveAttribute(
+      'aria-label',
+      'Start a review session',
+    );
+    await expect(page.getByTestId('compare-dock-chips')).toContainText('vs');
+    // "Remarks are made in Review" is replaced by the real dock.
+    await expect(page.getByText('Remarks are made in Review')).toHaveCount(0);
+    await page.getByTestId('compare-dock-mic').click();
+    // No fake-audio device in this project: the failure lands in the dock
+    // in plain words.
+    await expect(page.getByTestId('compare-dock-status')).toContainText(/microphone/i, {
+      timeout: 15_000,
+    });
+  });
+
+  test('a video without a poster shows its first frame, not a black box', async ({ page }) => {
+    await page.addInitScript(() => {
+      // Strip poster_url from every revision response so both videos load
+      // without a poster; the screen must then show the first frame.
+      const original = window.fetch;
+      window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const response = await original(input, init);
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/api/revisions/')) return response;
+        try {
+          const body = (await response.clone().json()) as Record<string, unknown>;
+          if (typeof body.poster_url === 'string') {
+            return new Response(JSON.stringify({ ...body, poster_url: '' }), {
+              status: response.status,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+        } catch {
+          // Not JSON: leave the response alone.
+        }
+        return response;
+      };
+    });
+    await mockApiB(page, {});
+    await page.goto('/projects/p1/compare');
+    const frame = page.getByTestId('compare-first-frame').first();
+    await expect(frame).toBeVisible({ timeout: 30_000 });
+    const src = await frame.evaluate((element) => (element as HTMLImageElement).src);
+    expect(src.startsWith('data:image/')).toBe(true);
   });
 });

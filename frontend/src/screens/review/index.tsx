@@ -10,13 +10,16 @@
  * Esc closes the sheet/remark.
  */
 
-import { type JSX, useCallback, useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { type JSX, useCallback, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useParams } from 'react-router';
+import { isLiveState } from '../../capture/states';
+import { useCaptureController } from '../capture/useCaptureController';
 import { formatAgo, formatTimecode } from '../home/format';
 import { useBodyScreen, useIsPhone, useShellPanelSlot } from '../home/screenHooks';
 import { CandidateList } from './CandidateList';
-import { getCaptureSession, recordContext } from './captureBridge';
+import { recordContext, setCaptureContextApi } from './captureBridge';
 import { FeedbackDock } from './FeedbackDock';
 import { PhoneReview } from './PhoneReview';
 import { SidePanel } from './SidePanel';
@@ -32,16 +35,61 @@ export default function ReviewScreen() {
   const isPhone = useIsPhone();
   const panelSlot = useShellPanelSlot();
   useBodyScreen('review');
-  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  /* The shared capture controller: one instance for the whole page load, so
+     leaving this page mid-recording never stops the audio (handoff 4). */
+  const { controller, snapshot } = useCaptureController();
+  const recording = isLiveState(snapshot.state);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [talking, setTalking] = useState(false);
   const timeRef = useRef(0);
   const revisionIdRef = useRef<string | null>(null);
+
+  /* The review model records context events through captureBridge; register
+     the real controller here. Events are only recorded while a session is
+     live — the controller refuses context when nothing is recording. */
+  useEffect(() => {
+    setCaptureContextApi({
+      recordContext: (type, payload) => {
+        const state = controller.getSnapshot().state;
+        if (isLiveState(state)) void controller.recordContext(type, payload);
+      },
+    });
+  }, [controller]);
 
   useEffect(() => {
     timeRef.current = model.timeMs;
   }, [model.timeMs]);
   revisionIdRef.current = model.revisionId;
+
+  /* A playhead anchor once a second while recording (handoff requirement 7:
+     the director resolves "this part" to revision and time from the events,
+     so every remark lands at the playhead that was on screen when it was
+     spoken, even across a long monologue without a seek). */
+  useEffect(() => {
+    if (!recording) return;
+    const timer = setInterval(() => {
+      const revisionId = revisionIdRef.current;
+      if (revisionId === null) return;
+      void controller.recordContext('playhead', {
+        at_ms: timeRef.current,
+        revision_id: revisionId,
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [recording, controller]);
+
+  /* Once the server has the sent recording (finalized, no_speech, or a
+     problem), refetch so a new remark pin appears on the timeline at its
+     anchored time. serverStatus is only set after a send. */
+  const serverStatus = snapshot.serverStatus;
+  useEffect(() => {
+    if (serverStatus === null) return;
+    void queryClient.invalidateQueries({ queryKey: ['project', projectId] });
+    const revisionId = revisionIdRef.current;
+    if (revisionId !== null) {
+      void queryClient.invalidateQueries({ queryKey: ['revision', revisionId] });
+    }
+  }, [serverStatus, queryClient, projectId]);
 
   const handleTimeChange = useCallback(
     (ms: number, reason: 'frame' | 'seek'): void => {
@@ -88,18 +136,15 @@ export default function ReviewScreen() {
   );
 
   const toggleTalk = useCallback((): void => {
-    const session = getCaptureSession();
-    if (session !== null) {
-      setTalking((was) => {
-        if (was) session.stop();
-        else session.start();
-        return !was;
-      });
+    const state = controller.getSnapshot().state;
+    if (isLiveState(state) || state === 'stopping') {
+      void controller.stop();
     } else {
-      // The capture slice is not registered yet: open the capture screen.
-      navigate('/capture');
+      // A review session: the capture is stored with kind "review" so the
+      // director resolves remarks against the context events (capture-api).
+      void controller.start(undefined, 'review');
     }
-  }, [navigate]);
+  }, [controller]);
 
   useReviewShortcuts({
     onNeighbor: model.selectNeighbor,
@@ -176,7 +221,9 @@ export default function ReviewScreen() {
         onTimeChange={handleTimeChange}
         onPlayStateChange={handlePlayStateChange}
         onTogglePlay={togglePlay}
-        talking={talking}
+        controller={controller}
+        snapshot={snapshot}
+        recording={recording}
         onTalkToggle={toggleTalk}
       />
     );
@@ -257,6 +304,7 @@ export default function ReviewScreen() {
           durationMs={durationMs}
           timeMs={model.timeMs}
           playing={model.playing}
+          ducking={recording}
           videoRef={videoRef}
           onTimeChange={handleTimeChange}
           onPlayStateChange={handlePlayStateChange}
@@ -284,9 +332,10 @@ export default function ReviewScreen() {
         revisionNumber={revision.number}
         timeMs={readyState ? model.timeMs : null}
         sceneTitle={model.activeScene?.title ?? null}
-        panelSection={model.panelSection}
         panelLabel={panelLabel}
-        talking={talking}
+        controller={controller}
+        snapshot={snapshot}
+        recording={recording}
         onTalkToggle={toggleTalk}
       />
     </div>

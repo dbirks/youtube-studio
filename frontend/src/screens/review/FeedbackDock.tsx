@@ -3,14 +3,22 @@
  * level meter with "mic OK", and chips showing exactly what remarks pin to —
  * candidate + revision, time + scene, open panel section.
  *
- * The mic and level come from the capture slice through captureBridge when it
- * is registered; until then the dock offers the mic button (which opens
- * capture) and an idle meter that never claims "mic OK".
+ * The mic drives the shared capture controller (src/capture/controller.ts):
+ * start opens a real recording of kind "review", stop sends it. Every
+ * capture state (silence, offline, recovery, storage full, nothing heard,
+ * processing, audio problem) is rendered here through the same components
+ * the capture screen uses (src/capture/states.tsx) — nothing is copied.
  */
 
+import type { ReactElement } from 'react';
+import {
+  type CaptureController,
+  type CaptureSnapshot,
+  describeServerStatus,
+} from '../../capture/controller';
+import { CaptureStateBanners } from '../../capture/states';
+import { formatClock, formatWallClock } from '../capture/useCaptureController';
 import { formatTimecode } from '../home/format';
-import { getCaptureSession } from './captureBridge';
-import type { PanelSection } from './useReview';
 
 interface MeterBar {
   id: string;
@@ -29,9 +37,11 @@ export interface FeedbackDockProps {
   /** null while the revision is not ready: no video time exists yet. */
   timeMs: number | null;
   sceneTitle: string | null;
-  panelSection: PanelSection;
   panelLabel: string;
-  talking: boolean;
+  controller: CaptureController;
+  snapshot: CaptureSnapshot;
+  /** True while a review session is live (recording, paused or warning). */
+  recording: boolean;
   onTalkToggle: () => void;
 }
 
@@ -44,26 +54,41 @@ function meterHeight(bar: MeterBar, talking: boolean, level: number): number {
   return Math.max(3, Math.round(base * (0.5 + level)));
 }
 
+/** One line about what the server says about a sent recording. */
+function serverLine(snapshot: CaptureSnapshot): string | null {
+  if (snapshot.state === 'error' && snapshot.error !== null) return snapshot.error;
+  if (snapshot.state !== 'sent' && snapshot.serverStatus === null) return null;
+  if (snapshot.state === 'nothing_heard') {
+    return 'Nothing was heard, so nothing was sent. The raw recording is kept until it is dismissed on the capture screen.';
+  }
+  if (snapshot.state === 'sent') {
+    return describeServerStatus(snapshot.serverStatus) ?? 'Sent to the director.';
+  }
+  return null;
+}
+
 export function FeedbackDock({
   candidateTitle,
   revisionNumber,
   timeMs,
   sceneTitle,
   panelLabel,
-  talking,
+  controller,
+  snapshot,
+  recording,
   onTalkToggle,
-}: FeedbackDockProps) {
-  const session = getCaptureSession();
-  const snapshot = session?.getSnapshot() ?? null;
-  const level = snapshot?.level !== undefined && snapshot.level >= 0 ? snapshot.level : 0.5;
-  const micOk = talking && (snapshot?.micOk ?? false);
+}: FeedbackDockProps): ReactElement {
+  const level = Math.max(0, snapshot.level);
+  const micOk = recording && snapshot.micOk;
+  const statusLine = serverLine(snapshot);
+  const saving = snapshot.pendingMs > 0 || snapshot.state === 'stopping';
 
   return (
-    <div className="dock" data-testid="feedback-dock">
+    <div className="dock" data-testid="feedback-dock" data-state={snapshot.state}>
       <button
         type="button"
-        className={`mic dock__mic${talking ? ' mic--recording' : ''}`}
-        aria-label={talking ? 'Stop the review session' : 'Start a review session'}
+        className={`mic dock__mic${recording ? ' mic--recording' : ''}`}
+        aria-label={recording ? 'Stop the review session' : 'Start a review session'}
         data-testid="dock-mic"
         onClick={onTalkToggle}
       >
@@ -83,19 +108,27 @@ export function FeedbackDock({
       </button>
       <div className="dock__copy">
         <div className="dock__title-row">
-          <span className="dock__title">Talk while you watch</span>
+          <span className="dock__title">
+            {recording ? 'Recording your remarks' : 'Talk while you watch'}
+          </span>
           <span className="dock__meter" aria-hidden="true">
             {METER_BARS.map((bar) => (
               <span
                 key={bar.id}
-                className={`dock__meter-bar${talking ? ' dock__meter-bar--live' : ''}`}
-                style={{ height: `${meterHeight(bar, talking, level)}px` }}
+                className={`dock__meter-bar${recording ? ' dock__meter-bar--live' : ''}`}
+                style={{ height: `${meterHeight(bar, recording, level)}px` }}
               />
             ))}
           </span>
           {micOk ? (
             <span className="dock__mic-ok" data-testid="mic-ok">
               mic OK
+            </span>
+          ) : null}
+          {recording ? (
+            <span className="dock__recording-time mono" data-testid="dock-elapsed">
+              {formatClock(snapshot.elapsedMs)}
+              {saving ? ` · saving` : ''}
             </span>
           ) : null}
         </div>
@@ -111,7 +144,42 @@ export function FeedbackDock({
             </span>
           ) : null}
           <span className="dock__chip">{panelLabel} panel</span>
+          {recording ? (
+            <span className="dock__chip" data-testid="dock-saved-through">
+              saved through {formatClock(snapshot.savedThroughMs)}
+            </span>
+          ) : null}
         </div>
+        {statusLine !== null ? (
+          <p className="dock__status muted" data-testid="dock-status">
+            {statusLine}
+          </p>
+        ) : null}
+        {!recording && snapshot.recovery.length > 0 ? (
+          <div className="dock__recovery" data-testid="dock-recovery">
+            {snapshot.recovery.map((offer) => (
+              <p key={offer.clientId} className="dock__status muted">
+                A recording from {formatWallClock(offer.startedAt)} was interrupted ·{' '}
+                {formatClock(offer.savedThroughMs)} saved.
+                <button
+                  type="button"
+                  className="btn btn--sm btn--primary"
+                  onClick={() => void controller.sendRecovery(offer)}
+                >
+                  Send
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--sm btn--secondary"
+                  onClick={() => void controller.discardRecovery(offer)}
+                >
+                  Discard
+                </button>
+              </p>
+            ))}
+          </div>
+        ) : null}
+        <CaptureStateBanners controller={controller} snapshot={snapshot} />
       </div>
     </div>
   );

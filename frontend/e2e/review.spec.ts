@@ -345,3 +345,39 @@ test.describe('review: phone', () => {
     await context.close();
   });
 });
+
+test.describe('review: the feedback dock', () => {
+  test('the mic starts a real review capture; a blocked mic is reported in the dock', async ({
+    page,
+  }) => {
+    await openReview(page, { width: 1440, height: 900 });
+    const mic = page.getByTestId('dock-mic');
+    await expect(mic).toHaveAttribute('aria-label', 'Start a review session');
+    await expect(page.getByTestId('dock-chips')).toContainText('Growing shelf · rev 3');
+    await mic.click();
+    // This project runs without a fake-audio device, so getUserMedia fails
+    // here: the dock must say so in plain words instead of pretending to
+    // record (the real-device path is review-voice.spec.ts).
+    await expect(page.getByTestId('dock-status')).toContainText(/microphone/i, {
+      timeout: 15_000,
+    });
+    // The mic is offered again after the failure.
+    await expect(mic).toHaveAttribute('aria-label', 'Start a review session');
+  });
+
+  test('the phone sheet carries the same mic and its states', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    await mockApi(page, { state: 'ready' });
+    await page.goto('/projects/p1/review');
+    await expect(page.getByTestId('phone-review')).toBeVisible();
+    const mic = page.getByTestId('phone-dock-mic');
+    await expect(mic).toHaveAttribute('aria-label', 'Talk about this');
+    await expect(page.getByTestId('phone-pin-note')).toContainText('Remarks pin to 0:00');
+    await mic.click();
+    await expect(page.getByTestId('phone-dock-status')).toContainText(/microphone/i, {
+      timeout: 15_000,
+    });
+    await context.close();
+  });
+});

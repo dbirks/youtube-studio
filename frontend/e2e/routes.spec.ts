@@ -27,6 +27,8 @@ const BUILT_HEADINGS: Record<string, { desktop: string; phone: string }> = {
   '/publishing': { desktop: 'Publishing', phone: 'Publishing' },
   '/settings': { desktop: 'Voices', phone: 'Voices' },
   '/settings/guidance': { desktop: 'Guidance', phone: 'Guidance' },
+  '/conversation': { desktop: 'Conversation', phone: 'Conversation' },
+  '/projects/p1/narrate': { desktop: 'Record narration', phone: 'Record narration' },
 };
 
 function expectedHeading(route: string, isPhone: boolean): string {

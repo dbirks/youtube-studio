@@ -4,3 +4,87 @@
   gap: 10px;
   align-items: flex-start;
 }
+
+/* Feedback dock: shared by the review and compare screens. */
+/* Feedback dock */
+.dock {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 4px 0 16px;
+  flex-wrap: wrap;
+}
+.dock__mic {
+  width: 56px;
+  height: 56px;
+}
+.dock__copy {
+  flex: 1;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dock__title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dock__title {
+  font-size: 14px;
+  font-weight: 500;
+}
+.dock__meter {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 18px;
+}
+.dock__meter-bar {
+  width: 3px;
+  border-radius: 1px;
+  background: var(--line-strong);
+}
+.dock__meter-bar--live {
+  background: var(--ok);
+}
+.dock__mic-ok {
+  font-size: 12px;
+  color: var(--ok);
+}
+.dock__chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.dock__chip {
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--text-2);
+}
+
+.dock__recording-time {
+  font-size: 12px;
+  color: var(--record);
+}
+.dock__status {
+  margin: 6px 0 0;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dock__recovery .btn {
+  margin-left: 6px;
+}
+/* Capture-state banners inside the dock stay compact. */
+.capture-states--dock .banner {
+  margin-top: 8px;
+  padding: 8px 10px;
+}
+.capture-states--dock .banner__body {
+  font-size: 13px;
+}
