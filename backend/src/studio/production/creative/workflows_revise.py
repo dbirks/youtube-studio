@@ -1,0 +1,931 @@
+"""Durable revise workflow: the owner's remarks become change requests, edit script
+and scene code, keep unchanged segment audio, render once, compare before/after
+frames at each remarked time, and write the change_summary. Old revision is untouched.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+from dbos import DBOS
+from sqlalchemy import text
+
+from studio.core.media import resolve_artifact_path
+from studio.director.db import get_sync_engine, utcnow
+from studio.director.policy import plain_style
+from studio.production.creative import hooks
+from studio.production.creative.agents import run_revision_script_agent
+from studio.production.creative.claims import ledger_prompt
+from studio.production.creative.common_steps import (
+    close_client,
+    database_url,
+    make_client,
+    media_dir,
+    models_config,
+    step_abandon_run,
+    step_checks,
+    step_final_sanity,
+    step_finish_run,
+    step_mark_failed,
+    step_pick_first,
+    step_render_final,
+    step_render_preview,
+    step_store_revision,
+    workdir_for,
+)
+from studio.production.creative.config import MAX_SCENE_FIX_ROUNDS
+from studio.production.creative.db import (
+    REVISION_COMPARE_KIND,
+    create_revision_from_base,
+    load_creative_manifest,
+    load_production_input,
+    load_remark_requests,
+    load_scene_source,
+    save_creative_artifact,
+    save_failed_checks,
+    save_scene_source_artifact,
+    transition_revision,
+)
+from studio.production.creative.prompts import (
+    build_revision_script_user_prompt,
+)
+from studio.production.creative.scene import extract_frame_at, scene_context_prompt
+from studio.production.creative.scene_agents import (
+    run_revision_scene,
+    run_scene_fix_error,
+    run_scene_fix_review,
+)
+from studio.production.creative.schemas import ScreenScript
+from studio.production.creative.selective_narration import selective_narrate
+from studio.production.creative.state import (
+    load_checkpoint,
+    save_checkpoint,
+    script_from_screen,
+    serialize_narration,
+    serialize_timing,
+    voice_from_script,
+)
+from studio.production.creative.vision_agents import run_revision_compare
+from studio.production.media.script import CheckRow
+from studio.production.media.timing import time as time_stage
+from studio.voice.glossary import load_default_glossary
+
+
+def _json(data: Any) -> str:
+    return json.dumps(data, ensure_ascii=False)
+
+
+def _error_text(exc: BaseException) -> str:
+    return plain_style(str(exc).strip() or "the revision failed", max_len=500)
+
+
+def revise_revision_id(base_revision_id: str, run_id_str: str | None, note: str | None) -> str:
+    from studio.director.db import det_uuid
+
+    suffix = run_id_str or note or base_revision_id
+    return str(det_uuid(f"revise-rev:{base_revision_id}:{suffix}"))
+
+
+def _fallback_screen_from_revision(revision: dict[str, Any], title: str) -> dict[str, Any]:
+    lines = []
+    for idx, row in enumerate(revision.get("script") or []):
+        lines.append(
+            {
+                "id": str(row.get("id") or f"s{idx + 1}"),
+                "scene_id": str(row.get("scene_id", "a")),
+                "text": str(row.get("written", "")),
+                "claim_ids": list(row.get("claim_ids") or []),
+                "pause_after_ms": 250,
+            }
+        )
+    scenes = [
+        {
+            "id": str(row.get("id", "scene")),
+            "title": str(row.get("title") or "Scene"),
+            "showing": str(row.get("showing", "")),
+            "simplifies": str(row.get("simplifies", "")),
+        }
+        for row in (revision.get("scenes") or [])
+    ]
+    if not scenes:
+        scenes = [{"id": "a", "title": "Scene", "showing": "", "simplifies": ""}]
+    return {
+        "language": "en",
+        "title": title,
+        "scenes": scenes,
+        "lines": lines,
+        "markers": [],
+    }
+
+
+@DBOS.step(name="creative.revise.start", preemptible=True)
+async def step_start_revise(
+    project_id_str: str,
+    base_revision_id_str: str,
+    revision_id_str: str,
+    run_id_str: str | None,
+    note: str | None,
+) -> str:
+    hooks.record_marker("revise.start", {"revision_id": revision_id_str})
+    hooks.maybe_pause("revise.start")
+    db = database_url()
+    base_id = uuid.UUID(base_revision_id_str)
+    new_id = create_revision_from_base(
+        db,
+        base_revision_id=base_id,
+        run_id=uuid.UUID(run_id_str) if run_id_str else None,
+        note=note,
+    )
+    if str(new_id) != revision_id_str:
+        revision_id_str = str(new_id)
+    input_data = load_production_input(db, new_id, uuid.UUID(project_id_str))
+    manifest = load_creative_manifest(db, base_id)
+    base_input = load_production_input(db, base_id, uuid.UUID(project_id_str))
+    scene_code = load_scene_source(db, base_id) or ""
+    requests = load_remark_requests(db, base_id, note=note)
+    if manifest is not None and manifest.get("screen_script"):
+        previous_screen = manifest["screen_script"]
+        if manifest.get("scene_ts"):
+            scene_code = str(manifest["scene_ts"])
+    else:
+        previous_screen = _fallback_screen_from_revision(
+            base_input["revision"], str(input_data["candidate_title"])
+        )
+        manifest = None
+    payload = {
+        "input": input_data,
+        "base_revision_id": base_revision_id_str,
+        "base_manifest": manifest,
+        "base_screen": previous_screen,
+        "base_scene_code": scene_code,
+        "requests": requests,
+        "run_id": run_id_str,
+    }
+    save_checkpoint(
+        workdir_for(revision_id_str),
+        "mode",
+        {
+            "kind": "revise",
+            "base_revision_id": base_revision_id_str,
+            "project_id": project_id_str,
+            "run_id": run_id_str,
+            "note": note,
+        },
+    )
+    save_checkpoint(workdir_for(revision_id_str), "revise_start", payload)
+    transition_revision(
+        db,
+        new_id,
+        "scripting",
+        detail="Reading your remarks and editing the script",
+        progress=0.05,
+    )
+    from studio.director.db_work import update_run_state
+
+    if run_id_str:
+        update_run_state(
+            db,
+            run_id=uuid.UUID(run_id_str),
+            state="running",
+            workflow_id=DBOS.workflow_id,
+        )
+    if requests:
+        save_creative_artifact(
+            db,
+            revision_id=new_id,
+            project_id=uuid.UUID(project_id_str),
+            kind="change_requests",
+            title="What you asked for",
+            content={"requests": requests},
+        )
+    return _json(payload)
+
+
+@DBOS.step(name="creative.revise.script", preemptible=True)
+async def step_revise_script(revision_id_str: str, start_json: str) -> str:
+    workdir = workdir_for(revision_id_str)
+    cached = load_checkpoint(workdir, "revise_script")
+    if cached is None:
+        hooks.record_marker("revise.script", {"revision_id": revision_id_str})
+        hooks.maybe_pause("revise.script")
+        start = json.loads(start_json)
+        input_data = start["input"]
+        ledger = input_data["claims"]
+        prompt = build_revision_script_user_prompt(
+            previous_script=start["base_screen"],
+            mental_object=input_data["mental_object"],
+            ledger_text=ledger_prompt(ledger),
+            requests=start["requests"],
+        )
+        screen, usage = await run_revision_script_agent(prompt, ledger, models_config())
+        cached = {
+            "screen": screen.model_dump(mode="json"),
+            "usages": [usage.model_dump()],
+        }
+        save_checkpoint(workdir, "revise_script", cached)
+        save_creative_artifact(
+            database_url(),
+            revision_id=uuid.UUID(revision_id_str),
+            project_id=uuid.UUID(input_data["project_id"]),
+            kind="edited_script",
+            title="Edited script",
+            content=cached,
+        )
+    transition_revision(
+        database_url(),
+        uuid.UUID(revision_id_str),
+        "voicing",
+        detail="Recording edited lines and keeping unchanged segment audio",
+        progress=0.22,
+    )
+    return _json(cached)
+
+
+@DBOS.step(name="creative.revise.narrate", preemptible=True)
+async def step_revise_narrate(revision_id_str: str, start_json: str, script_out_json: str) -> str:
+    workdir = workdir_for(revision_id_str)
+    cached = load_checkpoint(workdir, "revise_narration")
+    if cached is not None:
+        return _json(cached)
+    hooks.record_marker("revise.narrate", {"revision_id": revision_id_str})
+    hooks.maybe_pause("revise.narrate")
+    start = json.loads(start_json)
+    input_data = start["input"]
+    screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
+    voice = voice_from_script({"voice": input_data.get("revision", {}).get("voice", {})})
+    script = script_from_screen(screen.model_dump(mode="json"), voice)
+    client = make_client(models_config())
+    try:
+        result = await selective_narrate(
+            script,
+            client,
+            glossary=load_default_glossary(),
+            out_dir=workdir / "narration",
+            old_manifest=start.get("base_manifest"),
+            media_dir=media_dir(),
+        )
+    finally:
+        await close_client(client)
+    if result.status == "fail":
+        failures = [
+            failure
+            for segment in result.segments
+            if segment.check.status == "fail"
+            for failure in segment.check.failures
+        ]
+        raise RuntimeError(
+            "Revised narration did not match edited script: " + "; ".join(failures[:6])
+        )
+    payload = serialize_narration(result)
+    save_checkpoint(workdir, "revise_narration", payload)
+    return _json(payload)
+
+
+@DBOS.step(name="creative.revise.time", preemptible=True)
+async def step_revise_time(
+    revision_id_str: str,
+    start_json: str,
+    script_out_json: str,
+    narration_json: str,
+) -> str:
+    from studio.production.creative.state import deserialize_narration
+
+    workdir = workdir_for(revision_id_str)
+    cached = load_checkpoint(workdir, "revise_timing")
+    if cached is None:
+        hooks.record_marker("revise.time", {"revision_id": revision_id_str})
+        hooks.maybe_pause("revise.time")
+        start = json.loads(start_json)
+        input_data = start["input"]
+        screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
+        voice = voice_from_script({"voice": input_data.get("revision", {}).get("voice", {})})
+        script = script_from_screen(screen.model_dump(mode="json"), voice)
+        glossary = load_default_glossary()
+        narration = deserialize_narration(json.loads(narration_json), glossary)
+        client = make_client(models_config())
+        try:
+            timing = await time_stage(
+                script,
+                narration,
+                client=client,
+                out_path=workdir / "narration-timed.wav",
+            )
+        finally:
+            await close_client(client)
+        if timing.caption_violations:
+            raise RuntimeError(
+                "Caption timing rules were not met: " + "; ".join(timing.caption_violations[:6])
+            )
+        seconds = timing.duration_ms / 1000.0
+        if not 45.0 <= seconds <= 90.0:
+            raise RuntimeError(
+                f"The revised narration is {seconds:.1f} seconds; keep it between 45 and 90."
+            )
+        cached = serialize_timing(
+            timing,
+            {
+                "duration_ms": timing.duration_ms,
+                "narration_path": str(timing.narration_path),
+                "sample_rate": timing.sample_rate,
+                "caption_violations": timing.caption_violations,
+            },
+        )
+        save_checkpoint(workdir, "revise_timing", cached)
+    transition_revision(
+        database_url(),
+        uuid.UUID(revision_id_str),
+        "animating",
+        detail="Editing the scene code for the requested change",
+        progress=0.36,
+    )
+    return _json(cached)
+
+
+@DBOS.step(name="creative.revise.scene_initial", preemptible=True)
+async def step_revise_scene_initial(
+    revision_id_str: str,
+    start_json: str,
+    timing_json: str,
+    script_out_json: str,
+) -> str:
+    workdir = workdir_for(revision_id_str)
+    cached = load_checkpoint(workdir, "revise_scene_initial")
+    if cached is not None:
+        return _json(cached)
+    hooks.record_marker("revise.scene", {"revision_id": revision_id_str})
+    hooks.maybe_pause("revise.scene")
+    start = json.loads(start_json)
+    input_data = start["input"]
+    timing = json.loads(timing_json)
+    screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
+    context = scene_context_prompt(
+        timing=timing,
+        screen=screen,
+        treatment=input_data["treatment"],
+        mental_object=input_data["mental_object"],
+        title=input_data["candidate_title"],
+    )
+    code, usage = await run_revision_scene(
+        previous_code=str(start.get("base_scene_code") or ""),
+        requests_json=_json(start["requests"]),
+        context_prompt=context,
+        models_cfg=models_config(),
+    )
+    payload = {"code": code, "usage": usage.model_dump()}
+    save_checkpoint(workdir, "revise_scene_initial", payload)
+    return _json(payload)
+
+
+@DBOS.step(name="creative.revise.scene_fix_error", preemptible=True)
+async def step_revise_scene_fix_error(
+    revision_id_str: str,
+    start_json: str,
+    timing_json: str,
+    script_out_json: str,
+    scene_code: str,
+    error_text: str,
+    fix_index: int,
+) -> str:
+    workdir = workdir_for(revision_id_str)
+    checkpoint_name = f"revise_scene_fix_error_{fix_index}"
+    cached = load_checkpoint(workdir, checkpoint_name)
+    if cached is not None:
+        return _json(cached)
+    hooks.record_marker("revise.scene_fix_error", {"index": fix_index})
+    hooks.maybe_pause("revise.scene_fix_error")
+    start = json.loads(start_json)
+    input_data = start["input"]
+    timing = json.loads(timing_json)
+    screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
+    context = scene_context_prompt(
+        timing=timing,
+        screen=screen,
+        treatment=input_data["treatment"],
+        mental_object=input_data["mental_object"],
+        title=input_data["candidate_title"],
+    )
+    code, usage = await run_scene_fix_error(
+        scene_ts=scene_code,
+        error_text=error_text,
+        context_prompt=context,
+        models_cfg=models_config(),
+    )
+    payload = {"code": code, "usage": usage.model_dump()}
+    save_checkpoint(workdir, checkpoint_name, payload)
+    return _json(payload)
+
+
+@DBOS.step(name="creative.revise.scene_fix_layout", preemptible=True)
+async def step_revise_scene_fix_layout(
+    revision_id_str: str,
+    start_json: str,
+    timing_json: str,
+    script_out_json: str,
+    scene_code: str,
+    layout_json: str,
+    round_index: int,
+) -> str:
+    workdir = workdir_for(revision_id_str)
+    checkpoint_name = f"revise_scene_fix_layout_{round_index}"
+    cached = load_checkpoint(workdir, checkpoint_name)
+    if cached is not None:
+        return _json(cached)
+    hooks.record_marker("revise.scene_fix_layout", {"round": round_index})
+    hooks.maybe_pause("revise.scene_fix_layout")
+    start = json.loads(start_json)
+    input_data = start["input"]
+    timing = json.loads(timing_json)
+    screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
+    context = scene_context_prompt(
+        timing=timing,
+        screen=screen,
+        treatment=input_data["treatment"],
+        mental_object=input_data["mental_object"],
+        title=input_data["candidate_title"],
+    )
+    code, usage = await run_scene_fix_review(
+        scene_ts=scene_code,
+        findings_json="[]",
+        layout_problems_json=layout_json,
+        context_prompt=context,
+        models_cfg=models_config(),
+    )
+    payload = {"code": code, "usage": usage.model_dump()}
+    save_checkpoint(workdir, checkpoint_name, payload)
+    return _json(payload)
+
+
+@DBOS.step(name="creative.revise.scene_save", preemptible=True)
+async def step_revise_scene_save(revision_id_str: str, start_json: str, scene_json: str) -> str:
+    workdir = workdir_for(revision_id_str)
+    hooks.record_marker("revise.scene_save", {"revision_id": revision_id_str})
+    hooks.maybe_pause("revise.scene_save")
+    scene = json.loads(scene_json)
+    save_checkpoint(workdir, "revise_scene_best", scene)
+    input_data = json.loads(start_json)["input"]
+    save_scene_source_artifact(
+        database_url(),
+        revision_id=uuid.UUID(revision_id_str),
+        project_id=uuid.UUID(input_data["project_id"]),
+        scene_ts=str(scene["code"]),
+        extra={"attempts": scene.get("attempts") or []},
+    )
+    transition_revision(
+        database_url(),
+        uuid.UUID(revision_id_str),
+        "rendering",
+        detail="Rendering the revised video",
+        progress=0.55,
+    )
+    return _json(scene)
+
+
+def _base_video_path(revision_id: str, media_dir: Path) -> Path:
+    eng = get_sync_engine(database_url())
+    with eng.connect() as conn:
+        row = (
+            conn.execute(
+                text(
+                    "SELECT a.path FROM artifact a "
+                    "JOIN revision r ON r.video_artifact_id = a.id WHERE r.id = :rid"
+                ),
+                {"rid": uuid.UUID(revision_id)},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            row = (
+                conn.execute(
+                    text(
+                        "SELECT path FROM artifact WHERE revision_id = :rid "
+                        "AND kind = 'video_mp4' ORDER BY created_at DESC LIMIT 1"
+                    ),
+                    {"rid": uuid.UUID(revision_id)},
+                )
+                .mappings()
+                .first()
+            )
+    if row is None or not row["path"]:
+        raise RuntimeError("The old revision has no stored video to compare against.")
+    return resolve_artifact_path(media_dir, row["path"])
+
+
+def _write_change_summary(revision_id: str, summary: str, cause_quote: str | None) -> None:
+    from studio.director.db import append_event_sync
+
+    eng = get_sync_engine(database_url())
+    with eng.begin() as conn:
+        row = (
+            conn.execute(
+                text("SELECT project_id FROM revision WHERE id = :id"),
+                {"id": uuid.UUID(revision_id)},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            return
+        conn.execute(
+            text(
+                "UPDATE revision SET change_summary = :summary, cause_quote = :quote, "
+                "updated_at = :now WHERE id = :id"
+            ),
+            {
+                "summary": summary,
+                "quote": cause_quote,
+                "now": utcnow(),
+                "id": uuid.UUID(revision_id),
+            },
+        )
+        append_event_sync(conn, "revision.updated", row["project_id"], uuid.UUID(revision_id))
+
+
+@DBOS.step(name="creative.revise.compare", preemptible=True)
+async def step_revise_compare(
+    revision_id_str: str,
+    base_revision_id_str: str,
+    start_json: str,
+    timing_json: str,
+    final_json: str,
+    checkpoint_suffix: str = "",
+) -> str:
+    workdir = workdir_for(revision_id_str)
+    checkpoint_name = f"revise_compare{checkpoint_suffix}"
+    cached = load_checkpoint(workdir, checkpoint_name)
+    if cached is not None:
+        return _json(cached)
+    hooks.record_marker("revise.compare", {"revision_id": revision_id_str})
+    hooks.maybe_pause("revise.compare")
+    start = json.loads(start_json)
+    requests = list(start.get("requests") or [])
+    timing = json.loads(timing_json)
+    final_data = json.loads(final_json)
+    duration = int(timing["duration_ms"])
+    frames_dir = workdir / "compare_frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    from studio.production.creative.config import override as get_override
+
+    custom = get_override("compare_frame")
+    frames: list[dict[str, Any]] = []
+    before_video = _base_video_path(base_revision_id_str, media_dir())
+    after_video = Path(final_data["out_dir"]) / "video.mp4"
+    if custom is not None:
+        custom_frames = custom(
+            {
+                "base_revision_id": base_revision_id_str,
+                "before_video": str(before_video),
+                "after_video": str(after_video),
+                "requests": requests,
+                "frames_dir": str(frames_dir),
+                "duration_ms": duration,
+            }
+        )
+        frames = list(custom_frames)
+    else:
+        for index, request in enumerate(requests):
+            at_ms = int(request["at_ms"])
+            before_path = frames_dir / f"before-{index:02d}.png"
+            after_path = frames_dir / f"after-{index:02d}.png"
+            await asyncio.to_thread(
+                extract_frame_at, before_video, max(0, min(at_ms, duration - 100)), before_path
+            )
+            await asyncio.to_thread(
+                extract_frame_at, after_video, max(0, min(at_ms, duration - 100)), after_path
+            )
+            frames.append(
+                {
+                    "request_id": str(request["id"]),
+                    "side": "before",
+                    "filename": before_path.name,
+                    "path": str(before_path),
+                    "at_ms": at_ms,
+                }
+            )
+            frames.append(
+                {
+                    "request_id": str(request["id"]),
+                    "side": "after",
+                    "filename": after_path.name,
+                    "path": str(after_path),
+                    "at_ms": at_ms,
+                }
+            )
+    comparison, usage = await run_revision_compare(requests, frames, models_config())
+    labels = {"done": "Done", "partly": "Partly", "not_done": "Not done"}
+    lines = [
+        f'{labels[outcome.status]}: "{outcome.quote}" at {outcome.at_ms} ms — '
+        f"{outcome.detail} (before {outcome.before_frame}, after {outcome.after_frame})"
+        for outcome in comparison.outcomes
+    ]
+    change_summary = "\n".join(lines) + ("\n" + comparison.summary if comparison.summary else "")
+    cause_quote = (
+        str(start.get("note") or requests[0]["quote"]) if requests else str(start.get("note") or "")
+    )
+    await asyncio.to_thread(_write_change_summary, revision_id_str, change_summary, cause_quote)
+    status = "pass" if all(outcome.status == "done" for outcome in comparison.outcomes) else "warn"
+    comparison_check = {
+        "code": "change_requests",
+        "label": "Requested changes",
+        "status": status,
+        "detail": change_summary,
+    }
+    payload = {
+        "requests": requests,
+        "outcomes": [outcome.model_dump() for outcome in comparison.outcomes],
+        "change_summary": change_summary,
+        "model_summary": comparison.summary,
+        "usages": [usage.model_dump()],
+        "comparison_check": comparison_check,
+    }
+    await asyncio.to_thread(
+        save_creative_artifact,
+        database_url(),
+        revision_id=uuid.UUID(revision_id_str),
+        project_id=uuid.UUID(start["input"]["project_id"]),
+        kind=REVISION_COMPARE_KIND,
+        title="Before and after comparison",
+        content=payload,
+    )
+    save_checkpoint(workdir, checkpoint_name, payload)
+    return _json(payload)
+
+
+@DBOS.step(name="creative.revise.existing_scene", preemptible=True)
+async def step_revise_existing_scene(revision_id_str: str) -> str:
+    cached = load_checkpoint(workdir_for(revision_id_str), "revise_scene_best")
+    return _json(cached) if cached is not None else "null"
+
+
+def _render_error_text(data: dict[str, Any]) -> str:
+    error = data.get("error") or {}
+    code = error.get("code") or "render_failed"
+    scene_line = error.get("scene_line") or ""
+    message = str(error.get("message") or data.get("state") or "render failed")
+    prefix = f"{code} ({scene_line})" if scene_line else str(code)
+    return f"{prefix}: {message}"
+
+
+async def _drive_revise(
+    project_id_str: str,
+    base_revision_id_str: str,
+    revision_id_str: str,
+    run_id_str: str | None,
+    note: str | None,
+) -> dict[str, Any]:
+    from studio.production.creative.state import plain_failure_reason
+
+    start_json = await step_start_revise(
+        project_id_str, base_revision_id_str, revision_id_str, run_id_str, note
+    )
+    start = json.loads(start_json)
+    revision_id_str = str(start["input"]["revision_id"])
+    script_out_json = await step_revise_script(revision_id_str, start_json)
+    narration_json = await step_revise_narrate(revision_id_str, start_json, script_out_json)
+    timing_json = await step_revise_time(
+        revision_id_str, start_json, script_out_json, narration_json
+    )
+    timing = json.loads(timing_json)
+    screen_json = _json(json.loads(script_out_json)["screen"])
+    scene_usages: list[dict[str, Any]] = []
+    cached_scene = json.loads(await step_revise_existing_scene(revision_id_str))
+    if cached_scene is not None:
+        scene = cached_scene
+    else:
+        initial = json.loads(
+            await step_revise_scene_initial(
+                revision_id_str, start_json, timing_json, script_out_json
+            )
+        )
+        scene_usages.append(initial["usage"])
+        code = str(initial["code"])
+        fix_rounds = 0
+        picture_started = time.monotonic()
+        attempts: list[dict[str, Any]] = []
+        while True:
+            preview_json = await step_render_preview(
+                revision_id_str,
+                timing_json,
+                screen_json,
+                code,
+                "revise.preview",
+            )
+            preview = json.loads(preview_json)
+            if preview["state"] != "done":
+                error_text = _render_error_text(preview)
+                if (
+                    fix_rounds >= MAX_SCENE_FIX_ROUNDS
+                    or time.monotonic() - picture_started >= 720.0
+                ):
+                    raise RuntimeError(
+                        f"The edited scene still fails after {MAX_SCENE_FIX_ROUNDS} "
+                        f"error-fix rounds: {error_text}"
+                    )
+                fix_rounds += 1
+                fixed = json.loads(
+                    await step_revise_scene_fix_error(
+                        revision_id_str,
+                        start_json,
+                        timing_json,
+                        script_out_json,
+                        code,
+                        error_text,
+                        fix_rounds,
+                    )
+                )
+                scene_usages.append(fixed["usage"])
+                code = str(fixed["code"])
+                attempts.append({"round": fix_rounds, "fixed_error": True})
+                continue
+            attempts.append(
+                {
+                    "round": fix_rounds,
+                    "layout_problem_count": len(preview.get("layout_problems") or []),
+                }
+            )
+            break
+        scene = {"code": code, "attempts": attempts}
+    scene_json = await step_revise_scene_save(revision_id_str, start_json, _json(scene))
+    scene = json.loads(scene_json)
+    final_json = await step_render_final(
+        revision_id_str,
+        timing_json,
+        screen_json,
+        str(scene["code"]),
+        "revise_final_render",
+        "revise.final_render",
+    )
+    final_data = json.loads(final_json)
+    if final_data["state"] != "done":
+        raise RuntimeError("Final render failed: " + _render_error_text(final_data))
+    compare_json = await step_revise_compare(
+        revision_id_str,
+        base_revision_id_str,
+        start_json,
+        timing_json,
+        final_json,
+    )
+    compare = json.loads(compare_json)
+    sanity_json = await step_final_sanity(
+        revision_id_str, int(timing["duration_ms"]), final_json, "revise.final_sanity"
+    )
+    sanity = json.loads(sanity_json)
+    extra_checks = [compare["comparison_check"], sanity["check"]]
+    checks_json = await step_checks(
+        revision_id_str,
+        _json(start["input"]),
+        screen_json,
+        narration_json,
+        timing_json,
+        final_json,
+        _json(extra_checks),
+        "revise.checks",
+    )
+    checks_data = json.loads(checks_json)
+    if checks_data.get("failed"):
+        rows = [CheckRow(**row) for row in checks_data["checks"]]
+        await asyncio.to_thread(
+            save_failed_checks, database_url(), uuid.UUID(revision_id_str), rows
+        )
+        raise RuntimeError(plain_failure_reason(rows))
+    script_data = json.loads(script_out_json)
+    manifest_extra = {
+        "source_revision_ids": [base_revision_id_str],
+        "change_requests": compare["requests"],
+        "outcomes": compare["outcomes"],
+        "usages": list(script_data.get("usages") or [])
+        + scene_usages
+        + list(compare.get("usages") or []),
+        "attempts": scene.get("attempts") or [],
+        "revise": True,
+    }
+    stored_json = await step_store_revision(
+        revision_id_str,
+        _json(start["input"]),
+        screen_json,
+        narration_json,
+        timing_json,
+        final_json,
+        checks_json,
+        str(scene["code"]),
+        "[]",
+        _json(manifest_extra),
+        _json(sanity.get("frame_paths") or []),
+        "revise.store",
+    )
+    await step_pick_first(project_id_str, revision_id_str, "revise.pick")
+    return json.loads(stored_json)
+
+
+@DBOS.workflow()
+async def start_revise(
+    project_id_str: str,
+    revision_id_str: str,
+    run_id_str: str | None = None,
+    note: str | None = None,
+    outbox_id_str: str | None = None,
+) -> str:
+    """Revise a ready revision from remarks/notes; the old revision is untouched."""
+    hooks.record_marker("workflow.start_revise", {"revision_id": revision_id_str})
+    new_revision_id = revise_revision_id(revision_id_str, run_id_str, note)
+    try:
+        result = await _drive_revise(
+            project_id_str, revision_id_str, new_revision_id, run_id_str, note
+        )
+        await step_finish_run(outbox_id_str, run_id_str)
+        return _json({"status": "ready", "revision_id": new_revision_id, **result})
+    except Exception as exc:  # noqa: BLE001
+        reason = _error_text(exc)
+        await step_mark_failed(new_revision_id, reason, "Failed to finish the revised video")
+        try:
+            await step_pick_first(project_id_str, new_revision_id)
+        except Exception:
+            pass
+        await step_abandon_run(outbox_id_str, run_id_str)
+        return _json({"status": "failed", "revision_id": new_revision_id, "error": reason})
+
+
+@DBOS.step(name="creative.retry.mode", preemptible=True)
+async def step_retry_mode(revision_id_str: str) -> str:
+    workdir = workdir_for(revision_id_str)
+    mode = load_checkpoint(workdir, "mode")
+    if mode is not None:
+        return _json(mode)
+    eng = get_sync_engine(database_url())
+    with eng.connect() as conn:
+        row = (
+            conn.execute(
+                text("SELECT * FROM revision WHERE id = :rid"),
+                {"rid": uuid.UUID(revision_id_str)},
+            )
+            .mappings()
+            .first()
+        )
+        parent = list(row["parent_ids"] or []) if row is not None else []
+        has_requests = conn.execute(
+            text(
+                "SELECT count(*) FROM artifact WHERE revision_id = :rid "
+                "AND kind IN ('change_requests', 'revision_compare')"
+            ),
+            {"rid": uuid.UUID(revision_id_str)},
+        ).scalar_one()
+    if row is None:
+        return _json({"kind": "missing"})
+    if parent and (has_requests or len(parent) == 1):
+        return _json(
+            {
+                "kind": "revise",
+                "base_revision_id": str(parent[0]),
+                "project_id": str(row["project_id"]),
+                "run_id": None,
+                "note": row["cause_quote"],
+            }
+        )
+    return _json(
+        {
+            "kind": "produce",
+            "project_id": str(row["project_id"]),
+            "candidate_id": str(row["candidate_id"]),
+            "run_id": None,
+        }
+    )
+
+
+@DBOS.workflow()
+async def retry_revision(revision_id_str: str, outbox_id_str: str | None = None) -> str:
+    """Continue a failed revision from its saved checkpoints/work."""
+    hooks.record_marker("workflow.retry_revision", {"revision_id": revision_id_str})
+    try:
+        mode = json.loads(await step_retry_mode(revision_id_str))
+        if mode.get("kind") == "missing":
+            await step_abandon_run(outbox_id_str, None)
+            return _json({"status": "failed", "error": "revision not found"})
+        if mode.get("kind") == "revise":
+            result = await _drive_revise(
+                str(mode["project_id"]),
+                str(mode["base_revision_id"]),
+                revision_id_str,
+                mode.get("run_id"),
+                mode.get("note"),
+            )
+        else:
+            from studio.production.creative.workflows_produce import _drive_produce
+
+            result = await _drive_produce(
+                str(mode["project_id"]),
+                str(mode["candidate_id"]),
+                revision_id_str,
+                mode.get("run_id"),
+            )
+        await step_finish_run(outbox_id_str, mode.get("run_id"))
+        return _json({"status": "ready", "revision_id": revision_id_str, **result})
+    except Exception as exc:  # noqa: BLE001
+        reason = _error_text(exc)
+        await step_mark_failed(revision_id_str, reason, "Retry failed with a reason")
+        await step_abandon_run(outbox_id_str, None)
+        return _json({"status": "failed", "revision_id": revision_id_str, "error": reason})
