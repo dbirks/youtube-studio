@@ -1331,6 +1331,8 @@ class PublishOperation:
                     return "restart"
                 if exc.retriable:
                     return "retry"
+                if exc.status_code == 400 and self._server_moved_on(state, start, total):
+                    return "restart"
                 self._give_up(state, f"chunk upload failed: {exc.reason}")
                 return "done"
             except httpx.TransportError:
@@ -1351,6 +1353,22 @@ class PublishOperation:
             state.received_bytes = confirmed
             self._save(state)
         return "done"
+
+    def _server_moved_on(self, state: OperationState, start: int, total: int) -> bool:
+        """True when the server's position is no longer where the refused chunk began.
+
+        After a restart, the last chunk of the stopped process may still reach
+        the server after our status query. Our next chunk then overlaps and is
+        refused. That is not a fault of the upload: the caller re-anchors. With
+        an unchanged position the refusal is final.
+        """
+        if state.session_uri is None:
+            return False
+        try:
+            status = self.client.query_upload_status(state.session_uri, total)
+        except (YouTubeAPIError, httpx.TransportError):
+            return False
+        return status.completed or (status.received_bytes or 0) > start
 
     def _adopt_video(self, state: OperationState, video: dict[str, Any] | None) -> None:
         video_id = video.get("id") if isinstance(video, dict) else None
