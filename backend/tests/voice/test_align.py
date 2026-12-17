@@ -256,9 +256,9 @@ def test_measure_recogniser_lag_excludes_segment_firsts():
 
 def test_two_separate_unheard_runs_each_fill_their_own_gap() -> None:
     heard = [
-        AsrWord(word="one", start_s=0.0, end_s=1.0),
-        AsrWord(word="table", start_s=2.0, end_s=3.0),
-        AsrWord(word="row", start_s=4.0, end_s=5.0),
+        AsrWord(text="one", start_s=0.0, end_s=1.0),
+        AsrWord(text="table", start_s=2.0, end_s=3.0),
+        AsrWord(text="row", start_s=4.0, end_s=5.0),
     ]
     report = align_segments(
         [("one big table missing row", SegmentSpan("s", 0.0, 5.0))], heard, duration_s=5.0
