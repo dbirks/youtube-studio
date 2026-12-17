@@ -339,7 +339,7 @@ export function hashSceneState(scene: THREE.Scene, camera: THREE.Camera): string
   return h.done();
 }
 
-/** Hash of overlay registry state (labels/texts/panels), including evaluated anchors. */
+/** Hash of overlay registry state (labels/texts/panels/cards), including evaluated anchors. */
 export function hashOverlayState(
   registry: OverlayRegistry,
   project: (p: [number, number, number]) => { x: number; y: number },
@@ -400,6 +400,21 @@ export function hashOverlayState(
     h.i32(rec.highlightLine ?? -1);
     h.f64(rec.alpha);
     h.boolean(rec.visible);
+  }
+  for (const rec of registry.cards) {
+    h.str(rec.id);
+    h.str(rec.text);
+    h.f64(rec.size);
+    h.str(rec.color);
+    h.str(rec.bg);
+    h.str(rec.border);
+    h.str(rec.font);
+    h.f64(rec.alpha);
+    h.boolean(rec.visible);
+    const at = typeof rec.at === "function" ? rec.at() : rec.at;
+    const screen = project([at[0], at[1], at[2]]);
+    h.f64(screen.x);
+    h.f64(screen.y);
   }
   return h.done();
 }

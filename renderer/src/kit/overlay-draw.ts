@@ -7,7 +7,7 @@ import {
   type GeometryBlock,
   type ProjectFn,
 } from "./overlay-labels.js";
-import { drawPanels, drawTexts } from "./overlay-panels.js";
+import { drawCards, drawPanels, drawTexts } from "./overlay-panels.js";
 
 export interface OverlayDrawResult {
   items: OverlayItem[];
@@ -29,7 +29,9 @@ export function drawOverlay(
 
   const panelItems = drawPanels(ctx, registry.panels);
   const textItems = drawTexts(ctx, registry.texts, palette);
+  const cards = drawCards(ctx, registry.cards, project);
   const fixedBlocks = [...panelItems, ...textItems].map((it) => ({ id: it.id, rect: it.bounds }));
+  fixedBlocks.push(...cards.plates);
   const captionBlocks = captionBounds.map((rect, idx) => ({ id: `cue-block-${idx}`, rect }));
   const labelResult = drawLabels(
     ctx,
@@ -42,5 +44,5 @@ export function drawOverlay(
     palette,
   );
   ctx.restore();
-  return { items: [...panelItems, ...textItems, ...labelResult.items] };
+  return { items: [...panelItems, ...textItems, ...cards.items, ...labelResult.items] };
 }

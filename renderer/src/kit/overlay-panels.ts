@@ -1,6 +1,7 @@
 // Overlay drawing for code panels and plain 2D text.
 import type { Palette, Rect } from "../shared/types.js";
-import type { OverlayItem, PanelRecord, TextRecord } from "./overlay.js";
+import type { CardRecord, OverlayItem, PanelRecord, TextRecord } from "./overlay.js";
+import type { Block, ProjectFn } from "./overlay-labels.js";
 
 export function fontString(font: "mono" | "sans", weight: number, size: number): string {
   const family = font === "sans" ? "'IBM Plex Sans'" : "'IBM Plex Mono'";
@@ -73,6 +74,59 @@ export function drawTexts(
     });
   }
   return items;
+}
+
+/** Cards: a plate with text, centred on a projected world point, drawn over the 3D scene. */
+export function drawCards(
+  ctx: CanvasRenderingContext2D,
+  cards: CardRecord[],
+  project: ProjectFn,
+): { items: OverlayItem[]; plates: Block[] } {
+  const items: OverlayItem[] = [];
+  const plates: Block[] = [];
+  for (const record of cards) {
+    if (!record.visible || record.alpha <= 0.005 || record.text.length === 0) continue;
+    const at = typeof record.at === "function" ? record.at() : record.at;
+    const centre = project(at);
+    if (!Number.isFinite(centre.x) || !Number.isFinite(centre.y)) continue;
+    const m = measureBlock(ctx, record.text, record.font, 600, record.size);
+    const padX = record.size * 0.5;
+    const padY = record.size * 0.36;
+    const w = m.width + padX * 2;
+    const h = m.height + padY * 2;
+    const x = centre.x - w / 2;
+    const y = centre.y - h / 2;
+    ctx.save();
+    ctx.globalAlpha = record.alpha;
+    ctx.fillStyle = record.bg;
+    ctx.strokeStyle = record.border;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, record.size * 0.2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = fontString(record.font, 600, record.size);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = record.color;
+    for (let i = 0; i < m.lines.length; i++) {
+      ctx.fillText(m.lines[i], centre.x, y + padY + m.ascent + i * m.lineHeight);
+    }
+    ctx.restore();
+    const plate: Rect = { x1: x, y1: y, x2: x + w, y2: y + h };
+    plates.push({ id: record.id, rect: plate });
+    items.push({
+      id: record.id,
+      kind: "card",
+      text: record.text,
+      bounds: plate,
+      fontSize: record.size,
+      color: record.color,
+      alpha: record.alpha,
+      bgColor: record.bg,
+    });
+  }
+  return { items, plates };
 }
 
 export function panelGeometry(

@@ -188,6 +188,33 @@ export interface LabelHandle {
   setOffset(offset: [number, number]): this;
 }
 
+export interface CardOptions {
+  /** World position of the card's centre; a function follows a moving object. */
+  at: Anchor;
+  text: string;
+  size?: number;
+  color?: ColorInput;
+  bg?: ColorInput;
+  border?: ColorInput;
+  font?: "mono" | "sans";
+  /** Alias of opacity. */
+  alpha?: number;
+  opacity?: number;
+  visible?: boolean;
+}
+
+/** A plate with a word or value on it: a thing in the scene that can move. */
+export interface CardHandle {
+  setText(text: string): this;
+  setPosition(x: number, y: number, z: number): this;
+  setPosition(at: Vec3): this;
+  setVisible(visible: boolean): this;
+  setAlpha(alpha: number): this;
+  setOpacity(alpha: number): this;
+  setColor(color: ColorInput): this;
+  setBg(color: ColorInput): this;
+}
+
 export interface TextOptions {
   at: [number, number];
   text: string;
@@ -293,6 +320,7 @@ export interface SceneKit {
   arrow(from: Vec3, to: Vec3, options?: ArrowOptions): ArrowHandle;
   connector(points: Vec3[], options?: ArrowOptions): ArrowHandle;
   label(options: LabelOptions): LabelHandle;
+  card(options: CardOptions): CardHandle;
   text(options: TextOptions): TextHandle;
   panel(options: PanelOptions): PanelHandle;
   bars(options: BarsOptions): BarsHandle;

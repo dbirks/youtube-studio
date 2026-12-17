@@ -159,6 +159,9 @@ Overlay items are screen-space, not world objects (no `object`, `setPosition`, `
 ```ts
 const box = k.box({ at: [0, 0, 0], size: [1, 1, 1] })
 const label = k.label({ at: () => box.top(), text: "one box", size: 36, color: "text", font: "mono", weight: 500, offset: [0, 0], prefer: "auto", leader: true, locked: false, alpha: 1, opacity: 1, visible: true, id: "l1" })
+// A card is a thing in the scene: a plate with a word or value on it, centred on a world point. It can travel.
+const card = k.card({ at: [0, 3, 0], text: "New York City", size: 52, bg: "accent", color: "ink", border: "ink", font: "sans", opacity: 1, visible: true });
+card.setPosition([1, 2, -1]).setText("row 7").setBg("lavender"); // also setColor, setOpacity, setVisible
 k.text({ at: [90, 120], text: "title", size: 36, color: "text", font: "sans", weight: 600, align: "left", alpha: 1, opacity: 1, visible: true })
 k.panel({ at: [90, 200], width: 620, lines: ["fnv1a(token) mod 8"], title: "hash", fontSize: 36, color: "text", bg: "ink", border: "muted", padding: 14, lineNumbers: false, highlightLine: 0, alpha: 1, opacity: 1, visible: true })
 label.setText("still one box")

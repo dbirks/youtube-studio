@@ -50,6 +50,9 @@ COPY --from=backend-build /opt/studio/alembic.ini ./alembic.ini
 COPY --from=backend-build /opt/studio/migrations ./migrations
 COPY --from=frontend-build /build/dist /srv/studio/frontend
 COPY docker/entrypoint.sh ./
+# What the scene writer reads: the drawing toolkit's reference and one example scene.
+COPY docs/contracts/renderer.md ./reference/renderer.md
+COPY renderer/demos/find-one-row/scene.ts ./reference/example-scene.ts
 RUN mkdir -p /data/media /data/spool \
  && chown -R studio:studio /data /opt/studio /srv/studio
 USER studio
@@ -60,7 +63,11 @@ ENV PATH="/opt/studio/.venv/bin:${PATH}" \
     STUDIO_PORT=8000 \
     STUDIO_MEDIA_DIR=/data/media \
     STUDIO_ROLES=api \
-    STUDIO_FRONTEND_DIR=/srv/studio/frontend
+    STUDIO_FRONTEND_DIR=/srv/studio/frontend \
+    STUDIO_CREATIVE_RENDERER_CONTRACT=/opt/studio/reference/renderer.md \
+    STUDIO_CREATIVE_DEMO_SCENE=/opt/studio/reference/example-scene.ts
+# An image whose writer cannot read them would fail on every video: stop the build instead.
+RUN python -c "from studio.production.creative.prompts import demo_api_example, kit_reference; assert 'k.card(' in kit_reference() and 'defineScene' in demo_api_example()"
 EXPOSE 8000
 # Liveness probe: database SELECT 1 plus a media-dir write, via /healthz.
 # Readiness (DB migrated to head) is GET /readyz; compose uses it for the

@@ -17,7 +17,7 @@ export interface LayoutProblem {
 
 export interface ReportTextItem {
   id: string;
-  kind: "label" | "text" | "code" | "caption";
+  kind: "label" | "text" | "code" | "card" | "caption";
   text: string;
   bounds: Rect;
   fontSize: number;
@@ -170,7 +170,7 @@ export function analyzeFrame(input: AnalyzeInput): LayoutFrameReport {
         SAFE_AREA.y1,
         cropW,
         cropH,
-        item.kind === "code" ? item.bgColor : undefined,
+        item.kind === "code" || item.kind === "card" ? item.bgColor : undefined,
       );
       item.contrast = r2(contrast);
       if (contrast < 4.5 - 0.01) {

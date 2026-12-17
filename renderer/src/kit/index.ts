@@ -26,6 +26,8 @@ export type {
   BarsOptions,
   BoxHandle,
   BoxOptions,
+  CardHandle,
+  CardOptions,
   CellColorInput,
   CellsHandle,
   CellsOptions,

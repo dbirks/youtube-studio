@@ -3,7 +3,10 @@
 # its own ignore file: docker/renderer.Dockerfile.dockerignore.
 .git
 .github
-docs
+docs/*
+!docs/contracts
+docs/contracts/*
+!docs/contracts/renderer.md
 design
 spikes
 README.md
@@ -24,4 +27,5 @@ backend/openapi.json
 frontend/dist
 frontend/e2e
 frontend/test-results
-renderer
+renderer/*
+!renderer/demos

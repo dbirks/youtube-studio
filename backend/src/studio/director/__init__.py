@@ -1,5 +1,6 @@
-"""Durable director package: DBOS workflows, intake worker, and agent orchestration."""
+"""Durable director package: DBOS workflows, intake worker, and agent orchestration.
 
-from studio.director.intake import DirectorJobLauncher, DirectorWorker
-
-__all__ = ["DirectorJobLauncher", "DirectorWorker"]
+Import from the modules (``studio.director.intake``). Nothing is imported here:
+production uses director modules and the intake uses production, so loading the
+intake from this file made the import order matter.
+"""

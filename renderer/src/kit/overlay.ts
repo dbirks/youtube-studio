@@ -1,6 +1,8 @@
 // Registry and handles for overlay-drawn text: labels, plain text and code panels.
-import type { ColorInput, Palette, Rect } from "../shared/types.js";
+import type { ColorInput, Palette, Rect, Vec3 } from "../shared/types.js";
 import type {
+  CardHandle,
+  CardOptions,
   LabelHandle,
   LabelOptions,
   PanelHandle,
@@ -55,9 +57,22 @@ export interface PanelRecord {
   visible: boolean;
 }
 
+export interface CardRecord {
+  id: string;
+  at: CardOptions["at"];
+  text: string;
+  size: number;
+  color: string;
+  bg: string;
+  border: string;
+  font: "mono" | "sans";
+  alpha: number;
+  visible: boolean;
+}
+
 export interface OverlayItem {
   id: string;
-  kind: "label" | "text" | "code";
+  kind: "label" | "text" | "code" | "card";
   text: string;
   bounds: Rect;
   fontSize: number;
@@ -75,6 +90,7 @@ export class OverlayRegistry {
   readonly labels: LabelRecord[] = [];
   readonly texts: TextRecord[] = [];
   readonly panels: PanelRecord[] = [];
+  readonly cards: CardRecord[] = [];
 
   constructor(
     private readonly palette: Palette,
@@ -126,6 +142,54 @@ export class OverlayRegistry {
       },
       setOffset(offset) {
         record.offset = [...offset];
+        return handle;
+      },
+    };
+    return handle;
+  }
+
+  addCard(options: CardOptions): CardHandle {
+    const palette = this.palette;
+    const record: CardRecord = {
+      id: this.idGen("card"),
+      at: cloneAnchor(options.at),
+      text: options.text,
+      size: options.size ?? 52,
+      color: palette.resolve(options.color ?? "ink"),
+      bg: palette.resolve(options.bg ?? "lavender"),
+      border: palette.resolve(options.border ?? "ink"),
+      font: options.font ?? "sans",
+      alpha: options.alpha ?? options.opacity ?? 1,
+      visible: options.visible ?? true,
+    };
+    this.cards.push(record);
+    const handle: CardHandle = {
+      setText(text: string) {
+        record.text = text;
+        return handle;
+      },
+      setPosition(x: number | Vec3, y?: number, z?: number) {
+        record.at = typeof x === "number" ? [x, y ?? 0, z ?? 0] : [...x];
+        return handle;
+      },
+      setVisible(visible: boolean) {
+        record.visible = visible;
+        return handle;
+      },
+      setAlpha(alpha: number) {
+        record.alpha = alpha;
+        return handle;
+      },
+      setOpacity(alpha: number) {
+        record.alpha = alpha;
+        return handle;
+      },
+      setColor(color: ColorInput) {
+        record.color = palette.resolve(color);
+        return handle;
+      },
+      setBg(color: ColorInput) {
+        record.bg = palette.resolve(color);
         return handle;
       },
     };

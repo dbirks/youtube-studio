@@ -31,6 +31,8 @@ import type {
   BarsOptions,
   BoxHandle,
   BoxOptions,
+  CardHandle,
+  CardOptions,
   CellsHandle,
   CellsOptions,
   FitCameraOptions,
@@ -275,6 +277,9 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     },
     label(labelOptions: LabelOptions): LabelHandle {
       return ctx.overlay.addLabel(labelOptions);
+    },
+    card(cardOptions: CardOptions): CardHandle {
+      return ctx.overlay.addCard(cardOptions);
     },
     text(textOptions: TextOptions): TextHandle {
       return ctx.overlay.addText(textOptions);

@@ -1,4 +1,4 @@
-// Render the four demo scenes end-to-end through the production spool contract.
+// Render the demo scenes end-to-end through the production spool contract.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,32 @@ const secondsIdx = args.indexOf("--seconds");
 const seconds = secondsIdx >= 0 ? Number(args[secondsIdx + 1]) : 8;
 
 const DEMOS = [
+  {
+    id: "find-one-row",
+    title: "Demo - one email address among ten million rows",
+    duration_ms: 26000,
+    poster_ms: 23500,
+    markers: {
+      ask: 0,
+      scan: 2600,
+      silly: 8200,
+      list: 11400,
+      middle: 15400,
+      back: 18000,
+      note: 21000,
+    },
+    cues: [
+      { start_ms: 200, end_ms: 2500, text: "You ask for one email address." },
+      { start_ms: 2700, end_ms: 5300, text: "Without help, the database" },
+      { start_ms: 5300, end_ms: 8000, text: "reads all ten million rows." },
+      { start_ms: 8300, end_ms: 11100, text: "Silly: the answer never moves." },
+      { start_ms: 11500, end_ms: 15200, text: "So it keeps a smaller list, in order." },
+      { start_ms: 15500, end_ms: 17800, text: "It opens the list in the middle." },
+      { start_ms: 18100, end_ms: 20800, text: "Too far? Back half the way." },
+      { start_ms: 21100, end_ms: 23300, text: "Soon it has the note," },
+      { start_ms: 23400, end_ms: 25800, text: "and reads exactly one row." },
+    ],
+  },
   {
     id: "huge-table",
     title: "Demo - huge table, one tiny row read",

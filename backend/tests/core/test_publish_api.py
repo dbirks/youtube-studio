@@ -56,9 +56,11 @@ from studio.core.models import (  # noqa: E402
 from studio.core.publish_runner import PublishRunner  # noqa: E402
 from studio.db import make_engine, make_session_factory  # noqa: E402
 
-PG_DSN = "postgresql://studio:studio@127.0.0.1:55440/studio_publish_api"
-ASYNC_DSN = "postgresql+psycopg://studio:studio@127.0.0.1:55440/studio_publish_api"
-ADMIN_DSN = "postgresql://studio:studio@127.0.0.1:55440/studio_capture"
+#: One database per test session: created, migrated and dropped again.
+PG_NAME = f"studio_publish_api_t{uuid.uuid4().hex[:8]}"
+PG_DSN = f"postgresql://studio:studio@127.0.0.1:55440/{PG_NAME}"
+ASYNC_DSN = f"postgresql+psycopg://studio:studio@127.0.0.1:55440/{PG_NAME}"
+ADMIN_DSN = "postgresql://studio:studio@127.0.0.1:55440/postgres"
 
 #: The fake's token shape is ``fake-<channel>-<scopes>``; chan1 matches the
 #: seeded channel config, so the operation's channel check passes.
@@ -77,7 +79,7 @@ _CLEAN_TABLES = (
 )
 
 
-# --- database: create and migrate studio_publish_api -------------------------
+# --- database: create and migrate -------------------------
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -88,11 +90,7 @@ def _publish_api_database() -> Any:  # noqa: D103
 
     try:
         with psycopg.connect(ADMIN_DSN, autocommit=True, connect_timeout=5) as conn:
-            exists = conn.execute(
-                "SELECT 1 FROM pg_database WHERE datname = 'studio_publish_api'"
-            ).fetchone()
-            if exists is None:
-                conn.execute("CREATE DATABASE studio_publish_api")
+            conn.execute(f'CREATE DATABASE "{PG_NAME}"')
     except Exception as exc:  # noqa: BLE001 - report any connect failure as a skip
         pytest.skip(f"Postgres unavailable for publish API tests: {exc}")
     old = os.environ.get("STUDIO_DATABASE_URL")
@@ -107,6 +105,8 @@ def _publish_api_database() -> Any:  # noqa: D103
         else:
             os.environ["STUDIO_DATABASE_URL"] = old
     yield
+    with psycopg.connect(ADMIN_DSN, autocommit=True) as conn:
+        conn.execute(f'DROP DATABASE IF EXISTS "{PG_NAME}" WITH (FORCE)')
 
 
 @pytest.fixture(autouse=True)

@@ -95,7 +95,7 @@ def demo_scene_path() -> Path:
     override_path = os.environ.get("STUDIO_CREATIVE_DEMO_SCENE", "").strip()
     if override_path:
         return Path(override_path)
-    return repo_root() / "renderer" / "demos" / "bars-units" / "scene.ts"
+    return repo_root() / "renderer" / "demos" / "find-one-row" / "scene.ts"
 
 
 def renderer_spool() -> Path:

@@ -1,10 +1,12 @@
 """Shared test setup: database URL, migrations, per-test table cleaning, app fixtures."""
 
+import uuid
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import text
+from sqlalchemy import create_engine, make_url, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from studio.app import create_app
@@ -16,11 +18,25 @@ TABLES = "capture_event, capture_chunk, transcription_job, capture"
 
 
 @pytest.fixture(scope="session")
-def database_url() -> str:
-    # Use STUDIO_DATABASE_URL when set; otherwise fall back to the designated
-    # development test database (studio_capture) from Settings. This lets the
-    # bare `uv run pytest -q` work as well as an explicit override.
-    return Settings().database_url
+def database_url() -> Iterator[str]:
+    """A private database per test session on the server of STUDIO_DATABASE_URL.
+
+    Several sessions (and branches with different migrations) can then run side
+    by side. The development database itself is never touched.
+    """
+    base = make_url(Settings().database_url)
+    name = f"{base.database}_t{uuid.uuid4().hex[:8]}"
+    admin = create_engine(base.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f'CREATE DATABASE "{name}"'))
+        try:
+            yield base.set(database=name).render_as_string(hide_password=False)
+        finally:
+            with admin.connect() as conn:
+                conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+    finally:
+        admin.dispose()
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -30,7 +46,10 @@ def _apply_migrations(database_url: str) -> None:
 
     config = Config(str(BACKEND_DIR / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
-    command.upgrade(config, "head")
+    # The migration environment takes its address from the settings.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("STUDIO_DATABASE_URL", database_url)
+        command.upgrade(config, "head")
 
 
 @pytest.fixture(autouse=True)
