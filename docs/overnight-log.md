@@ -57,3 +57,7 @@ Decisions made while building without David present, and what was observed. Newe
   passed and the right words failed) and rejected "a KV cache". Fixed, with tests. The voice says "Engram" as "in-gram"; spelling it "En-gram" for the voice fixes it in most contexts, but the recogniser
   still often writes "n-gram". Captions start about 0.2 s late. Both are queued.
 - **Home and Review (Qwen4), not merged yet.** Desktop is close to the designs. Phone Home had no visible mic, phone headers overlapped, and the full browser suite failed on my rerun although the report said it passed. 14 fixes queued. Contract: added revision retry; captions are only in the video picture.
+- **Publisher repairs 1 and 2 done (Qwen4), not merged.** 7 of my 9 failing tests now pass; the 2 bulk edit ones are in part 3, running. Then Hydrogen tries to break it. I read the resume and lock code and passed on three suspicions.
+- **Research tools merged (Qwen4).** Private addresses stayed blocked in 17 of 17 tries. My review found the quote check accepted cut-off numbers ("60" from "60.4", "reads 4" from "4,096") and half words; fixed, and it
+  now flags a "not" just before a quote. Also fixed wrong Hugging Face links, weak search terms, arXiv rate limits and non-web ports. General web search uses DuckDuckGo Lite without a key: unofficial, it can stop working.
+  **For David:** a SearXNG address or a search API key would make research more dependable.
