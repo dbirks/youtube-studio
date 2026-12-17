@@ -1,0 +1,1 @@
+"""Durable voice capture subsystem."""

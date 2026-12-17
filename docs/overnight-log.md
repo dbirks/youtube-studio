@@ -17,3 +17,6 @@ Decisions made while building without David present, and what was observed. Newe
 - **Capture backend, first review:** 32 tests passed on rerun, but reading the code found audio-loss risks the tests missed (overlapping
   finalize, chunks arriving during joining, permanent gaps blocking a note, undeleted PCM). Sent back for fixes; not merged yet.
 - **Sending with gaps:** if chunks are permanently lost, David can still send the rest, after being told what is missing.
+- **Capture backend merged:** 44 tests pass, including SIGKILL recovery, five overlapping finalize calls and a chunk arriving during joining.
+  Not tested yet: real phone audio (iOS records MP4, not WebM), real ASR. Known small gaps: after `accept_gaps`, chunks lost from the very end are not
+  listed in `missing_seqs`; a recording segment that cannot be decoded is skipped without telling anyone.
