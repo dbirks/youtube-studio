@@ -14,9 +14,9 @@ from studio.capture.routes import router as capture_router
 from studio.capture.runner import FinalizeRunner
 from studio.capture.storage import ChunkStorage
 from studio.config import Settings
-from studio.core.jobs import OutboxJobLauncher
 from studio.core.routes import include_core_routes
 from studio.db import make_engine, make_session_factory
+from studio.director.intake import DirectorJobLauncher, DirectorWorker
 from studio.errors import ApiError
 
 #: Map of HTTP status -> error code for framework-raised exceptions.
@@ -41,9 +41,13 @@ def _error_envelope(code: str, message: str, **details: Any) -> dict[str, Any]:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await app.state.storage.cleanup_stale()
     await app.state.finalize_runner.start()
+    if app.state.director_worker is not None:
+        await app.state.director_worker.start()
     try:
         yield
     finally:
+        if app.state.director_worker is not None:
+            await app.state.director_worker.stop(destroy_dbos=True)
         await app.state.finalize_runner.stop()
         await app.state.engine.dispose()
 
@@ -55,7 +59,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = make_engine(settings.database_url)
     app.state.session_factory = make_session_factory(app.state.engine)
     app.state.storage = ChunkStorage(settings.media_dir)
-    app.state.job_launcher = OutboxJobLauncher()
+    app.state.job_launcher = DirectorJobLauncher()
+    app.state.director_worker = DirectorWorker(settings) if "worker" in settings.role_set else None
     app.state.finalize_runner = FinalizeRunner(
         app.state.engine,
         app.state.session_factory,

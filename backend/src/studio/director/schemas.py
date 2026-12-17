@@ -1,0 +1,129 @@
+"""Typed Pydantic contracts for director planning, triage, claims, and treatments."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class CleanTranscriptOut(BaseModel):
+    """Cleaned transcript and plain-language interpretation of a voice note."""
+
+    cleaned_text: str = Field(min_length=1)
+    interpretation: str = Field(min_length=1)
+
+
+class QuestionChoice(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    label: str = Field(min_length=1, max_length=120)
+
+
+class TriageQuestion(BaseModel):
+    prompt: str = Field(min_length=1, max_length=400)
+    choices: list[QuestionChoice] = Field(default_factory=list)
+    assumption_so_far: str = Field(min_length=1, max_length=400)
+
+
+class TriageItem(BaseModel):
+    kind: Literal["new_project", "addition", "answer", "revision_request", "remark"]
+    quote: str = Field(min_length=1)
+    title: str = ""
+    goal: str = ""
+    project_id: str | None = None
+    card_id: str | None = None
+    choice_id: str | None = None
+    revision_id: str | None = None
+    short: str = ""
+    unclear: bool = False
+    assumption: str = ""
+    question: TriageQuestion | None = None
+
+
+class TriagePlan(BaseModel):
+    items: list[TriageItem] = Field(min_length=1)
+    reply_text: str = Field(min_length=1)
+
+
+class PlanTask(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    goal: str = Field(min_length=1)
+    instructions: str = Field(min_length=1)
+    capabilities: list[str] = Field(default_factory=list)
+    needs_images: bool = False
+    model: str | None = None
+    expected_artifact: str = Field(min_length=1, max_length=200)
+
+
+class DirectorPlan(BaseModel):
+    tasks: list[PlanTask] = Field(min_length=1, max_length=8)
+    rationale: str = ""
+
+
+class RoundReview(BaseModel):
+    needs_more_research: bool = False
+    tasks: list[PlanTask] = Field(default_factory=list, max_length=8)
+    summary: str = ""
+
+
+class CalculationSpec(BaseModel):
+    expression: str = Field(min_length=1)
+    inputs: dict[str, float | int] = Field(default_factory=dict)
+    result: float
+    unit: str = ""
+
+
+class DisputedSource(BaseModel):
+    source_url: str = Field(min_length=1)
+    quote: str = Field(min_length=1)
+
+
+class ClaimProposal(BaseModel):
+    text: str = Field(min_length=1)
+    source_url: str | None = None
+    quote: str | None = None
+    calculation: CalculationSpec | None = None
+    disputed_by: DisputedSource | None = None
+
+
+class MentalObjectSpec(BaseModel):
+    summary: str = Field(min_length=1)
+    mechanism: str = Field(min_length=1)
+    picture: str = Field(min_length=1)
+    maps_to: list[str] = Field(min_length=1)
+    breaks_at: list[str] = Field(min_length=1)
+    viewer_can_predict: list[str] = Field(min_length=1)
+
+
+class TreatmentSpec(BaseModel):
+    title: str = Field(min_length=1, max_length=180)
+    mental_model: str = Field(min_length=1)
+    spatial_representation: str = Field(min_length=1)
+    what_moves_and_why: str = Field(min_length=1)
+    where_it_breaks: str = Field(min_length=1)
+    viewer_can_predict: str = Field(min_length=1)
+
+
+class ExploreBrief(BaseModel):
+    claims: list[ClaimProposal] = Field(min_length=1)
+    mental_object: MentalObjectSpec
+    treatments: list[TreatmentSpec] = Field(min_length=4, max_length=4)
+    summary_reply: str = Field(min_length=1)
+
+
+class DistinctnessJudgment(BaseModel):
+    all_distinct: bool
+    duplicate_pair: list[int] | None = None
+    reason: str = ""
+
+
+class TreatmentReplacement(BaseModel):
+    replace_index: int = Field(ge=0, le=3)
+    treatment: TreatmentSpec
+
+
+class CardAnswerResponse(BaseModel):
+    reply_text: str = Field(min_length=1)
+    corrected_assumption: str = Field(min_length=1)
+    follow_up_goal: str | None = None
+    needs_more_research: bool = False

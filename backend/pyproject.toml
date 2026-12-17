@@ -13,6 +13,8 @@ dependencies = [
     "numpy==2.5.5",
     "httpx==0.29.0",
     "pypdf==7.4.0",
+    "dbos==3.8.0",
+    "pydantic-ai-slim[openai]==2.82.0",
 ]
 
 [project.scripts]
