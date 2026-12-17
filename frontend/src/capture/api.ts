@@ -34,7 +34,7 @@ export interface ChunkHeaders {
   segment: number;
   startMs: number;
   durationMs: number;
-  speechMs: number;
+  speechMs: number | null;
 }
 
 export interface CaptureApi {
@@ -131,7 +131,7 @@ export function createCaptureApi(
           'X-Chunk-Segment': String(headers.segment),
           'X-Chunk-Start-Ms': String(headers.startMs),
           'X-Chunk-Duration-Ms': String(headers.durationMs),
-          'X-Chunk-Speech-Ms': String(headers.speechMs),
+          ...(headers.speechMs === null ? {} : { 'X-Chunk-Speech-Ms': String(headers.speechMs) }),
         },
         body,
       });

@@ -12,7 +12,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from studio.core import events
 from studio.core.jobs import JobLauncher
 from studio.core.media import resolve_artifact_path
-from studio.core.models import Artifact, Candidate, Claim, Project, Remark, Revision, Run, Source
+from studio.core.models import (
+    Artifact,
+    Candidate,
+    Claim,
+    GuidanceVersion,
+    JobOutbox,
+    Project,
+    Remark,
+    Revision,
+    Run,
+    Source,
+)
 from studio.core.services.serializers import claim_dict, remark_dict, revision_summary_dict
 from studio.errors import ApiError
 
@@ -233,6 +244,56 @@ async def retry_revision(
     return summary
 
 
+#: States in which a revision is still being made and can be stopped.
+STOPPABLE_REVISION_STATES = frozenset(
+    {"queued", "scripting", "voicing", "animating", "rendering", "checking"}
+)
+
+
+async def stop_revision(
+    session: AsyncSession, launcher: JobLauncher, revision_id: uuid.UUID
+) -> dict:
+    """Ask the worker to stop one revision being made; 202 with the record.
+
+    The API process does not run workflows, so this writes a ``stop_revision``
+    outbox job (the same way stopping a task does); the worker cancels the
+    durable workflow within seconds, keeps the finished work and marks the
+    revision failed with a plain reason. Pressing twice writes no second job
+    while one is still pending.
+    """
+    rev = (
+        await session.execute(select(Revision).where(Revision.id == revision_id).with_for_update())
+    ).scalar_one_or_none()
+    if rev is None:
+        raise ApiError(404, "not_found", "revision not found", revision_id=str(revision_id))
+    if rev.state not in STOPPABLE_REVISION_STATES:
+        reason = (
+            "this video is already finished"
+            if rev.state == "ready"
+            else "this video is not being made, so there is nothing to stop"
+        )
+        raise ApiError(
+            409,
+            "invalid_state",
+            f"cannot stop revision in state {rev.state!r}: {reason}",
+            state=rev.state,
+        )
+    pending_stop = (
+        await session.execute(
+            select(JobOutbox.id)
+            .where(
+                JobOutbox.job_type == "stop_revision",
+                JobOutbox.target_id == revision_id,
+                JobOutbox.state.in_(("pending", "dispatched")),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if pending_stop is None:
+        await launcher.stop_revision(session, revision_id)
+    return revision_summary_dict(rev)
+
+
 async def restore_revision(
     session: AsyncSession,
     revision_id: uuid.UUID,
@@ -341,6 +402,14 @@ async def combine_revisions(
     ).scalar_one()
     next_num = await _next_revision_number(session, cand.id)
 
+    # A combined revision is made now, so it records the guidance version that
+    # is current at combine time (restore keeps its source's version).
+    current_guidance_id = (
+        await session.execute(
+            select(GuidanceVersion.id).order_by(GuidanceVersion.version.desc()).limit(1)
+        )
+    ).scalar_one_or_none()
+
     new_rev = Revision(
         candidate_id=cand.id,
         project_id=project_id,
@@ -360,7 +429,7 @@ async def combine_revisions(
         scenes=list(vis.scenes or []),
         claim_ids=list(scr.claim_ids or []),
         voice=dict(scr.voice or {}),
-        guidance_version_id=scr.guidance_version_id,
+        guidance_version_id=current_guidance_id,
         script_text=scr.script_text,
     )
     session.add(new_rev)

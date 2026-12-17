@@ -77,7 +77,8 @@ class JobOutbox(Base):
     __table_args__ = (
         CheckConstraint(
             "job_type IN ('start_transcription', 'start_explore', 'start_produce', "
-            "'start_revise', 'stop_task', 'retry_task', 'card_answered', 'retry_revision')",
+            "'start_revise', 'stop_task', 'retry_task', 'card_answered', 'retry_revision', "
+            "'stop_revision')",
             name="ck_job_outbox_type",
         ),
         CheckConstraint(

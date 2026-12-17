@@ -153,6 +153,9 @@
   font-size: 13px;
   color: var(--muted);
 }
+.compare__working-stop {
+  align-self: flex-start;
+}
 
 /* Transport: shared scrubber + timecode + scene line */
 .compare__transport {
@@ -236,6 +239,9 @@
     align-self: center;
     min-height: 44px;
     padding: 0 20px;
+  }
+  .compare__working-stop {
+    min-height: 44px;
   }
   .compare__mental {
     text-align: center;

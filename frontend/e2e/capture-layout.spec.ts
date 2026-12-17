@@ -185,6 +185,15 @@ test('Send it anyway sends a very quiet recording (390x844)', async () => {
   const context = await launched.newContext({ viewport: PHONE_VIEWPORT });
   await context.grantPermissions(['microphone'], { origin: servers.origin });
   const page = await context.newPage();
+  // Chromium's automatic gain slowly turns the quiet clip up until the meter
+  // hears it, sooner or later depending on load: keep the level as recorded.
+  await page.addInitScript(() => {
+    const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = (constraints) => {
+      const audio = typeof constraints?.audio === 'object' ? constraints.audio : {};
+      return open({ ...constraints, audio: { ...audio, autoGainControl: false } });
+    };
+  });
   let originalClientId: string | null = null;
   let sentClientId: string | null = null;
   try {

@@ -125,6 +125,17 @@ async def retry_revision(
     return await revisions.retry_revision(session, launcher, revision_id)
 
 
+@router.post("/revisions/{revision_id}/stop", status_code=202, response_model=RevisionOut)
+async def stop_revision(
+    revision_id: uuid.UUID,
+    session: AsyncSession = Depends(get_session),
+    launcher: JobLauncher = Depends(get_launcher),
+):
+    """Stop a video being made; the worker cancels it and keeps the work."""
+    await revisions.stop_revision(session, launcher, revision_id)
+    return await revisions.get_revision(session, revision_id)
+
+
 @router.post("/projects/{project_id}/combine", status_code=202, response_model=RevisionSummaryOut)
 async def combine_revisions(
     project_id: uuid.UUID,

@@ -51,6 +51,7 @@ HANDLED_JOB_TYPES = (
     "start_produce",
     "start_revise",
     "retry_revision",
+    "stop_revision",
 )
 
 
@@ -282,7 +283,8 @@ class DirectorWorker:
                               'card_answered',
                               'start_produce',
                               'start_revise',
-                              'retry_revision'
+                              'retry_revision',
+                              'stop_revision'
                           )
                           AND (
                               job_type NOT IN (
@@ -296,6 +298,17 @@ class DirectorWorker:
                                   job_type = 'start_produce'
                                   AND payload ->> 'revision_id' IS NOT NULL
                                   AND payload ->> 'candidate_id' IS NOT NULL
+                              )
+                          )
+                          AND NOT (
+                              job_type IN (
+                                  'start_produce', 'start_revise', 'retry_revision'
+                              )
+                              AND EXISTS (
+                                  SELECT 1 FROM job_outbox s
+                                  WHERE s.job_type = 'stop_revision'
+                                    AND s.state IN ('pending', 'dispatched')
+                                    AND s.target_id = job_outbox.target_id
                               )
                           )
                         ORDER BY created_at ASC
@@ -380,6 +393,14 @@ class DirectorWorker:
             elif jtype == "stop_task":
                 with SetWorkflowID(f"stop-task-{target_id}-{uuid.UUID(outbox_id).hex[:8]}"):
                     run_q.enqueue(stop_task_workflow, str(target_id), outbox_id)
+            elif jtype == "stop_revision":
+                # The API process does not run workflows: the stop lands as a
+                # durable job here, and the worker cancels the production
+                # workflow (it survives a worker restart before the cancel).
+                with SetWorkflowID(f"stop-revision-{target_id}-{uuid.UUID(outbox_id).hex[:8]}"):
+                    run_q.enqueue(
+                        production_intake.stop_revision_workflow, str(target_id), outbox_id
+                    )
             elif jtype == "retry_task":
                 with SetWorkflowID(f"retry-task-{target_id}-{uuid.UUID(outbox_id).hex[:8]}"):
                     run_q.enqueue(retry_task_workflow, str(target_id), outbox_id)

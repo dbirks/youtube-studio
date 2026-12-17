@@ -77,6 +77,8 @@ JSON object. Idempotent by `(capture_id, client_seq)`. `at_ms` is recording time
 A capture becomes `no_speech` only if BOTH agree: client `speech_ms` totals 0, and server analysis of the decoded audio
 finds no speech-level input. If they disagree, or analysis fails, treat it as speech: filing a quiet note is better than
 losing it. `no_speech` never creates a transcription job.
+"Send it anyway" sends the chunks again without `X-Chunk-Speech-Ms` (unknown is not zero), so the owner's word is enough
+and speech recognition decides.
 
 ## Mutating requests
 

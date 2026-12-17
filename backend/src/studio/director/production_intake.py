@@ -611,6 +611,46 @@ async def run_research_handoff_loop(
 # --- stop -------------------------------------------------------------------
 
 
+def _cancel_pending_production_jobs(database_url: str, revision_id: str) -> int:
+    """Pull the pending produce/retry rows of one revision so they never start.
+
+    A stop that arrives while the video is still queued must keep a job that
+    has not started from ever starting; rows already dispatched are handled by
+    cancelling their durable workflow instead.
+    """
+    eng = get_sync_engine(database_url)
+    with eng.begin() as conn:
+        result = conn.execute(
+            text(
+                "UPDATE job_outbox SET state = 'failed' "
+                "WHERE state = 'pending' AND target_id = :rid "
+                "AND job_type IN ('start_produce', 'start_revise', 'retry_revision')"
+            ),
+            {"rid": uuid.UUID(revision_id)},
+        )
+        return int(result.rowcount or 0)
+
+
+@DBOS.workflow()
+async def stop_revision_workflow(revision_id_str: str, outbox_id_str: str | None = None) -> str:
+    """Worker-side stop: cancel the durable production workflow of one revision.
+
+    Durable like the other jobs, so a worker restart between the owner's
+    request and the cancel still settles the stop; pending start/retry rows of
+    the revision are pulled first so a queued video never starts.
+    """
+    from studio.director.db_ops import mark_outbox_state
+
+    database_url = str(get_runtime_settings().database_url)
+    stopped_pending = await asyncio.to_thread(
+        _cancel_pending_production_jobs, database_url, revision_id_str
+    )
+    result = await stop_production_revision(database_url, revision_id_str)
+    result["pending_jobs_cancelled"] = stopped_pending
+    await asyncio.to_thread(mark_outbox_state, database_url, outbox_id_str, "done")
+    return json.dumps(result)
+
+
 async def stop_production_revision(database_url: str, revision_id: str) -> dict[str, Any]:
     """Stop the running workflow of one revision within seconds.
 
@@ -648,6 +688,6 @@ async def stop_production_revision(database_url: str, revision_id: str) -> dict[
         database_url,
         uuid.UUID(revision_id),
         error="Stopped by owner",
-        detail="Stopped by owner; the finished parts are kept and the revision can be retried",
+        detail="Stopped. What was finished is kept; you can continue it.",
     )
     return {"revision_id": revision_id, "cancelled": cancelled, "settled": settled}

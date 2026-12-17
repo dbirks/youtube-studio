@@ -9,12 +9,14 @@
 
 import { type RefObject, type TouchEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
+import { useRevisionRetry, useRevisionStop } from '../../api/queries';
 import type { CaptureController, CaptureSnapshot } from '../../capture/controller';
 import { CaptureStateBanners } from '../../capture/states';
 import { formatClock } from '../capture/useCaptureController';
 import { formatTimecode, formatTimecodeRange, stripRenderFailedPrefix } from '../home/format';
 import { MissingVideo } from './MissingVideo';
 import { Scrubber } from './Scrubber';
+import { isStoppableRevision, isStoppedRevision, STOPPED_DETAIL } from './stop';
 import { usePlayheadClock } from './usePlayheadClock';
 import { PANEL_SECTIONS, type ReviewModel } from './useReview';
 
@@ -67,6 +69,16 @@ export function PhoneReview({
   useEffect(() => {
     setVideoErrored(false);
   }, [revision?.id]);
+  /* Stop for a video still being made; "Stopping…" until the server settles
+     the cancel, then the box turns into "Stopped" with "Continue". */
+  const stop = useRevisionStop();
+  const retry = useRevisionRetry();
+  const [stopRequested, setStopRequested] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision.id resets the stop press when another revision is shown
+  useEffect(() => {
+    setStopRequested(false);
+  }, [revision?.id]);
+  const stopping = stop.isPending || stopRequested;
   const lastTouchX = useRef<number | null>(null);
   const clockHandlers = useMemo(
     () => ({ onTimeChange, onPlayStateChange }),
@@ -171,11 +183,55 @@ export function PhoneReview({
         ) : (
           <div className="phone-review__video-box phone-review__video-box--static">
             {revision.state === 'failed' ? (
-              <span className="phone-review__static-fail">
-                <span className="phone-review__static-title">Render failed</span>
-                <span className="phone-review__static-reason">
-                  {stripRenderFailedPrefix(revision.error)}
+              isStoppedRevision(revision) ? (
+                <span className="phone-review__static-fail" data-testid="phone-revision-stopped">
+                  <span className="phone-review__static-title">Stopped</span>
+                  <span className="phone-review__static-reason">
+                    {revision.detail !== '' ? revision.detail : (revision.error ?? STOPPED_DETAIL)}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn--md btn--secondary phone-review__stop"
+                    data-testid="revision-continue"
+                    disabled={retry.isPending}
+                    onClick={() => retry.mutate(revision.id)}
+                  >
+                    {retry.isPending ? 'Retrying…' : 'Continue'}
+                  </button>
                 </span>
+              ) : (
+                <span className="phone-review__static-fail">
+                  <span className="phone-review__static-title">Render failed</span>
+                  <span className="phone-review__static-reason">
+                    {stripRenderFailedPrefix(revision.error)}
+                  </span>
+                </span>
+              )
+            ) : isStoppableRevision(revision) ? (
+              <span className="phone-review__static-fail">
+                <span className="mono">
+                  {revision.progress !== null
+                    ? `${Math.round(revision.progress * 100)}%`
+                    : revision.state === 'queued'
+                      ? 'queued'
+                      : revision.state}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn--md btn--secondary phone-review__stop"
+                  data-testid="revision-stop"
+                  disabled={stopping}
+                  onClick={() =>
+                    stop.mutate(revision.id, { onSuccess: () => setStopRequested(true) })
+                  }
+                >
+                  {stopping ? 'Stopping…' : 'Stop'}
+                </button>
+                {stop.isError ? (
+                  <span className="phone-review__static-reason">
+                    Stop could not be posted; press it again.
+                  </span>
+                ) : null}
               </span>
             ) : (
               <span className="mono">

@@ -74,6 +74,9 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
   const state = options.state ?? 'ready';
   const staleCardIds = new Set(options.staleCardIds ?? []);
   const retriedRevisionIds = new Set<string>();
+  /* Stopped revisions: the worker settled the cancel, so the record reports
+     the plain stop reason and the finished work is kept. */
+  const stoppedRevisionIds = new Set<string>();
   const videoBuffer = ensureSampleVideo();
   const posterBuffers = ensurePosters();
 
@@ -221,6 +224,25 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
       video_url: '/api/media/sample.webm',
       poster_url: '/api/media/poster-1.png',
       vtt_url: '/api/media/captions.vtt',
+    };
+  };
+
+  /* A stopped revision reports the plain reason the contract writes; the
+     finished work is kept and retry continues from it. */
+  const stoppedRevision = (revisionId: string): Revision => {
+    const base = data.revisionFor(revisionId) ?? data.revisionReady;
+    return {
+      ...base,
+      id: revisionId,
+      state: 'failed',
+      progress: null,
+      detail: 'Stopped. What was finished is kept; you can continue it.',
+      error: 'Stopped by owner',
+      duration_ms: null,
+      ready_at: null,
+      video_url: '',
+      poster_url: '',
+      vtt_url: '',
     };
   };
 
@@ -385,7 +407,30 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
       return;
     }
     if (/^\/api\/projects\/[^/]+$/.test(path)) {
-      await json(route, data.projectResponse(state));
+      // The list reports the same state as the revision itself.
+      const project = data.projectResponse(state);
+      await json(route, {
+        ...project,
+        candidates: project.candidates.map((candidate) => ({
+          ...candidate,
+          revisions: candidate.revisions.map((summary) => {
+            const now = retriedRevisionIds.has(summary.id)
+              ? retriedRevision(summary.id)
+              : stoppedRevisionIds.has(summary.id)
+                ? stoppedRevision(summary.id)
+                : null;
+            return now === null
+              ? summary
+              : {
+                  ...summary,
+                  state: now.state,
+                  progress: null,
+                  detail: now.detail,
+                  error: now.error,
+                };
+          }),
+        })),
+      });
       return;
     }
     if (path.startsWith('/api/revisions/')) {
@@ -484,6 +529,33 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
         );
         return;
       }
+      if (rest.endsWith('/stop')) {
+        // POST /api/revisions/{id}/stop (contract): 202 Revision; allowed
+        // while queued or in progress, 409 with a plain reason on ready or
+        // failed. The refetched record then reports the settled stop.
+        const current = data.revisionFor(revisionId);
+        if (current === null) {
+          await error(route, 'not_found', 'No such revision.', 404);
+          return;
+        }
+        if (current.state === 'ready' || current.state === 'failed') {
+          await error(
+            route,
+            'invalid_state',
+            current.state === 'ready'
+              ? "cannot stop revision in state 'ready': this video is already finished"
+              : "cannot stop revision in state 'failed': this video is not being made, so there is nothing to stop",
+            409,
+          );
+          return;
+        }
+        stoppedRevisionIds.add(revisionId);
+        // The real worker takes seconds to settle the cancel; a short delay
+        // keeps the "Stopping…" state observable in the tests.
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        await json(route, current, 202);
+        return;
+      }
       if (rest.endsWith('/retry')) {
         // POST /api/revisions/{id}/retry (contract): 202 RevisionSummary;
         // the client refetches the full record, which now reports ready.
@@ -493,7 +565,9 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
       }
       const revision = retriedRevisionIds.has(revisionId)
         ? retriedRevision(revisionId)
-        : data.revisionFor(revisionId);
+        : stoppedRevisionIds.has(revisionId)
+          ? stoppedRevision(revisionId)
+          : data.revisionFor(revisionId);
       if (revision === null) {
         await error(route, 'not_found', 'No such revision.', 404);
         return;

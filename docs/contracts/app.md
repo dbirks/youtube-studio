@@ -84,6 +84,7 @@ type Guidance = { current: GuidanceVersion|null; versions: GuidanceVersion[]; pr
 | `GET /api/revisions/{id}` | Revision |
 | `POST /api/revisions/{id}/restore` `{ as: "revision"\|"branch" }` | 201 RevisionSummary, a new revision sharing the same files |
 | `POST /api/revisions/{id}/retry` | 202 RevisionSummary; only for a `failed` revision, continues from its saved work |
+| `POST /api/revisions/{id}/stop` | 202 Revision; allowed while the revision is queued or in progress, 409 with a plain reason when it is ready or failed, and pressing twice writes no second job. The API writes a stop job for the worker (it does not run workflows); the worker cancels within 10 s: a queued video that has not started never starts, finished work is kept, and the revision becomes failed with the detail "Stopped. What was finished is kept; you can continue it."; retry continues from the saved steps |
 | `POST /api/projects/{id}/combine` `{ visuals_revision_id, script_revision_id, note? }` | 202 RevisionSummary |
 | `POST /api/projects/{id}/more` `{ note }` | 202 `{ run_id }` |
 | `POST /api/cards/{id}/actions` `{ intent, args }` | Card; the server checks the intent against the card's kind and state, else 409 `stale_card` |

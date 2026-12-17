@@ -22,12 +22,13 @@ import {
 } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../api/client';
-import { useProject, useRevision } from '../../api/queries';
+import { useProject, useRevision, useRevisionRetry, useRevisionStop } from '../../api/queries';
 import type { Candidate, Revision, RevisionSummary } from '../../api/types';
 import { CaptureStateBanners, isLiveState } from '../../capture/states';
 import { Button, Card, ProgressBar, SectionLabel } from '../../ui';
 import { formatClock, useCaptureController } from '../capture/useCaptureController';
 import { MissingVideo } from '../review/MissingVideo';
+import { isStoppableRevision, isStoppedRevision, STOPPED_DETAIL } from '../review/stop';
 import { useCombine } from './queries';
 import { useCompareSync } from './useCompareSync';
 import './compare.css';
@@ -207,6 +208,19 @@ export default function CompareScreen() {
   const combine = useCombine(projectId);
   const [combineResult, setCombineResult] = useState<RevisionSummary | null>(null);
   const [combineError, setCombineError] = useState<string | null>(null);
+  /* The combined revision is a video being made like any other: the working
+     row follows its live record and offers the same quiet Stop. */
+  const combinedQuery = useRevision(combineResult?.id ?? null);
+  const combinedStop = useRevisionStop();
+  const combinedRetry = useRevisionRetry();
+  const [combineStopRequested, setCombineStopRequested] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: combineResult.id resets the stop press for another revision
+  useEffect(() => {
+    setCombineStopRequested(false);
+  }, [combineResult?.id]);
+  const working: RevisionSummary | null =
+    combineResult === null ? null : (combinedQuery.data ?? combineResult);
+  const workingStopping = combinedStop.isPending || combineStopRequested;
   const [visualsId, setVisualsId] = useState<string | null>(null);
   const [scriptId, setScriptId] = useState<string | null>(null);
 
@@ -502,25 +516,60 @@ export default function CompareScreen() {
               </div>
             ) : null}
           </Card>
-          {combineResult !== null ? (
+          {working !== null ? (
             <Card className="compare__working" data-testid="compare-combine-working">
               <div className="compare__working-line">
                 <span className="compare__working-title">Combined revision</span>
                 <span className="compare__working-state">
-                  {combineResult.detail === '' ? combineResult.state : combineResult.detail}
-                  {combineResult.progress !== null
-                    ? ` · ${String(Math.round(combineResult.progress * 100))}%`
+                  {isStoppedRevision(working)
+                    ? 'Stopped'
+                    : working.detail === ''
+                      ? working.state
+                      : working.detail}
+                  {working.progress !== null
+                    ? ` · ${String(Math.round(working.progress * 100))}%`
                     : ''}
                 </span>
               </div>
               <ProgressBar
-                value={combineResult.progress === null ? 0 : combineResult.progress * 100}
+                value={working.progress === null ? 0 : working.progress * 100}
                 label="Combined revision progress"
-                indeterminate={combineResult.progress === null}
+                indeterminate={working.progress === null}
               />
-              <p className="compare__working-note">
-                The two originals are unchanged. This revision appears here when it is ready.
-              </p>
+              {isStoppedRevision(working) ? (
+                <p className="compare__working-note" data-testid="compare-combine-stopped">
+                  {working.detail !== '' ? working.detail : STOPPED_DETAIL}
+                </p>
+              ) : (
+                <p className="compare__working-note">
+                  The two originals are unchanged. This revision appears here when it is ready.
+                </p>
+              )}
+              {isStoppedRevision(working) ? (
+                <Button
+                  size="sm"
+                  data-testid="compare-combine-continue"
+                  disabled={combinedRetry.isPending}
+                  onClick={() => combinedRetry.mutate(working.id)}
+                >
+                  {combinedRetry.isPending ? 'Retrying…' : 'Continue'}
+                </Button>
+              ) : isStoppableRevision(working) ? (
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  className="compare__working-stop"
+                  data-testid="compare-combine-stop"
+                  disabled={workingStopping}
+                  onClick={() =>
+                    combinedStop.mutate(working.id, {
+                      onSuccess: () => setCombineStopRequested(true),
+                    })
+                  }
+                >
+                  {workingStopping ? 'Stopping…' : 'Stop'}
+                </Button>
+              ) : null}
             </Card>
           ) : null}
         </div>

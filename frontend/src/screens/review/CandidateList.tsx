@@ -4,10 +4,12 @@
  * reason and offer Retry.
  */
 
-import { useRevisionRetry } from '../../api/queries';
+import { useState } from 'react';
+import { useRevisionRetry, useRevisionStop } from '../../api/queries';
 import type { Candidate, RevisionSummary } from '../../api/types';
 import { Poster } from '../../ui';
 import { formatTimecode } from '../home/format';
+import { isStoppableRevision, isStoppedRevision } from './stop';
 
 export interface CandidateListProps {
   candidates: Candidate[];
@@ -26,6 +28,7 @@ function newestRevision(candidate: Candidate): RevisionSummary | null {
 
 function CandidateRetry({ revision }: { revision: RevisionSummary }) {
   const retry = useRevisionRetry();
+  const stopped = isStoppedRevision(revision);
   return (
     <button
       type="button"
@@ -33,7 +36,25 @@ function CandidateRetry({ revision }: { revision: RevisionSummary }) {
       disabled={retry.isPending}
       onClick={() => retry.mutate(revision.id)}
     >
-      {retry.isPending ? 'Retrying…' : 'Retry'}
+      {retry.isPending ? 'Retrying…' : stopped ? 'Continue' : 'Retry'}
+    </button>
+  );
+}
+
+/** Quiet stop for a candidate still being made (nothing is lost). */
+function CandidateStop({ revision }: { revision: RevisionSummary }) {
+  const stop = useRevisionStop();
+  const [requested, setRequested] = useState(false);
+  const stopping = stop.isPending || requested;
+  return (
+    <button
+      type="button"
+      className="candidate__retry"
+      data-testid="candidate-stop"
+      disabled={stopping}
+      onClick={() => stop.mutate(revision.id, { onSuccess: () => setRequested(true) })}
+    >
+      {stopping ? 'Stopping…' : 'Stop'}
     </button>
   );
 }
@@ -83,6 +104,7 @@ export function CandidateList({ candidates, selectedId, onSelect }: CandidateLis
         }
         const newest = newestRevision(candidate);
         const failed = newest?.state === 'failed';
+        const stopped = newest !== null && isStoppedRevision(newest);
         const percent =
           newest?.progress !== null && newest?.progress !== undefined
             ? Math.round(newest.progress * 100)
@@ -102,13 +124,15 @@ export function CandidateList({ candidates, selectedId, onSelect }: CandidateLis
               onClick={() => onSelect(candidate.id)}
             >
               <span
-                className={`candidate__thumb candidate__thumb--${failed ? 'failed' : 'rendering'} mono`}
+                className={`candidate__thumb candidate__thumb--${failed && !stopped ? 'failed' : 'rendering'} mono`}
               >
-                {failed ? '✕' : percent === null ? '…' : `${percent}%`}
+                {stopped ? '–' : failed ? '✕' : percent === null ? '…' : `${percent}%`}
               </span>
               <span className="candidate__copy">
                 <span className="candidate__name">{candidate.title}</span>
-                {failed ? (
+                {stopped ? (
+                  <span className="candidate__meta mono">Stopped</span>
+                ) : failed ? (
                   <span className="candidate__meta candidate__meta--failed">
                     {newest?.error ?? 'render failed'}
                   </span>
@@ -120,7 +144,11 @@ export function CandidateList({ candidates, selectedId, onSelect }: CandidateLis
                 )}
               </span>
             </button>
-            {failed && newest !== null ? <CandidateRetry revision={newest} /> : null}
+            {failed && newest !== null ? (
+              <CandidateRetry revision={newest} />
+            ) : newest !== null && isStoppableRevision(newest) ? (
+              <CandidateStop revision={newest} />
+            ) : null}
           </div>
         );
       })}

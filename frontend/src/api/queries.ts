@@ -153,6 +153,26 @@ export function useRevisionRetry() {
   });
 }
 
+/**
+ * Stop a video that is being made: POST /api/revisions/{id}/stop answers 202
+ * with the Revision and writes a durable job for the worker (the API process
+ * does not run workflows). The revision keeps its in-progress state until the
+ * cancel settles, then becomes failed with the plain "Stopped..." reason;
+ * revision.updated events refetch the record. Pressing twice writes no
+ * second job while one is still pending (server-side).
+ */
+export function useRevisionStop() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (revisionId: string) => apiPost<Revision>(`/revisions/${revisionId}/stop`),
+    onSuccess: (_revision, revisionId) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.revision(revisionId) });
+      void queryClient.invalidateQueries({ queryKey: ['project'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.home });
+    },
+  });
+}
+
 /** True when an error from a card action means the card moved on. */
 export function isStaleCardError(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'stale_card' && error.status === 409;

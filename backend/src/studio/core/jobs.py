@@ -46,6 +46,8 @@ class JobLauncher(Protocol):
 
     async def stop_task(self, session: AsyncSession, task_id: uuid.UUID) -> uuid.UUID: ...
 
+    async def stop_revision(self, session: AsyncSession, revision_id: uuid.UUID) -> uuid.UUID: ...
+
     async def retry_task(self, session: AsyncSession, task_id: uuid.UUID) -> uuid.UUID: ...
 
     async def card_answered(self, session: AsyncSession, card_id: uuid.UUID) -> uuid.UUID: ...
@@ -132,6 +134,11 @@ class OutboxJobLauncher:
 
     async def stop_task(self, session: AsyncSession, task_id: uuid.UUID) -> uuid.UUID:
         return await self._record(session, "stop_task", task_id, None, {"task_id": str(task_id)})
+
+    async def stop_revision(self, session: AsyncSession, revision_id: uuid.UUID) -> uuid.UUID:
+        return await self._record(
+            session, "stop_revision", revision_id, None, {"revision_id": str(revision_id)}
+        )
 
     async def retry_task(self, session: AsyncSession, task_id: uuid.UUID) -> uuid.UUID:
         return await self._record(session, "retry_task", task_id, None, {"task_id": str(task_id)})

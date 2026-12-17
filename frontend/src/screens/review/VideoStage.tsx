@@ -11,11 +11,12 @@
  */
 
 import { type JSX, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
-import { useRevisionRetry } from '../../api/queries';
+import { useRevisionRetry, useRevisionStop } from '../../api/queries';
 import type { Revision } from '../../api/types';
 import { formatTimecodeRange, stripRenderFailedPrefix } from '../home/format';
 import { MissingVideo } from './MissingVideo';
 import { Scrubber } from './Scrubber';
+import { isStoppableRevision, isStoppedRevision, STOPPED_DETAIL } from './stop';
 import { usePlayheadClock } from './usePlayheadClock';
 
 export interface VideoStageProps {
@@ -64,8 +65,17 @@ export function VideoStage({
   phone = false,
 }: VideoStageProps) {
   const retry = useRevisionRetry();
+  const stop = useRevisionStop();
   const state = revision.state;
   const failed = state === 'failed';
+  /* "Stopping…" from the press until the server settles the cancel (the
+     revision.updated event then swaps this placeholder for "Stopped"). */
+  const [stopRequested, setStopRequested] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision.id resets the stop press when another revision is shown
+  useEffect(() => {
+    setStopRequested(false);
+  }, [revision.id]);
+  const stopping = stop.isPending || stopRequested;
   const playable = state === 'ready';
   /* A ready revision can still have no video file (the file went missing,
      or the seed wrote the state directly): never an empty black player —
@@ -162,14 +172,23 @@ export function VideoStage({
       </div>
     );
   } else if (failed) {
+    const stopped = isStoppedRevision(revision);
     stage = (
       <div
-        className="video-stage__placeholder video-stage__placeholder--failed"
+        className={`video-stage__placeholder${
+          stopped ? ' video-stage__placeholder--stopped' : ' video-stage__placeholder--failed'
+        }`}
         data-testid="video-failed"
       >
-        <span className="video-stage__placeholder-title">Render failed</span>
+        <span className="video-stage__placeholder-title">
+          {stopped ? 'Stopped' : 'Render failed'}
+        </span>
         <span className="video-stage__placeholder-reason">
-          {stripRenderFailedPrefix(revision.error)}
+          {stopped
+            ? revision.detail !== ''
+              ? revision.detail
+              : (revision.error ?? STOPPED_DETAIL)
+            : stripRenderFailedPrefix(revision.error)}
         </span>
         <button
           type="button"
@@ -177,7 +196,7 @@ export function VideoStage({
           disabled={retry.isPending}
           onClick={() => retry.mutate(revision.id)}
         >
-          {retry.isPending ? 'Retrying…' : 'Retry'}
+          {retry.isPending ? 'Retrying…' : stopped ? 'Continue' : 'Retry'}
         </button>
         {retry.isError ? (
           <span className="video-stage__placeholder-reason">
@@ -195,6 +214,22 @@ export function VideoStage({
         {revision.detail === '' ? null : (
           <span className="video-stage__placeholder-reason">{revision.detail}</span>
         )}
+        {isStoppableRevision(revision) ? (
+          <button
+            type="button"
+            className="btn btn--sm btn--secondary video-stage__stop"
+            data-testid="revision-stop"
+            disabled={stopping}
+            onClick={() => stop.mutate(revision.id, { onSuccess: () => setStopRequested(true) })}
+          >
+            {stopping ? 'Stopping…' : 'Stop'}
+          </button>
+        ) : null}
+        {stop.isError ? (
+          <span className="video-stage__placeholder-reason">
+            Stop could not be posted; press it again.
+          </span>
+        ) : null}
       </div>
     );
   }

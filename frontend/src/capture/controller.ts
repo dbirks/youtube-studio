@@ -1349,6 +1349,9 @@ export class CaptureController {
         ...chunk,
         key: `${newClientId}:${chunk.seq}`,
         clientId: newClientId,
+        // The owner says there is something to hear: the level meter's zero
+        // must not let the server drop it; speech recognition decides.
+        speechMs: null,
       };
       try {
         await this.store.putChunk(copy);

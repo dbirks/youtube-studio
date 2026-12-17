@@ -25,6 +25,7 @@ from tests.director.test_production_intake_support import (
 )
 from tests.production_creative.helpers import (
     add_outbox,
+    close_worker,
     make_run,
     revision_row,
     seed_base,
@@ -172,4 +173,246 @@ async def test_stop_settles_in_10s_keeps_work_and_retry_finishes(
         raise AssertionError(f"{exc!r}\nworker log tail:\n{worker_log_tail(worker)}") from exc
     finally:
         kill_worker(worker)
+        stop_proc(renderer)
+
+
+# --- the stop through the real HTTP API and the real worker ------------------
+
+STOP_DETAIL = "Stopped. What was finished is kept; you can continue it."
+
+
+async def _wait_for_render_job(
+    database_url: str, spool: Path, revision_id: str, *, timeout_s: float = 120.0
+) -> None:
+    """Wait until the video is in the scene/render stage with a submitted job."""
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        row = await asyncio.to_thread(revision_row, database_url, revision_id)
+        if (
+            row is not None
+            and row["state"] in ("animating", "rendering")
+            and _spool_has_pending_job(spool)
+        ):
+            return
+        await asyncio.sleep(0.1)
+    raise TimeoutError("revision never reached a submitted render job")
+
+
+def _outbox_row(database_url: str, outbox_id: str) -> dict[str, str] | None:
+    import uuid
+
+    from sqlalchemy import text
+
+    from studio.director.db import get_sync_engine
+
+    eng = get_sync_engine(database_url)
+    with eng.connect() as conn:
+        row = (
+            conn.execute(
+                text("SELECT job_type, state FROM job_outbox WHERE id = :id"),
+                {"id": uuid.UUID(outbox_id)},
+            )
+            .mappings()
+            .first()
+        )
+    return dict(row) if row else None
+
+
+def _seed_produce(database_url: str, ids: dict[str, str]) -> str:
+    run_id = make_run(database_url, ids["project_id"], kind="produce", note="Produce it")
+    return add_outbox(
+        database_url,
+        job_type="start_produce",
+        target_id=ids["revision_id"],
+        run_id=run_id,
+        payload={
+            "project_id": ids["project_id"],
+            "candidate_id": ids["candidate_id"],
+            "revision_id": ids["revision_id"],
+        },
+    )
+
+
+async def test_stop_via_http_api_reaches_worker_and_retry_continues(
+    database_url: str,
+    dbos_schema: str,
+    tmp_path: Path,
+    api_base: str,
+) -> None:
+    """The full path: POST /api/revisions/{id}/stop writes a job, the real
+    worker cancels the running video within seconds, keeps the checkpoints and
+    marks it failed with the plain reason; retry continues from the saved work.
+    """
+    ids = seed_base(database_url)
+    _seed_produce(database_url, ids)
+    spool = tmp_path / "spool"
+    work_dir = tmp_path / "work"
+    model_log = tmp_path / "models.jsonl"
+    renderer = _start_slow_renderer(spool, 6000)
+    worker = spawn_real_worker(
+        database_url=database_url,
+        media_dir=tmp_path / "media",
+        work_dir=work_dir,
+        spool=spool,
+        dbos_schema=dbos_schema,
+        executor_id=new_executor_id("prodintake-stop-http"),
+        model_log=model_log,
+        log_path=tmp_path / "worker.log",
+    )
+    try:
+        await _wait_for_render_job(database_url, spool, ids["revision_id"])
+
+        started = time.monotonic()
+        async with httpx.AsyncClient(base_url=api_base, timeout=20) as client:
+            resp = await client.post(f"/api/revisions/{ids['revision_id']}/stop")
+            assert resp.status_code == 202, resp.text
+            assert resp.json()["state"] in ("animating", "rendering"), resp.text
+        row = await wait_state_async(
+            database_url, ids["revision_id"], {"failed", "ready"}, timeout_s=15
+        )
+        settle_s = time.monotonic() - started
+        assert row["state"] == "failed", row
+        assert row["error"] == "Stopped by owner", row["error"]
+        assert row["detail"] == STOP_DETAIL, row["detail"]
+        # The cancel settled within the 10 s budget plus dispatch and polling.
+        assert settle_s < 15.0, f"stop took {settle_s:.1f}s"
+
+        # Completed work is kept: the script checkpoint survived the stop.
+        checkpoints = work_dir / ids["revision_id"] / "checkpoints"
+        assert checkpoints.is_dir(), "work directory with checkpoints was lost"
+        assert any(checkpoints.glob("*.json")), list(checkpoints.iterdir())
+
+        # Retry through the HTTP API continues from the saved work.
+        async with httpx.AsyncClient(base_url=api_base, timeout=20) as client:
+            resp = await client.post(f"/api/revisions/{ids['revision_id']}/retry")
+            assert resp.status_code == 202, resp.text
+        await wait_requeued(database_url, ids["revision_id"])
+        ready = await wait_state_async(
+            database_url, ids["revision_id"], {"ready", "failed"}, timeout_s=150
+        )
+        assert ready["state"] == "ready", ready.get("error")
+        assert ready["render_sha256"]
+        # The script stage was not redone: the checkpoint was reused.
+        roles = [
+            json.loads(line)["role"] for line in model_log.read_text().splitlines() if line.strip()
+        ]
+        assert roles.count("creative_script") == 1, roles
+    except Exception as exc:
+        from tests.director.test_production_intake_support import worker_log_tail
+
+        raise AssertionError(f"{exc!r}\nworker log tail:\n{worker_log_tail(worker)}") from exc
+    finally:
+        kill_worker(worker)
+        stop_proc(renderer)
+
+
+async def test_queued_video_stopped_before_the_worker_starts_never_starts(
+    database_url: str,
+    dbos_schema: str,
+    tmp_path: Path,
+    api_base: str,
+) -> None:
+    """A stop that arrives while the video is still queued keeps the not-yet-
+    started job from ever starting, even across a worker that starts later."""
+    ids = seed_base(database_url)
+    start_outbox = _seed_produce(database_url, ids)
+    spool = tmp_path / "spool"
+    model_log = tmp_path / "models.jsonl"
+    renderer = _start_slow_renderer(spool, 6000)
+    try:
+        # The owner stops before any worker exists: the job is durable.
+        async with httpx.AsyncClient(base_url=api_base, timeout=20) as client:
+            resp = await client.post(f"/api/revisions/{ids['revision_id']}/stop")
+            assert resp.status_code == 202, resp.text
+
+        worker = spawn_real_worker(
+            database_url=database_url,
+            media_dir=tmp_path / "media",
+            work_dir=tmp_path / "work",
+            spool=spool,
+            dbos_schema=dbos_schema,
+            executor_id=new_executor_id("prodintake-stop-queued"),
+            model_log=model_log,
+            log_path=tmp_path / "worker.log",
+        )
+        try:
+            row = await wait_state_async(
+                database_url, ids["revision_id"], {"failed", "ready"}, timeout_s=60
+            )
+            assert row["state"] == "failed", row
+            assert row["error"] == "Stopped by owner", row["error"]
+            assert row["detail"] == STOP_DETAIL, row["detail"]
+            # The queued start job was pulled, never dispatched or started.
+            start_row = await asyncio.to_thread(_outbox_row, database_url, start_outbox)
+            assert start_row is not None and start_row["state"] == "failed", start_row
+            # No stage of the video ran: the model log stayed empty.
+            assert not model_log.exists() or not model_log.read_text().strip(), (
+                model_log.read_text()[:500] if model_log.exists() else ""
+            )
+        finally:
+            kill_worker(worker)
+    except Exception as exc:
+        from tests.director.test_production_intake_support import worker_log_tail
+
+        raise AssertionError(f"{exc!r}\nworker log tail:\n{worker_log_tail(worker)}") from exc
+    finally:
+        stop_proc(renderer)
+
+
+async def test_stop_survives_a_worker_restart_between_request_and_cancel(
+    database_url: str,
+    dbos_schema: str,
+    tmp_path: Path,
+    api_base: str,
+) -> None:
+    """Stop while the worker renders, kill the worker right away: the restarted
+    worker still settles the stop (the job is durable, the cancel survives)."""
+    ids = seed_base(database_url)
+    _seed_produce(database_url, ids)
+    spool = tmp_path / "spool"
+    work_dir = tmp_path / "work"
+    renderer = _start_slow_renderer(spool, 6000)
+    executor_id = new_executor_id("prodintake-stop-restart")
+    worker1 = spawn_real_worker(
+        database_url=database_url,
+        media_dir=tmp_path / "media",
+        work_dir=work_dir,
+        spool=spool,
+        dbos_schema=dbos_schema,
+        executor_id=executor_id,
+        log_path=tmp_path / "w1.log",
+    )
+    worker2 = None
+    try:
+        await _wait_for_render_job(database_url, spool, ids["revision_id"])
+        async with httpx.AsyncClient(base_url=api_base, timeout=20) as client:
+            resp = await client.post(f"/api/revisions/{ids['revision_id']}/stop")
+            assert resp.status_code == 202, resp.text
+        # Kill the worker right after the request: the cancel may not have run.
+        kill_worker(worker1)
+        worker2 = spawn_real_worker(
+            database_url=database_url,
+            media_dir=tmp_path / "media",
+            work_dir=work_dir,
+            spool=spool,
+            dbos_schema=dbos_schema,
+            executor_id=executor_id,
+            log_path=tmp_path / "w2.log",
+        )
+        row = await wait_state_async(
+            database_url, ids["revision_id"], {"failed", "ready"}, timeout_s=120
+        )
+        assert row["state"] == "failed", row
+        assert row["error"] == "Stopped by owner", row["error"]
+        assert row["detail"] == STOP_DETAIL, row["detail"]
+    except Exception as exc:
+        from tests.director.test_production_intake_support import worker_log_tail
+
+        raise AssertionError(
+            f"{exc!r}\nworker log tail:\n{worker_log_tail(worker2 or worker1)}"
+        ) from exc
+    finally:
+        close_worker(worker1)
+        if worker2 is not None:
+            close_worker(worker2)
         stop_proc(renderer)

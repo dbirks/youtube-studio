@@ -56,7 +56,8 @@ export interface ChunkRecord {
   startMs: number;
   durationMs: number;
   /** Speech ms the client level meter detected inside this chunk. */
-  speechMs: number;
+  /** Null: not known, the server must not conclude "no speech" from it. */
+  speechMs: number | null;
   blob: Blob;
   createdAt: string;
 }

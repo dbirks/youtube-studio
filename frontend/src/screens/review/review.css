@@ -774,3 +774,16 @@ body[data-screen="review"] .shell-panel {
   width: 56px;
   height: 56px;
 }
+
+/* Stop for a video being made (contract: POST /api/revisions/{id}/stop):
+   quiet on the stage and in the candidate list; a 44 px touch target on the
+   phone (handoff "Shape": buttons 40–44 px tall). */
+.video-stage__stop {
+  margin-top: 6px;
+}
+@media (max-width: 699px) {
+  .video-stage__stop,
+  .phone-review__stop {
+    min-height: 44px;
+  }
+}
