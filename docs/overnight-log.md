@@ -50,3 +50,6 @@ Decisions made while building without David present, and what was observed. Newe
 - **First-topic research merged (DeepSeek), agrees with Hydrogen's independent note.** I checked the hashing code, table sizes and main benchmark numbers at the source and
   corrected three mistakes. Qwen's config says "PLE" for a hashed n-gram table; Gemma's PLE is a different mechanism. The labs disagree on the benefit at equal size.
   A separate Qwen4 fact-check of every claim is queued.
+- **Publisher first version (Qwen4), NOT merged.** Its 82 tests pass, but my review reproduced nine failures against the fake server, including two runners uploading two videos,
+  uploading to a channel other than the approved one, and sending a file changed after the hash check. Tests for all nine are written; a fix is queued. No Google API was contacted.
+- **Topic fact-check merged (Qwen4):** 85 of 85 claims confirmed, 13 statements listed that need a caveat. I confirmed the Gemma and DeepSeek table figures at the source too.
