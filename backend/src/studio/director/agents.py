@@ -97,6 +97,23 @@ def _is_timeout_error(exc: BaseException) -> bool:
     return "timeout" in name or "timed out" in msg
 
 
+def _is_transient_model_error(exc: BaseException) -> bool:
+    """True when retrying the same call could plausibly succeed."""
+    name = type(exc).__name__.lower()
+    msg = str(exc).lower()
+    return (
+        "connection" in name
+        or "ratelimit" in name
+        or "429" in msg
+        or "at capacity" in name
+        or "token limit" in msg
+        or "context length" in msg
+        or "connection error" in msg
+        or "readerror" in name
+        or "remoteprotocolerror" in name
+    )
+
+
 async def log_and_record_model_failure(
     *,
     step_name: str,

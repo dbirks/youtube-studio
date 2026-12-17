@@ -27,6 +27,7 @@ from sqlalchemy import text
 from studio.director.agents import (
     ModelConnectionStalled,
     ModelRepairFailed,
+    _is_transient_model_error,
     extract_usage,
     log_and_record_model_failure,
     read_model_stream,
@@ -70,20 +71,6 @@ from studio.director.tools import ChildToolDeps, _excerpt_matching_lines, regist
 from studio.research import wrap_untrusted
 
 logger = logging.getLogger("studio.director.agents_explore")
-
-
-def _is_transient_model_error(exc: BaseException) -> bool:
-    name = type(exc).__name__.lower()
-    msg = str(exc).lower()
-    return (
-        "connection" in name
-        or "ratelimit" in name
-        or "429" in msg
-        or "at capacity" in msg
-        or "connection error" in msg
-        or "readerror" in name
-        or "remoteprotocolerror" in name
-    )
 
 
 async def _run_agent_timed_with_retry(

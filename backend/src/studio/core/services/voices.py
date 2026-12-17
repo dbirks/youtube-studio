@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import os
 import tempfile
 from pathlib import Path
@@ -32,6 +31,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from studio.config import Settings
+from studio.core.inference import dev_fallback_base_url as _dev_fallback_base_url
 from studio.core.models import Setting
 from studio.errors import ApiError
 from studio.voice import audio
@@ -137,21 +137,6 @@ _KOKORO_PREFIX_NOTES = {
     "bf_": "British English, female",
     "bm_": "British English, male",
 }
-
-#: Development fallback for the endpoint base URL, mirroring
-#: studio.director.config._dev_fallback_base_url (local file, never committed).
-_MODELS_JSON = Path.home() / ".pi" / "agent" / "models.json"
-
-
-def _dev_fallback_base_url() -> str | None:
-    if not _MODELS_JSON.is_file():
-        return None
-    try:
-        data = json.loads(_MODELS_JSON.read_text(encoding="utf-8"))
-        url = data.get("providers", {}).get("collective", {}).get("baseUrl")
-        return str(url).rstrip("/") if url else None
-    except (OSError, ValueError, AttributeError):
-        return None
 
 
 def _voice_name(model: str, voice: str) -> str:

@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from pydantic_ai import PromptedOutput
@@ -16,6 +14,7 @@ from pydantic_ai.providers.openai import OpenAIProvider
 from sqlalchemy import create_engine, text
 
 from studio.config import Settings
+from studio.core.inference import dev_fallback_base_url as _dev_fallback_base_url
 
 DEFAULT_DIRECTOR_MODEL = "deepseek-v4-1-flash"
 DEFAULT_IMAGE_MODEL = "deepseek-v4-1-flash"
@@ -67,19 +66,6 @@ class RuntimeModels:
 class RuntimeLimits:
     max_concurrent_tasks: int
     max_depth: int
-
-
-def _dev_fallback_base_url() -> str | None:
-    """Read local development endpoint config if STUDIO_INFERENCE_BASE_URL is unset."""
-    models_json = Path.home() / ".pi" / "agent" / "models.json"
-    if not models_json.is_file():
-        return None
-    try:
-        data = json.loads(models_json.read_text(encoding="utf-8"))
-        url = data.get("providers", {}).get("collective", {}).get("baseUrl")
-        return str(url).rstrip("/") if url else None
-    except (OSError, ValueError, AttributeError):
-        return None
 
 
 def load_runtime_config(

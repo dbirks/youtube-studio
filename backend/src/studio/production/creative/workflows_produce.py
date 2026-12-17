@@ -1,14 +1,21 @@
 # ruff: noqa: E501
 """Durable produce workflow: one revision from script to stored ready video.
 
-Stages: script, narrate, time, scene method (three different candidate scenes
-written at once from one example; compile errors sent back at most three times;
-one sheet per candidate with a frame at the middle of every spoken sentence and
-the sentence under it; a vision judge answers per sentence, picks the best and
-writes five changes; the writer makes them and the judge compares old and new
-sheets up to two rounds), one final render, checks, store. Every model/render
-step is a DBOS step with an idempotent checkpoint so SIGKILL restarts and
-retry_revision continue from saved work.
+Order: start, script write, narrate, timing, scene, save best scene, final
+render, final sanity, checks, store revision, pick first. A "combine" start
+reuses the other revision's script, narration and scene instead. Every
+model/render step is a DBOS step with an idempotent checkpoint, so SIGKILL
+restarts and retry_revision continue from saved work.
+
+The scene is built in one durable step, ``creative.scene.build``
+(``_build_scene_method``): four independent plan/critic/rewrite/code lines
+run at once, and two good lines end the method (at most 90 s more of grace);
+compile errors go back to their line at most ``SCENE_COMPILE_FIX_ATTEMPTS``
+times. Each candidate is compiled and preview-rendered into a contact sheet
+judged per sentence by a vision model; the best is picked, then at most one
+correction is made and judged against the old sheet (a worse correction is
+dropped, ``SCENE_EDIT_ROUNDS``). Style and layout findings become warnings
+on the revision, never a rejection (ADR 0019, ADR 0007).
 """
 
 from __future__ import annotations

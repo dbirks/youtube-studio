@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent, ModelRetry, RunContext, UnexpectedModelBehavior
 from pydantic_ai.models.openai import OpenAIChatModelSettings
 
+from studio.director.agents import _is_transient_model_error
 from studio.director.config import (
     MIN_TOKENS_PER_S,
     RuntimeModels,
@@ -267,22 +268,6 @@ def _settings(*, effort: str, temperature: float, max_tokens: int, timeout_s: fl
         openai_reasoning_effort=effort,  # type: ignore[typeddict-item]
         max_tokens=max_tokens,
         timeout=timeout_s,
-    )
-
-
-def _is_transient_model_error(exc: BaseException) -> bool:
-    name = type(exc).__name__.lower()
-    msg = str(exc).lower()
-    return (
-        "connection" in name
-        or "ratelimit" in name
-        or "429" in msg
-        or "at capacity" in name
-        or "token limit" in msg
-        or "context length" in msg
-        or "connection error" in msg
-        or "readerror" in name
-        or "remoteprotocolerror" in name
     )
 
 
