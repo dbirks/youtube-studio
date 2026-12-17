@@ -26,3 +26,8 @@ Decisions made while building without David present, and what was observed. Newe
   For the real videos: labels closer to what they name, and use the whole portrait frame.
 - **Model split (David):** use Qwen4 more, including for web research. DeepSeek keeps work that needs to see images.
 - **Worker limits (David):** 1 DeepSeek, up to 4 Qwen4, 1 AGY on Gemini 4 Hydrogen, six in total. This replaces the earlier limit of 3.
+- **Topic answer, first independent pass (Hydrogen), key facts rechecked by me in the published configs, code and paper:** there are two different
+  mechanisms. Gemma's PLE looks up one token and feeds every layer. DeepSeek's Engram hashes short runs of tokens and feeds one or two layers.
+  Qwen4 ships the Engram-style n-gram lookup but calls it `PLELayer`, which explains the mixed-up names. Rechecked: Qwen4-35B-A3B `ngram_size` 3, one layer
+  (2 of 40), about 41 GB table, 4,096 bytes read per token; DeepSeek-V4.1-Flash n-grams up to 4, layers 1 and 14 (from 0), 196.6B parameters; Gemma 4 E2B 256 per layer
+  x 35 layers. Benefit numbers are not rechecked yet; the fact-check covers them.
