@@ -416,6 +416,35 @@ export function hashOverlayState(
     h.f64(screen.x);
     h.f64(screen.y);
   }
+  h.f64(registry.cardScale);
+  for (const rec of registry.words) {
+    h.str(rec.id);
+    h.i32(rec.tiles.length);
+    for (const tile of rec.tiles) h.str(tile);
+    h.f64(rec.size);
+    h.str(rec.color);
+    h.str(rec.bg);
+    h.str(rec.border);
+    h.str(rec.font);
+    h.f64(rec.alpha);
+    h.boolean(rec.visible);
+    h.f64(rec.gap);
+    const styleIndices = [...rec.tileStyles.keys()].sort((a, b) => a - b);
+    h.i32(styleIndices.length);
+    for (const idx of styleIndices) {
+      const s = rec.tileStyles.get(idx);
+      h.i32(idx);
+      h.str(s?.bg ?? "");
+      h.str(s?.color ?? "");
+      h.str(s?.markBg ?? "");
+      h.str(s?.markColor ?? "");
+      h.f64(s?.alpha ?? 1);
+    }
+    const at = typeof rec.at === "function" ? rec.at() : rec.at;
+    const screen = project([at[0], at[1], at[2]]);
+    h.f64(screen.x);
+    h.f64(screen.y);
+  }
   return h.done();
 }
 

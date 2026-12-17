@@ -4,7 +4,7 @@ import { clamp01 } from "../shared/math.js";
 import type { ColorInput, Vec3 } from "../shared/types.js";
 import type { ArrowEntry, ArrowWorldSegment, KitContext } from "./context.js";
 import { boxAnchors, resolvePosition, setMaterialOpacity } from "./drawable.js";
-import type { ArrowHandle, ArrowOptions } from "./types.js";
+import type { Anchor, ArrowHandle, ArrowOptions } from "./types.js";
 
 interface Segment {
   mesh: THREE.Mesh;
@@ -32,7 +32,7 @@ function orientCylinder(
 
 export function buildArrow(
   ctx: KitContext,
-  points: Vec3[],
+  points: Anchor[],
   options: ArrowOptions = {},
   apiName = "k.arrow",
 ): ArrowHandleImpl {
@@ -53,39 +53,48 @@ export function buildArrow(
   const cylGeo = density.trackGeometry(new THREE.CylinderGeometry(1, 1, 1, 12, 1, false));
   const coneGeo = density.trackGeometry(new THREE.ConeGeometry(1, 1, 14, 1, false));
   const segments: Segment[] = [];
-  const vecs = points.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
-  if (vecs.length < 2)
+  const rawPoints: Anchor[] = points.map((p) => (typeof p === "function" ? p : [...p]));
+  const hasDynamic = rawPoints.some((p) => typeof p === "function");
+  if (rawPoints.length < 2)
     throw new Error(
       apiName === "k.arrow"
         ? "k.arrow: at least two points are required; write: k.arrow([0, 0, 0], [1, 1, 1])"
         : "k.connector: at least two points are required; write: k.connector([[0, 0, 0], [1, 1, 0], [2, 1, 1]])",
     );
+  const resolveVecs = (): THREE.Vector3[] =>
+    rawPoints.map((p) => {
+      const v = typeof p === "function" ? p() : p;
+      return new THREE.Vector3(v[0], v[1], v[2]);
+    });
+  const vecs = resolveVecs();
   let cum = 0;
   for (let i = 0; i < vecs.length - 1; i++) {
     const from = vecs[i];
     const to = vecs[i + 1];
     const length = from.distanceTo(to);
-    if (length < 1e-6) continue;
+    if (!hasDynamic && length < 1e-6) continue;
     const mesh = new THREE.Mesh(cylGeo, baseMat);
     mesh.frustumCulled = false;
     const seg: Segment = { mesh, start: from, end: to, length, startCum: cum, material: baseMat };
-    orientCylinder(mesh, from, to, length);
-    mesh.scale.set(radius, length, radius);
+    if (length >= 1e-6) {
+      orientCylinder(mesh, from, to, length);
+      mesh.scale.set(radius, length, radius);
+    } else {
+      mesh.visible = false;
+    }
     group.add(mesh);
     segments.push(seg);
     cum += length;
   }
-  const totalLength =
+  let totalLength =
     segments.length > 0
       ? segments[segments.length - 1].startCum + segments[segments.length - 1].length
       : 0;
   const hasHead = options.head ?? true;
   let head: THREE.Mesh | null = null;
   let headLengthActual = headLength;
-  let headLengthReserved = 0;
   if (hasHead && segments.length > 0) {
-    headLengthReserved = Math.min(headLength, totalLength * 0.35);
-    headLengthActual = headLengthReserved;
+    headLengthActual = Math.min(headLength, totalLength * 0.35);
     head = new THREE.Mesh(coneGeo, headMat);
     head.frustumCulled = false;
     group.add(head);
@@ -104,6 +113,10 @@ export function buildArrow(
     let lastVisibleEnd: THREE.Vector3 | null = null;
     let lastDir: THREE.Vector3 | null = null;
     for (const seg of segments) {
+      if (seg.length < 1e-6) {
+        seg.mesh.visible = false;
+        continue;
+      }
       const segEnd = seg.startCum + seg.length;
       const visibleLen = Math.max(0, Math.min(limit, segEnd) - seg.startCum);
       if (visibleLen <= 1e-6) {
@@ -120,13 +133,13 @@ export function buildArrow(
     }
     if (head) {
       const showHead =
-        lastVisibleEnd !== null && lastDir !== null && progress * totalLength >= totalLength - 1e-6;
+        lastVisibleEnd !== null &&
+        lastDir !== null &&
+        totalLength >= 1e-6 &&
+        progress * totalLength >= totalLength - 1e-6;
       head.visible = showHead;
       if (showHead && lastVisibleEnd && lastDir) {
-        const shortenedEnd = lastVisibleEnd.clone().addScaledVector(lastDir, -headLengthActual);
-        // The line reaches the cone base, then the cone points to the endpoint.
         const end = lastVisibleEnd.clone();
-        const baseEnd = end.clone().addScaledVector(lastDir, -headLengthActual);
         if (segments.length > 0) {
           const lastSeg = segments[segments.length - 1];
           const lastSegVisible =
@@ -140,12 +153,27 @@ export function buildArrow(
           }
         }
         placeHeadAt(end, lastDir);
-        void baseEnd;
-        void shortenedEnd;
       }
     }
   }
   applyProgress();
+
+  function syncDynamic(): void {
+    if (!hasDynamic) return;
+    const nextVecs = resolveVecs();
+    let nextCum = 0;
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      seg.start = nextVecs[i];
+      seg.end = nextVecs[i + 1];
+      seg.length = seg.start.distanceTo(seg.end);
+      seg.startCum = nextCum;
+      nextCum += seg.length;
+    }
+    totalLength = nextCum;
+    headLengthActual = Math.min(headLength, totalLength * 0.35);
+    applyProgress();
+  }
 
   function worldSegments(): ArrowWorldSegment[] {
     if (!group.visible) return [];
@@ -164,15 +192,17 @@ export function buildArrow(
     }
     if (head?.visible && segments.length > 0) {
       const last = segments[segments.length - 1];
-      const lastVisibleEnd = last.end;
-      const dir = last.end.clone().sub(last.start).normalize();
-      const base = lastVisibleEnd.clone().addScaledVector(dir, -headLengthActual);
-      // Approximate the cone head as a thicker segment ending at the tip.
-      out.push({
-        from: [base.x, base.y, base.z],
-        to: [lastVisibleEnd.x, lastVisibleEnd.y, lastVisibleEnd.z],
-        radius: headRadius,
-      });
+      if (last.length >= 1e-6) {
+        const lastVisibleEnd = last.end;
+        const dir = last.end.clone().sub(last.start).normalize();
+        const base = lastVisibleEnd.clone().addScaledVector(dir, -headLengthActual);
+        // Approximate the cone head as a thicker segment ending at the tip.
+        out.push({
+          from: [base.x, base.y, base.z],
+          to: [lastVisibleEnd.x, lastVisibleEnd.y, lastVisibleEnd.z],
+          radius: headRadius,
+        });
+      }
     }
     return out;
   }
@@ -222,6 +252,7 @@ export function buildArrow(
     id,
     object: group,
     worldSegments,
+    sync: hasDynamic ? syncDynamic : undefined,
   };
   ctx.arrowEntries.push(entry);
   return handle;

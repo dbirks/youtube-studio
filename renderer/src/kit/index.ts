@@ -53,4 +53,8 @@ export type {
   TableOptions,
   TextHandle,
   TextOptions,
+  WordsHandle,
+  WordsMarkOptions,
+  WordsOptions,
+  WordTileHandle,
 } from "./types.js";

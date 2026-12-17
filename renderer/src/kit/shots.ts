@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { clamp, easeInOutCubic } from "../shared/math.js";
 import type { Vec3 } from "../shared/types.js";
 import { boundsOf } from "./camera.js";
-import type { CardHandle, FitTarget, ShotOptions, ShotTarget } from "./types.js";
+import type { CardHandle, FitTarget, ShotOptions, ShotTarget, WordsHandle } from "./types.js";
 
 const AZIMUTH = Math.PI / 4;
 const ELEVATION = (35.264 * Math.PI) / 180;
@@ -41,9 +41,15 @@ interface Extent {
 }
 export interface CardSize {
   visible: boolean;
+  /** Set while a shot is measured: how far it has faded in. */
+  alpha: number;
   at: Vec3;
   halfW: number;
   halfH: number;
+}
+
+interface MeasuredCard extends CardSize {
+  target: ShotTarget;
 }
 
 export interface LabelHint {
@@ -78,21 +84,25 @@ export function createShots(
   height: number,
   durationMs: number,
   seek: (tMs: number) => void,
-  cardSize: (card: CardHandle) => CardSize | null,
+  cardSize: (card: CardHandle | WordsHandle) => CardSize | null,
   labelHintsFor?: (targets: FitTarget[]) => LabelHint[],
 ): ShotDirector {
   if (shots.length === 0)
     throw new Error("k.shots needs at least one shot: k.shots([{ at: 0, show: [box] }])");
   const order = [...shots].sort((a, b) => a.at - b.at);
 
-  function measure(shot: ShotOptions): { things: Extent; cards: CardSize[]; labels: LabelHint[] } {
+  function measure(shot: ShotOptions): {
+    things: Extent;
+    cards: MeasuredCard[];
+    labels: LabelHint[];
+  } {
     const things: Extent = { ...EMPTY };
-    const cards: CardSize[] = [];
+    const cards: MeasuredCard[] = [];
     const geometry: FitTarget[] = [];
     const list = (Array.isArray(shot.show) ? shot.show : [shot.show]) as ShotTarget[];
     for (const target of list) {
-      const card = cardSize(target as CardHandle);
-      if (card) cards.push(card);
+      const card = cardSize(target as CardHandle | WordsHandle);
+      if (card) cards.push({ ...card, target });
       else geometry.push(target as FitTarget);
     }
     const p = new THREE.Vector3();
@@ -195,7 +205,7 @@ export function createShots(
       const until = Math.max(from, order[i + 1]?.at ?? durationMs);
       const all = {
         things: { ...EMPTY },
-        cards: [] as CardSize[],
+        cards: [] as MeasuredCard[],
         labels: [] as LabelHint[],
       };
       for (let s = 0; s < SAMPLES; s++) {
@@ -209,7 +219,14 @@ export function createShots(
         all.labels.push(...m.labels);
       }
       // A card that is not there (yet) needs no room, unless it is all there is to show.
-      const seen = all.cards.filter((card) => card.visible);
+      // Words that fly in from outside while they fade in are framed where they arrive: the way
+      // there would make the whole video small.
+      const full = new Map<unknown, number>();
+      for (const card of all.cards)
+        full.set(card.target, Math.max(full.get(card.target) ?? 0, card.visible ? card.alpha : 0));
+      const seen = all.cards.filter(
+        (card) => card.visible && card.alpha >= 0.95 * (full.get(card.target) ?? 0),
+      );
       if (seen.length > 0 || Number.isFinite(all.things.u1)) all.cards = seen;
       return all;
     });

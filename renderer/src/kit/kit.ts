@@ -21,6 +21,7 @@ import { buildCells } from "./instanced-cells.js";
 import { type OverlayItem, OverlayRegistry } from "./overlay.js";
 import { drawOverlay } from "./overlay-draw.js";
 import type { ArrowObstacle, GeometryBlock } from "./overlay-labels.js";
+import { estimateWordsSize, syncWordsLayout } from "./overlay-words.js";
 import { convexHull, type Point2 } from "./polygon.js";
 import { createResources, type Resources } from "./resources.js";
 import { buildBars, buildRows, buildTable } from "./shapes.js";
@@ -32,6 +33,7 @@ import {
   type ShotPlan,
 } from "./shots.js";
 import type {
+  Anchor,
   ArrowHandle,
   ArrowOptions,
   BarsHandle,
@@ -61,6 +63,8 @@ import type {
   TableOptions,
   TextHandle,
   TextOptions,
+  WordsHandle,
+  WordsOptions,
 } from "./types.js";
 
 export interface KitRuntime {
@@ -135,6 +139,9 @@ function makeContext(options: SceneKitOptions): KitContext {
   return ctx;
 }
 
+/** Pixels to each side that the camera keeps free for a line of words. */
+const WORDS_ROOM = 160;
+
 export function createKit(options: SceneKitOptions): CreatedKit {
   const ctx = makeContext(options);
   const scene = ctx.scene;
@@ -150,6 +157,26 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       x: ((v.x + 1) / 2) * options.width,
       y: ((1 - v.y) / 2) * options.height,
     };
+  }
+
+  function unprojectPoint(sx: number, sy: number, baseWorld: Vec3): Vec3 {
+    camera.updateMatrixWorld(true);
+    const v = new THREE.Vector3(baseWorld[0], baseWorld[1], baseWorld[2]).project(camera);
+    const ndcX = (sx / options.width) * 2 - 1;
+    const ndcY = 1 - (sy / options.height) * 2;
+    const out = new THREE.Vector3(ndcX, ndcY, v.z).unproject(camera);
+    return [out.x, out.y, out.z];
+  }
+
+  let scratchCtx: CanvasRenderingContext2D | null = null;
+  function getMeasureCtx(): CanvasRenderingContext2D | null {
+    if (scratchCtx) return scratchCtx;
+    if (typeof document === "undefined") return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    scratchCtx = canvas.getContext("2d");
+    return scratchCtx;
   }
 
   function entryVisible(entry: GeometryEntry): boolean {
@@ -345,16 +372,30 @@ export function createKit(options: SceneKitOptions): CreatedKit {
   };
 
   // Glyphs of IBM Plex Sans 600 are about 0.58 em wide; the plate adds 1 em around them.
-  function cardSize(card: CardHandle): CardSize | null {
-    const record = ctx.overlay.cardRecord(card);
-    if (!record) return null;
-    const lines = (record.text || "0000000000").split("\n");
-    const longest = Math.max(...lines.map((line) => line.length));
+  function cardSize(target: CardHandle | WordsHandle): CardSize | null {
+    const record = ctx.overlay.cardRecord(target);
+    if (record) {
+      const lines = (record.text || "0000000000").split("\n");
+      const longest = Math.max(...lines.map((line) => line.length));
+      return {
+        visible: record.visible && record.alpha > 0.05 && record.text.length > 0,
+        alpha: record.alpha,
+        at: typeof record.at === "function" ? record.at() : record.at,
+        halfW: (record.size * (longest * 0.58 + 1)) / 2,
+        halfH: (record.size * (lines.length * 1.22 + 0.5)) / 2,
+      };
+    }
+    const wrec = ctx.overlay.wordsRecord(target);
+    if (!wrec) return null;
+    const { halfW, halfH } = estimateWordsSize(wrec);
     return {
-      visible: record.visible && record.alpha > 0.05 && record.text.length > 0,
-      at: typeof record.at === "function" ? record.at() : record.at,
-      halfW: (record.size * (longest * 0.58 + 1)) / 2,
-      halfH: (record.size * (lines.length * 1.22 + 0.5)) / 2,
+      visible: wrec.visible && wrec.alpha > 0.05 && wrec.tiles.length > 0,
+      alpha: wrec.alpha,
+      at: typeof wrec.at === "function" ? wrec.at() : wrec.at,
+      // A long line is kept inside the picture by the overlay, wherever its point is. Room for its
+      // whole width around that point would push the camera far away from everything else.
+      halfW: Math.min(halfW, WORDS_ROOM),
+      halfH,
     };
   }
 
@@ -459,10 +500,10 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     dottedGround(groundOptions?: GroundOptions): GroundHandle {
       return buildGround(ctx, groundOptions);
     },
-    arrow(from: Vec3, to: Vec3, arrowOptions?: ArrowOptions): ArrowHandle {
+    arrow(from: Anchor, to: Anchor, arrowOptions?: ArrowOptions): ArrowHandle {
       return buildArrow(ctx, [from, to], arrowOptions);
     },
-    connector(points: Vec3[], arrowOptions?: ArrowOptions): ArrowHandle {
+    connector(points: Anchor[], arrowOptions?: ArrowOptions): ArrowHandle {
       return buildArrow(ctx, points, arrowOptions, "k.connector");
     },
     label(labelOptions: LabelOptions): LabelHandle {
@@ -470,6 +511,9 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     },
     card(cardOptions: CardOptions): CardHandle {
       return ctx.overlay.addCard(cardOptions);
+    },
+    words(wordsOptions: WordsOptions): WordsHandle {
+      return ctx.overlay.addWords(wordsOptions);
     },
     text(textOptions: TextOptions): TextHandle {
       return ctx.overlay.addText(textOptions);
@@ -555,6 +599,12 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     beginFrame(tMs: number): OverlayItem[] | null {
       play(tMs);
       applyCamera();
+      const mctx = getMeasureCtx();
+      if (mctx && ctx.overlay.words.length > 0) {
+        camera.updateMatrixWorld(true);
+        syncWordsLayout(mctx, ctx.overlay, projectPoint, unprojectPoint, ctx.palette);
+      }
+      for (const entry of ctx.arrowEntries) entry.sync?.();
       return null;
     },
     applyCamera,
@@ -597,6 +647,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
         projectPoint,
         ctx.palette,
         ownerIds,
+        unprojectPoint,
       );
       return { items: result.items, geometryBlocks: blocks, arrowObstacles: arrows };
     },

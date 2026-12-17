@@ -17,7 +17,7 @@ export interface LayoutProblem {
 
 export interface ReportTextItem {
   id: string;
-  kind: "label" | "text" | "code" | "card" | "caption";
+  kind: "label" | "text" | "code" | "card" | "words" | "caption";
   text: string;
   bounds: Rect;
   fontSize: number;
@@ -26,6 +26,7 @@ export interface ReportTextItem {
   bgColor?: string;
   contrast?: number;
   anchor?: { x: number; y: number };
+  groupId?: string;
 }
 
 export interface LayoutFrameReport {
@@ -109,6 +110,7 @@ export function analyzeFrame(input: AnalyzeInput): LayoutFrameReport {
       bgColor: it.bgColor,
       contrast: 0,
       anchor: it.anchor,
+      groupId: it.groupId,
     });
   }
   for (const cap of captions) {

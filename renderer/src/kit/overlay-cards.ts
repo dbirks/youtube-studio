@@ -8,9 +8,16 @@ import type { Block, ProjectFn } from "./overlay-labels.js";
 import { fontString, measureBlock, readableOn } from "./overlay-panels.js";
 
 /** Where words may stand: inside the safe area and above the captions. */
-const CARD_AREA = { x1: 94, y1: 124, x2: 986, y2: 1290 };
-const CARD_GAP = 10;
-const ROW_GAP = 12;
+export const CARD_AREA = { x1: 94, y1: 124, x2: 986, y2: 1290 };
+export const CARD_GAP = 10;
+export const ROW_GAP = 12;
+
+export interface LayoutGroup {
+  order: number;
+  bounds(): Rect;
+  obstacleRects(): Rect[];
+  shiftY(dy: number): void;
+}
 
 interface MeasuredCard {
   index: number;
@@ -30,7 +37,7 @@ interface MeasuredCard {
   inFrame: boolean;
 }
 
-interface PlacedCard {
+export interface PlacedCard {
   card: MeasuredCard;
   x: number; // centre x
   y: number; // centre y
@@ -168,29 +175,70 @@ function groupBounds(items: PlacedCard[]): Rect {
   };
 }
 
-function separateCardGroups(groups: PlacedCard[][]): PlacedCard[] {
+function groupsOverlap(groups: LayoutGroup[]): boolean {
+  for (let i = 0; i < groups.length; i++) {
+    const raList = groups[i].obstacleRects();
+    for (let j = i + 1; j < groups.length; j++) {
+      const rbList = groups[j].obstacleRects();
+      for (const ra of raList) {
+        for (const rb of rbList) {
+          if (
+            Math.min(ra.x2, rb.x2) - Math.max(ra.x1, rb.x1) > 2 &&
+            Math.min(ra.y2, rb.y2) - Math.max(ra.y1, rb.y1) > 2
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/** Last resort when moving groups apart one by one was not enough: one group below the other, in order. */
+function stackLayoutGroups(groups: LayoutGroup[]): void {
   const ordered = [...groups].sort((a, b) => {
-    const ba = groupBounds(a);
-    const bb = groupBounds(b);
-    return (ba.y1 + ba.y2) / 2 - (bb.y1 + bb.y2) / 2 || a[0].card.index - b[0].card.index;
+    const ba = a.bounds();
+    const bb = b.bounds();
+    return ba.y1 + ba.y2 - bb.y1 - bb.y2 || a.order - b.order;
   });
-  const placedGroups: PlacedCard[][] = [];
+  let bottom = Number.NEGATIVE_INFINITY;
+  for (const group of ordered) {
+    const bounds = group.bounds();
+    const dy = Math.max(0, bottom + 8 - bounds.y1);
+    if (Math.abs(dy) > 0) group.shiftY(dy);
+    bottom = bounds.y2 + dy;
+  }
+  if (ordered.length === 0) return;
+  let allY1 = Number.POSITIVE_INFINITY;
+  let allY2 = Number.NEGATIVE_INFINITY;
+  for (const g of ordered) {
+    const b = g.bounds();
+    allY1 = Math.min(allY1, b.y1);
+    allY2 = Math.max(allY2, b.y2);
+  }
+  const up = Math.min(Math.max(0, allY2 - CARD_AREA.y2), Math.max(0, allY1 - CARD_AREA.y1));
+  if (up > 0) for (const g of ordered) g.shiftY(-up);
+}
+
+export function separateLayoutGroups<T extends LayoutGroup>(groups: T[]): T[] {
+  const ordered = [...groups].sort((a, b) => {
+    const ba = a.bounds();
+    const bb = b.bounds();
+    return (ba.y1 + ba.y2) / 2 - (bb.y1 + bb.y2) / 2 || a.order - b.order;
+  });
+  const placedGroups: T[] = [];
   for (const group of ordered) {
     for (let round = 0; round < 6; round++) {
       let moved = false;
       for (const other of placedGroups) {
-        const gb = groupBounds(group);
-        const ob = groupBounds(other);
+        const gb = group.bounds();
+        const ob = other.bounds();
         let maxShift = 0;
-        for (const a of group) {
-          for (const b of other) {
-            const ox =
-              Math.min(a.x + a.card.w / 2, b.x + b.card.w / 2) -
-              Math.max(a.x - a.card.w / 2, b.x - b.card.w / 2);
-            const oy =
-              Math.min(a.y + a.card.h / 2, b.y + b.card.h / 2) -
-              Math.max(a.y - a.card.h / 2, b.y - b.card.h / 2) +
-              8;
+        for (const ra of group.obstacleRects()) {
+          for (const rb of other.obstacleRects()) {
+            const ox = Math.min(ra.x2, rb.x2) - Math.max(ra.x1, rb.x1);
+            const oy = Math.min(ra.y2, rb.y2) - Math.max(ra.y1, rb.y1) + 8;
             if (ox > 0 && oy > 8) maxShift = Math.max(maxShift, oy);
           }
         }
@@ -208,7 +256,7 @@ function separateCardGroups(groups: PlacedCard[][]): PlacedCard[] {
         const maxDy = CARD_AREA.y2 - gb.y2;
         dy = minDy <= maxDy ? clamp(dy, minDy, maxDy) : (minDy + maxDy) / 2;
         if (Math.abs(dy) > 0.1) {
-          for (const p of group) p.y += dy;
+          group.shiftY(dy);
           moved = true;
         }
       }
@@ -216,48 +264,22 @@ function separateCardGroups(groups: PlacedCard[][]): PlacedCard[] {
     }
     placedGroups.push(group);
   }
-  if (overlapping(placedGroups.flat())) stackRows(placedGroups);
-  return placedGroups.flat();
+  if (groupsOverlap(placedGroups)) stackLayoutGroups(placedGroups);
+  return placedGroups;
 }
 
-function overlapping(cards: PlacedCard[]): boolean {
-  return cards.some((a, i) =>
-    cards
-      .slice(i + 1)
-      .some(
-        (b) =>
-          Math.abs(a.x - b.x) < (a.card.w + b.card.w) / 2 - 2 &&
-          Math.abs(a.y - b.y) < (a.card.h + b.card.h) / 2 - 2,
-      ),
-  );
+export interface CardRowLayoutGroup extends LayoutGroup {
+  readonly kind: "cards";
+  readonly items: PlacedCard[];
 }
 
-/** Last resort when moving rows apart one by one was not enough: one row below the other, in order. */
-function stackRows(groups: PlacedCard[][]): void {
-  const ordered = [...groups].sort((a, b) => {
-    const ba = groupBounds(a);
-    const bb = groupBounds(b);
-    return ba.y1 + ba.y2 - bb.y1 - bb.y2 || a[0].card.index - b[0].card.index;
-  });
-  let bottom = Number.NEGATIVE_INFINITY;
-  for (const group of ordered) {
-    const bounds = groupBounds(group);
-    const dy = Math.max(0, bottom + 8 - bounds.y1);
-    for (const p of group) p.y += dy;
-    bottom = bounds.y2 + dy;
-  }
-  const all = groupBounds(ordered.flat());
-  const up = Math.min(Math.max(0, all.y2 - CARD_AREA.y2), Math.max(0, all.y1 - CARD_AREA.y1));
-  for (const p of ordered.flat()) p.y -= up;
-}
-
-export function drawCardsImpl(
+export function measureCardGroups(
   ctx: CanvasRenderingContext2D,
   cards: CardRecord[],
   project: ProjectFn,
   palette: Palette,
   scale = 1,
-): { items: OverlayItem[]; plates: Block[] } {
+): { cardGroups: CardRowLayoutGroup[]; outFrameCards: PlacedCard[] } {
   const measured: MeasuredCard[] = [];
   const back = palette.resolve("bg");
   for (let i = 0; i < cards.length; i++) {
@@ -292,19 +314,39 @@ export function drawCardsImpl(
       inFrame,
     });
   }
-
   const inFrameCards = measured.filter((m) => m.inFrame);
   const outFrameCards = measured
     .filter((m) => !m.inFrame)
     .map((m) => ({ card: m, x: m.cx, y: m.cy }));
-  const rowGroups = clusterRows(inFrameCards).map(layoutRowGroup);
-  const placed = [...separateCardGroups(rowGroups), ...outFrameCards].sort(
-    (a, b) => a.card.index - b.card.index,
-  );
+  const cardGroups: CardRowLayoutGroup[] = clusterRows(inFrameCards)
+    .map(layoutRowGroup)
+    .map((items) => ({
+      kind: "cards" as const,
+      order: items[0].card.record.order,
+      items,
+      bounds: () => groupBounds(items),
+      obstacleRects: () =>
+        items.map((p) => ({
+          x1: p.x - p.card.w / 2,
+          y1: p.y - p.card.h / 2,
+          x2: p.x + p.card.w / 2,
+          y2: p.y + p.card.h / 2,
+        })),
+      shiftY(dy: number) {
+        for (const p of items) p.y += dy;
+      },
+    }));
+  return { cardGroups, outFrameCards };
+}
 
+export function drawPlacedCards(
+  ctx: CanvasRenderingContext2D,
+  placed: PlacedCard[],
+): { items: OverlayItem[]; plates: Block[] } {
+  const ordered = [...placed].sort((a, b) => a.card.index - b.card.index);
   const items: OverlayItem[] = [];
   const plates: Block[] = [];
-  for (const spot of placed) {
+  for (const spot of ordered) {
     const { card } = spot;
     const { record, w, h, padY, size, bg, border, color, metrics } = card;
     const x = spot.x - w / 2;
@@ -339,4 +381,16 @@ export function drawCardsImpl(
     });
   }
   return { items, plates };
+}
+
+export function drawCardsImpl(
+  ctx: CanvasRenderingContext2D,
+  cards: CardRecord[],
+  project: ProjectFn,
+  palette: Palette,
+  scale = 1,
+): { items: OverlayItem[]; plates: Block[] } {
+  const { cardGroups, outFrameCards } = measureCardGroups(ctx, cards, project, palette, scale);
+  const separated = separateLayoutGroups(cardGroups);
+  return drawPlacedCards(ctx, [...separated.flatMap((g) => g.items), ...outFrameCards]);
 }

@@ -14,6 +14,7 @@ export interface ArrowEntry {
   id: string;
   object: THREE.Object3D;
   worldSegments(): ArrowWorldSegment[];
+  sync?: () => void;
 }
 
 export type CameraHook = (camera: THREE.OrthographicCamera, allowedWidthPx: number) => void;

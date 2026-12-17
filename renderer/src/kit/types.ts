@@ -215,6 +215,58 @@ export interface CardHandle {
   setBg(color: ColorInput): this;
 }
 
+export interface WordsOptions {
+  /** World position of the line's centre; a function follows a moving object. */
+  at: Anchor;
+  /** A string is split at spaces; an array gives the tiles in reading order. */
+  text: string | string[];
+  size?: number;
+  color?: ColorInput;
+  bg?: ColorInput;
+  border?: ColorInput;
+  font?: "mono" | "sans";
+  /** Alias of opacity. */
+  alpha?: number;
+  opacity?: number;
+  visible?: boolean;
+  /** 1 = separate tiles (default), 0 = joined into one plate with normal spaces. */
+  gap?: number;
+}
+
+/** Handle for a single tile inside a `k.words` line. */
+export interface WordTileHandle {
+  setBg(color: ColorInput): this;
+  setColor(color: ColorInput): this;
+  setAlpha(alpha: number): this;
+  /** Alias of setAlpha. */
+  setOpacity(alpha: number): this;
+}
+
+export interface WordsMarkOptions {
+  bg?: ColorInput;
+  color?: ColorInput;
+}
+
+/** A line of word tiles drawn as one upright, reading-order unit centred on `at`. */
+export interface WordsHandle {
+  setText(text: string | string[]): this;
+  setPosition(x: number, y: number, z: number): this;
+  setPosition(at: Vec3): this;
+  setVisible(visible: boolean): this;
+  setAlpha(alpha: number): this;
+  setOpacity(alpha: number): this;
+  setColor(color: ColorInput): this;
+  setBg(color: ColorInput): this;
+  word(index: number): WordTileHandle;
+  /** Highlight tiles [from..to] (inclusive); call with no options to clear. */
+  mark(): this;
+  mark(from: number, to: number, options?: WordsMarkOptions): this;
+  /** 1 = separate tiles (default), 0 = joined into one plate with normal spaces. */
+  setGap(gap: number): this;
+  /** Anchor function at tile `index`, usable as `from`/`to` of `k.arrow` and `at` of `k.card`. */
+  wordAt(index: number): () => Vec3;
+}
+
 export interface TextOptions {
   at: [number, number];
   text: string;
@@ -306,8 +358,8 @@ export interface Showable {
   setVisible(visible: boolean): unknown;
 }
 
-/** Anything a shot can show: drawn objects, their parts, and cards. */
-export type ShotTarget = FitTarget | CardHandle;
+/** Anything a shot can show: drawn objects, their parts, cards, and word lines. */
+export type ShotTarget = FitTarget | CardHandle | WordsHandle;
 export interface ShotOptions {
   /** The camera starts moving here (ms); the first shot simply stands. */
   at: number;
@@ -335,10 +387,11 @@ export interface SceneKit {
   table(options: TableOptions): TableHandle;
   cells(options: CellsOptions): CellsHandle;
   dottedGround(options?: GroundOptions): GroundHandle;
-  arrow(from: Vec3, to: Vec3, options?: ArrowOptions): ArrowHandle;
-  connector(points: Vec3[], options?: ArrowOptions): ArrowHandle;
+  arrow(from: Anchor, to: Anchor, options?: ArrowOptions): ArrowHandle;
+  connector(points: Anchor[], options?: ArrowOptions): ArrowHandle;
   label(options: LabelOptions): LabelHandle;
   card(options: CardOptions): CardHandle;
+  words(options: WordsOptions): WordsHandle;
   text(options: TextOptions): TextHandle;
   panel(options: PanelOptions): PanelHandle;
   bars(options: BarsOptions): BarsHandle;
