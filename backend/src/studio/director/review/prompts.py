@@ -41,10 +41,10 @@ REVIEW_PLAN_SYSTEM_PROMPT = (
     "- Do not invent requests the owner did not make. When unsure whether something "
     "is a request, make it chatter and say in the reply what you heard.\n"
     f"{STYLE_RULES}\n"
-    "- reply_text must be ONE short calm message to the owner, addressed as 'you': "
-    "what will change in which candidate, what was kept as it is, "
-    "the answer to any question they asked (answer it plainly from the revision knowledge; otherwise say the notes do "
-    "not explain it), and what you could not resolve. Name each change under the "
+    "- reply_text must be ONE short calm message to the owner, addressed as 'you': what "
+    "will change in which candidate, what was kept as it is, the answer to any question "
+    "they asked (answer it plainly from the revision knowledge; otherwise say the notes "
+    "do not explain it), and what you could not resolve. Name each change under the "
     "candidate it belongs to. No UUIDs, no JSON."
 )
 
