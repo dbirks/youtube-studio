@@ -1,7 +1,8 @@
-"""Application factory: error format, origin check, health, routing."""
+"""Application factory: error format, origin check, health, readiness, routing."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -19,6 +20,7 @@ from studio.core.services.narration import NarrationCheckRunner
 from studio.db import make_engine, make_session_factory
 from studio.director.intake import DirectorJobLauncher, DirectorWorker
 from studio.errors import ApiError
+from studio.web import register_frontend_routes
 
 #: Map of HTTP status -> error code for framework-raised exceptions.
 _STATUS_CODES = {
@@ -36,6 +38,20 @@ def _error_envelope(code: str, message: str, **details: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {"code": code, "message": message}
     payload.update(details)
     return {"error": payload}
+
+
+def _head_revision(settings: Settings) -> str | None:
+    """The single alembic head revision, or None when it cannot be determined."""
+    from alembic.script import ScriptDirectory
+
+    migrations_dir = settings.migrations_dir or Path("migrations")
+    try:
+        heads = ScriptDirectory(str(migrations_dir)).get_heads()
+    except Exception:  # noqa: BLE001 - readiness reports, never raises
+        return None
+    if len(heads) != 1:
+        return None
+    return str(heads[0])
 
 
 @asynccontextmanager
@@ -138,6 +154,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         return JSONResponse(status_code=200, content={"status": "ok"})
 
+    @app.get("/readyz")
+    async def readyz(request: Request) -> JSONResponse:
+        # Readiness (not liveness): the database is reachable and migrated to
+        # the newest revision. Unlike /healthz this scans the alembic script
+        # directory, so use it as a readiness probe (docs/deployment.md).
+        problems: list[str] = []
+        revision: str | None = None
+        try:
+            async with request.app.state.session_factory() as session:
+                await session.execute(text("SELECT 1"))
+        except Exception as exc:  # noqa: BLE001 - readiness check reports, never raises
+            problems.append(f"database: {type(exc).__name__}")
+        if not problems:
+            try:
+                async with request.app.state.session_factory() as session:
+                    row = (
+                        await session.execute(text("SELECT version_num FROM alembic_version"))
+                    ).first()
+                    revision = str(row[0]) if row is not None else None
+            except Exception as exc:  # noqa: BLE001
+                problems.append(f"migrations: not applied ({type(exc).__name__})")
+            else:
+                if revision is None:
+                    problems.append("migrations: alembic_version is empty")
+                else:
+                    head = _head_revision(request.app.state.settings)
+                    if head is None:
+                        problems.append("migrations: cannot determine the head revision")
+                    elif revision != head:
+                        problems.append(f"migrations: database at {revision}, head is {head}")
+        if problems:
+            return JSONResponse(
+                status_code=503, content={"status": "not_ready", "problems": problems}
+            )
+        return JSONResponse(status_code=200, content={"status": "ready", "revision": revision})
+
     app.include_router(capture_router)
     include_core_routes(app)
+    if settings.frontend_dir is not None:
+        # Registered last so API routes and /healthz//readyz keep priority.
+        register_frontend_routes(app, settings.frontend_dir)
     return app

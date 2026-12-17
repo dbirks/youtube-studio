@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from studio.core.jobs import JobLauncher
 from studio.core.routes_editorial import router as editorial_router
 from studio.core.routes_narration import router as narration_router
+from studio.core.routes_records import router as records_router
 from studio.core.routes_voices import router as voices_router
 from studio.core.schemas import (
     CardOut,
@@ -177,5 +178,6 @@ async def retry_task(
 def include_core_routes(app) -> None:
     app.include_router(router)
     app.include_router(editorial_router)
+    app.include_router(records_router)
     app.include_router(narration_router)
     app.include_router(voices_router)

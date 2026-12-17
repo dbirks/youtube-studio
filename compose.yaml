@@ -47,6 +47,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Readiness (DB reachable + migrated to head) via /readyz, so the director
+    # service only starts once the app has migrated the schema. /healthz
+    # stays the cheap liveness probe (image HEALTHCHECK, Kubernetes liveness).
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, sys, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('STUDIO_PORT', '8000') + '/readyz', timeout=4); sys.exit(0 if r.status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
     restart: unless-stopped
 
   director:
@@ -55,7 +64,7 @@ services:
       dockerfile: Dockerfile
     image: youtube-studio/app:local
     # Same image as app, different command: director worker only.
-    command: ["python", "director.py"]
+    command: ["studio", "worker"]
     environment:
       STUDIO_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-studio}:${POSTGRES_PASSWORD:-studio}@db:5432/${POSTGRES_DB:-studio}
       # The app service migrates on startup; the director waits for it.

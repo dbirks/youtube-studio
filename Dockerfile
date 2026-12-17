@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # App image: FastAPI backend + built Vite frontend served from one port.
 # Non-root, migrations on start, settings from STUDIO_* environment.
-# Also runs the director worker via `command: python director.py` (compose).
+# Also runs the director worker via `command: studio worker` (compose).
 # See docs/deployment.md. Build context: repo root.
 
 # ---------- Frontend build (Vite SPA, pnpm frozen lockfile) ----------
@@ -49,7 +49,7 @@ COPY --from=backend-build /opt/studio/.venv /opt/studio/.venv
 COPY --from=backend-build /opt/studio/alembic.ini ./alembic.ini
 COPY --from=backend-build /opt/studio/migrations ./migrations
 COPY --from=frontend-build /build/dist /srv/studio/frontend
-COPY docker/entrypoint.sh docker/web.py docker/director.py ./
+COPY docker/entrypoint.sh ./
 RUN mkdir -p /data/media /data/spool \
  && chown -R studio:studio /data /opt/studio /srv/studio
 USER studio
@@ -62,11 +62,13 @@ ENV PATH="/opt/studio/.venv/bin:${PATH}" \
     STUDIO_ROLES=api \
     STUDIO_FRONTEND_DIR=/srv/studio/frontend
 EXPOSE 8000
-# Health probe: database SELECT 1 plus a media-dir write, via /healthz.
+# Liveness probe: database SELECT 1 plus a media-dir write, via /healthz.
+# Readiness (DB migrated to head) is GET /readyz; compose uses it for the
+# app service so dependents wait for migrations. See docs/deployment.md.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
   CMD ["python", "-c", "import os, sys, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('STUDIO_PORT', '8000') + '/healthz', timeout=4); sys.exit(0 if r.status == 200 else 1)"]
 # Entrypoint applies alembic migrations unless STUDIO_SKIP_MIGRATIONS=1,
-# then execs the command. Default command serves API + frontend (web.py);
-# the director role runs `python director.py` instead.
+# then execs the command. Default command serves API + frontend + in-process
+# worker per STUDIO_ROLES; the director role runs `studio worker` instead.
 ENTRYPOINT ["/opt/studio/entrypoint.sh"]
-CMD ["python", "web.py"]
+CMD ["studio", "serve"]

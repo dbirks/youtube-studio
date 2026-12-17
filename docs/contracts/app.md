@@ -51,6 +51,8 @@ type PublishPage = { revision: RevisionSummary & { title: string; video_url; pos
   earlier_uploads: { title: string; youtube_url: string; at: string }[] /* same render already uploaded: warn */;
   operation: { state: string; progress: number|null; unfinished_step: string|null; error: string|null; youtube_url: string|null; can_resume: boolean } | null }
 type Setting = { section: string; data: object; secrets: Record<string, { configured: boolean }>; updated_at: string|null }
+type MessageTranscripts = { raw: string|null; cleaned: string|null; interpretation: string|null; corrections: string|null /* reserved: no corrections step yet */ }
+type CaptureEventOut = { client_seq: number; at_ms: number; type: string; payload: object; created_at }
 type GuidanceVersion = { id; version: number; teaching_guide: string; visual_guide: string; pronunciation_glossary: object; accepted_at: string }
 type GuidanceProposal = { id; project_id: string|null; kind: "teaching"|"visual"|"glossary"; title: string; reason: string; diff_text: string; proposed_content: object;
   evidence: { revision_id: string; at_ms: number; quote: string; label: string }[]; state: string; created_at; resolved_at }
@@ -66,6 +68,8 @@ type Guidance = { current: GuidanceVersion|null; versions: GuidanceVersion[]; pr
 | `GET /api/home` | `{ ready: { project, candidates }, questions: Card[], ideas: Card[], messages: Message[], tasks: Task[], banners: {code, text}[] }`; `ready` may be null |
 | `GET /api/messages?project_id=&before=&limit=` | `{ messages, has_more }` |
 | `POST /api/messages` `{ text, project_id? }` | typed note, treated like a spoken one |
+| `GET /api/messages/{id}/transcripts` | `MessageTranscripts`: the finished text of each step, `null` when the step is unfinished (pending, running or failed — the message's `transcription` state carries progress and failures). `corrections` is reserved and always `null` until a corrections step exists. 404 for an unknown message |
+| `GET /api/captures/{id}/events` | `{ events: CaptureEventOut[] }`, the stored context events in recording order (`client_seq`); 404 for an unknown capture |
 | `GET /api/projects`, `GET /api/projects/{id}` | list; `{ project, candidates, tasks, cards, messages, research: Artifact[] }` |
 | `GET /api/revisions/{id}` | Revision |
 | `POST /api/revisions/{id}/restore` `{ as: "revision"\|"branch" }` | 201 RevisionSummary, a new revision sharing the same files |

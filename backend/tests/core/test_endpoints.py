@@ -3,7 +3,9 @@
 import json
 import subprocess
 import sys
+import time
 import uuid
+from pathlib import Path
 
 from sqlalchemy import select
 from tests.core.seed import seed_all
@@ -172,19 +174,36 @@ def test_cli_openapi_and_worker_role(database_url, tmp_path):
     assert "/api/shell" in schema["paths"]
     assert "/api/events" in schema["paths"]
 
-    worker = subprocess.run(
-        ["uv", "run", "studio", "serve"],
+    worker = subprocess.Popen(
+        [str(Path(sys.executable).with_name("studio")), "serve"],
         env={
             "PATH": subprocess.os.environ["PATH"],
             "STUDIO_ROLES": "worker",
             "STUDIO_DATABASE_URL": database_url,
             "STUDIO_MEDIA_DIR": str(tmp_path),
+            "STUDIO_EXECUTOR_ID": "cli-role-test-worker",
         },
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         text=True,
-        check=True,
     )
-    assert "no worker yet" in worker.stderr + worker.stdout
+    try:
+        # Worker-only roles run the worker in-process (no HTTP server); it
+        # logs when the DBOS worker is up and stops cleanly on SIGTERM.
+        started = False
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            line = worker.stdout.readline()
+            if not line:
+                break
+            if "director worker started" in line:
+                started = True
+                break
+        assert started, "worker-only `studio serve` did not start the worker"
+    finally:
+        worker.terminate()
+        worker.wait(timeout=30)
+    assert worker.returncode == 0, "worker-only serve should exit cleanly on SIGTERM"
 
 
 def test_seed_cli(database_url, tmp_path):

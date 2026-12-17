@@ -20,22 +20,45 @@ Multi-stage:
    wheel, not the source tree).
 3. **runtime**: `python:3.13-slim` + `ffmpeg` (apt), non-root user `studio`
    (uid 10001). Carries the venv, `alembic.ini`, `migrations/`, the frontend
-   build at `/srv/studio/frontend`, and three glue files from `docker/`:
+   build at `/srv/studio/frontend`, and the glue file from `docker/`:
    - `entrypoint.sh` — runs `alembic upgrade head` unless
      `STUDIO_SKIP_MIGRATIONS=1`, then execs the command.
-   - `web.py` — serves the API and the built SPA from one port (the backend
-     does not mount static files yet; see NOTES in the delivery report).
-   - `director.py` — runs the DBOS director worker without the API
-     (`studio serve` has no worker-only mode yet).
+
+   The app serves its own pages and worker; there are no `web.py` /
+   `director.py` wrappers anymore. `studio serve` runs the API and the built
+   SPA (from `STUDIO_FRONTEND_DIR`) and, per `STUDIO_ROLES`, an in-process
+   DBOS worker; `studio worker` runs only the DBOS worker, without the web
+   server.
 
 Environment (all `STUDIO_*`, see `backend/src/studio/config.py`):
 `STUDIO_DATABASE_URL`, `STUDIO_MEDIA_DIR` (default `/data/media`),
 `STUDIO_HOST`/`STUDIO_PORT` (image defaults `0.0.0.0:8000`),
 `STUDIO_ROLES`, `STUDIO_ALLOWED_ORIGINS`, `STUDIO_INFERENCE_BASE_URL`,
-`LLMC_API_KEY` (inference; empty disables). Healthcheck: `GET /healthz`
-(database `SELECT 1` + media-dir write probe). Default command serves the
-API+frontend; the director runs the same image with
-`command: ["python", "director.py"]`.
+`STUDIO_FRONTEND_DIR` (directory with the built SPA; unset/empty serves no
+pages), `STUDIO_MIGRATIONS_DIR` (used by `/readyz`; defaults to `./migrations`,
+which is `/opt/studio/migrations` in the image),
+`LLMC_API_KEY` (inference; empty disables). Probes: `GET /healthz` is the
+cheap liveness check (database `SELECT 1` + media-dir write probe); `GET
+/readyz` additionally requires the database to be migrated to the newest
+alembic revision and answers plain JSON (`{"status": "ready", "revision":
+"0006"}` or 503 `{"status": "not_ready", "problems": [...]}`). The image
+HEALTHCHECK uses `/healthz`; the compose `app` service uses `/readyz`. Default
+command serves API+frontend+worker per `STUDIO_ROLES`; the director runs the
+same image with `command: ["studio", "worker"]`.
+
+### Kubernetes notes (owner-operated; nothing here touches cluster manifests)
+
+- `livenessProbe`: `GET /healthz` — cheap, no migration scan; a failure means
+  the process or its dependencies are broken, so restart.
+- `readinessProbe`: `GET /readyz` — remove the pod from service endpoints
+  until the database is reachable **and** migrated to head (e.g. right after
+  an upgrade that adds migrations, or while the database is failing over).
+  Do not use it as a liveness probe: a slow/unmigrated database should not
+  kill the pod, only stop it receiving traffic.
+- Because the entrypoint runs `alembic upgrade head` before the server
+  starts, a pod that is `Running` but not yet `Ready` is typically still
+  migrating; a `startupProbe` (or a generous `initialDelaySeconds`) on
+  `/healthz` avoids restarts during slow migrations.
 
 ### Renderer image (`docker/renderer.Dockerfile`, context: repo root)
 
@@ -84,8 +107,9 @@ Local development/verification only; ports bind to `127.0.0.1` only.
 - `db`: `postgres:18` (data volume at `/var/lib/postgresql` — the 18+ image
   layout, docker-library/postgres#1259), healthchecked, not published.
 - `app`: the app image, `STUDIO_ROLES=api`, published at
-  `127.0.0.1:${STUDIO_APP_PORT:-8000}`, media + spool volumes.
-- `director`: the same image, `command: python director.py`,
+  `127.0.0.1:${STUDIO_APP_PORT:-8000}`, media + spool volumes; healthchecked
+  via `GET /readyz` (so `director` starts only after migrations are applied).
+- `director`: the same image, `command: studio worker`,
   `STUDIO_SKIP_MIGRATIONS=1` (app migrates on startup; director waits for app
   healthy), HTTP healthcheck disabled.
 - `renderer`: the renderer image, `network_mode: none` (no network at all),

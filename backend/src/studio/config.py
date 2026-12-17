@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from pydantic import AliasChoices, Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 #: Development database on the owner's machine; override with STUDIO_DATABASE_URL.
@@ -25,12 +25,22 @@ class Settings(BaseSettings):
 
     database_url: str = DEFAULT_DATABASE_URL
     media_dir: Path = Path("out/media")
+    #: Directory with the built frontend (STUDIO_FRONTEND_DIR). Unset or empty
+    #: serves no pages; a set directory is served by the SPA catch-all route.
+    frontend_dir: Path | None = None
+    #: Alembic migrations directory used by GET /readyz to know the head
+    #: revision (STUDIO_MIGRATIONS_DIR); defaults to ./migrations.
+    migrations_dir: Path | None = None
     #: Comma-separated list of allowed Origin headers for mutating requests.
     allowed_origins: str = ""
     max_chunk_bytes: int = DEFAULT_MAX_CHUNK_BYTES
     interrupted_after_s: int = DEFAULT_INTERRUPTED_AFTER_S
     #: Comma-separated process roles (STUDIO_ROLES): api, worker, or all.
     roles: str = "api,worker"
+    #: Base URL of the YouTube API used for publishing (STUDIO_YOUTUBE_BASE_URL).
+    #: Empty (the default) keeps uploads switched off: approving the publish
+    #: fields is refused with a plain sentence instead of contacting anyone.
+    youtube_base_url: str = ""
     #: There is no login, so only this machine can connect unless STUDIO_HOST says otherwise.
     host: str = "127.0.0.1"
     port: int = 8000
@@ -57,6 +67,14 @@ class Settings(BaseSettings):
     #: ASR used for accurate voice-note text; word times come from the word model.
     asr_model: str = "qwen3-asr-1-7b"
     asr_word_model: str = "nemotron-3-5-asr-0-6b"
+
+    @field_validator("frontend_dir", mode="before")
+    @classmethod
+    def _empty_frontend_dir_is_unset(cls, value: object) -> object:
+        # STUDIO_FRONTEND_DIR="" means "no pages", not the current directory.
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @property
     def allowed_origin_set(self) -> frozenset[str]:
