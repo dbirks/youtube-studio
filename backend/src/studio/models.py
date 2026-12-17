@@ -21,7 +21,9 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 CAPTURE_STATES = ("recording", "processing", "finalized", "no_speech", "discarded")
-CAPTURE_KINDS = ("note", "review")
+# "narration" recordings are owner-voiced takes (docs/contracts/app.md,
+# "Narration in the owner's own voice"); they never become messages or director runs.
+CAPTURE_KINDS = ("note", "review", "narration")
 EVENT_TYPES = (
     "candidate",
     "revision",

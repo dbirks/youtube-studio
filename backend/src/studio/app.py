@@ -15,6 +15,7 @@ from studio.capture.runner import FinalizeRunner
 from studio.capture.storage import ChunkStorage
 from studio.config import Settings
 from studio.core.routes import include_core_routes
+from studio.core.services.narration import NarrationCheckRunner
 from studio.db import make_engine, make_session_factory
 from studio.director.intake import DirectorJobLauncher, DirectorWorker
 from studio.errors import ApiError
@@ -41,6 +42,7 @@ def _error_envelope(code: str, message: str, **details: Any) -> dict[str, Any]:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await app.state.storage.cleanup_stale()
     await app.state.finalize_runner.start()
+    await app.state.narration_runner.start()
     if app.state.director_worker is not None:
         await app.state.director_worker.start()
     try:
@@ -48,6 +50,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         if app.state.director_worker is not None:
             await app.state.director_worker.stop(destroy_dbos=True)
+        await app.state.narration_runner.stop()
         await app.state.finalize_runner.stop()
         await app.state.engine.dispose()
 
@@ -66,6 +69,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.session_factory,
         settings,
         app.state.storage,
+    )
+    app.state.narration_runner = NarrationCheckRunner(
+        app.state.engine, app.state.session_factory, settings, app.state.storage
     )
 
     @app.middleware("http")

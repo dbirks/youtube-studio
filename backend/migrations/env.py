@@ -7,6 +7,7 @@ from alembic import context
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+import studio.core.models_narration  # noqa: F401 - registers its tables
 from studio.config import Settings
 from studio.models import Base
 

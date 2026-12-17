@@ -69,6 +69,7 @@ EVENT_NAMES = (
     "card.updated",
     "capture.updated",
     "publish.updated",
+    "narration.updated",
 )
 APPROVAL_STATES = ("active", "invalidated", "consumed", "revoked")
 PUBLISH_STATES = (

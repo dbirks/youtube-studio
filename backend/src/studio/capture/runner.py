@@ -234,7 +234,11 @@ async def join_capture(
                         cap.last_activity_at = now
                         cap.audio_problem = audio_problem
                         cap.join_last_error = None
-                        if final_state == "finalized":
+                        if final_state == "finalized" and cap.kind != "narration":
+                            # Narration takes are checked by the narration
+                            # word-check runner, never by the message/director
+                            # transcription path (docs/contracts/app.md,
+                            # "Narration in the owner's own voice").
                             stmt = (
                                 pg_insert(TranscriptionJob)
                                 .values(capture_id=cap.id, state="pending")

@@ -343,3 +343,61 @@ class PublishOperation(Base):
     error: Mapped[str | None] = mapped_column(Text, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    #: Publisher lease (ADR 0009 / migration 0004): the holder identity and
+    #: the expiry in epoch seconds on the *database* clock, so an application
+    #: clock jump cannot steal or extend a lease.
+    lease_holder: Mapped[str | None] = mapped_column(Text, default=None)
+    lease_expires_at: Mapped[float | None] = mapped_column(Float, default=None)
+    #: Compare-and-set version of the state document (see PostgresOperationStore).
+    version: Mapped[int] = mapped_column(BigInteger, default=0, server_default=text("0"))
+    #: The resumable publisher state document (OperationState.to_dict()).
+    state_doc: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+
+
+class PublishClaim(Base):
+    """One-upload-per-approval registry (migration 0004).
+
+    Claims used to be synthetic ``publish_operation`` rows; they polluted the
+    Publishing/Library pages. A row is either a *digest claim* (channel_id and
+    render_sha256 both NULL, unique on ``intent_digest``) or a *render claim*
+    (both set, unique on ``(channel_id, render_sha256)`` unless the approved
+    intent allows a duplicate render). ``video_id``/``completed`` record the
+    produced video so a lost operation state cannot re-upload as if nothing
+    existed. ``project_id`` cascades with the project the publish belonged to.
+    """
+
+    __tablename__ = "publish_claim"
+    __table_args__ = (
+        CheckConstraint(
+            "(channel_id IS NULL AND render_sha256 IS NULL)"
+            " OR (channel_id IS NOT NULL AND render_sha256 IS NOT NULL)",
+            name="ck_publish_claim_shape",
+        ),
+        Index(
+            "uq_publish_claim_digest",
+            "intent_digest",
+            unique=True,
+            postgresql_where=text("channel_id IS NULL AND render_sha256 IS NULL"),
+        ),
+        Index(
+            "uq_publish_claim_render",
+            "channel_id",
+            "render_sha256",
+            unique=True,
+            postgresql_where=text("channel_id IS NOT NULL AND render_sha256 IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_new_id)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("project.id", ondelete="CASCADE")
+    )
+    intent_digest: Mapped[str] = mapped_column(String(64))
+    channel_id: Mapped[str | None] = mapped_column(String(64), default=None)
+    render_sha256: Mapped[str | None] = mapped_column(String(64), default=None)
+    operation_id: Mapped[str] = mapped_column(Text)
+    video_id: Mapped[str | None] = mapped_column(String(64), default=None)
+    youtube_url: Mapped[str | None] = mapped_column(Text, default=None)
+    completed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    claimed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
