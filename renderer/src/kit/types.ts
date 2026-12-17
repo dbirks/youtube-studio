@@ -231,7 +231,8 @@ export interface CardHandle extends Placed {
 export interface WordsOptions extends VisibilityOptions {
   /** World position of the line's centre; a function follows a moving object. */
   at: Anchor;
-  /** A string is split at spaces; an array gives the tiles in reading order. */
+  /** A string is split at spaces; an array gives the tiles in reading order. Punctuation stays on
+   * its word, as written: ["Diana,", "Princess", "of", "Wales"]. A tile may hold two words: ["running a"]. */
   text: string | string[];
   size?: number;
   color?: ColorInput;
