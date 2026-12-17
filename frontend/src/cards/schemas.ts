@@ -45,7 +45,7 @@ export interface EvidenceSource {
 
 export interface EvidencePayload {
   claim: string;
-  status: 'sourced' | 'assumed' | 'disputed' | 'measured';
+  status: 'sourced' | 'assumed' | 'disputed' | 'measured' | 'derived';
   source: EvidenceSource | null;
   used_in: string[];
 }
@@ -162,7 +162,7 @@ function validateCandidateGallery(input: unknown): CandidateGalleryPayload | nul
   return { project: optionalStr(input.project), candidates };
 }
 
-const CLAIM_STATUSES = new Set(['sourced', 'assumed', 'disputed', 'measured']);
+const CLAIM_STATUSES = new Set(['sourced', 'assumed', 'disputed', 'measured', 'derived']);
 
 function validateEvidence(input: unknown): EvidencePayload | null {
   if (!isObject(input)) return null;

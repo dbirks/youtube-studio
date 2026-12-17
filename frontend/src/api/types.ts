@@ -46,7 +46,7 @@ export interface Task {
 
 /* ---------- Claims and the mental object ---------- */
 
-export type ClaimStatus = 'sourced' | 'assumed' | 'disputed' | 'measured';
+export type ClaimStatus = 'sourced' | 'assumed' | 'disputed' | 'measured' | 'derived';
 
 export interface ClaimSource {
   id: string;

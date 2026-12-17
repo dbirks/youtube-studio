@@ -1,0 +1,366 @@
+/*
+ * Research screen. Sizes and colours follow the design handoff tokens
+ * (tokens.css); all colours reference a custom property. The reading column
+ * is capped at 72ch so lines stay readable; the shell panel slot is hidden
+ * (the page has no context panel, like the capture screen).
+ */
+
+body[data-screen="research"] .shell-panel {
+  display: none;
+}
+
+.research {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.research__header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.research__header h1 {
+  font-size: 22px;
+  font-weight: 600;
+  margin: 0;
+}
+.research__status {
+  font-size: 13px;
+}
+.research__state-text {
+  max-width: 480px;
+}
+
+/* The reading column: at most 72 characters wide. */
+.research__reading {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  max-width: 72ch;
+  min-width: 0;
+}
+.research__section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.research__section .section-label {
+  margin-bottom: 2px;
+}
+.research__lead {
+  font-size: 15px;
+  color: var(--text);
+}
+.research__list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+/* What you asked: the owner's note, quoted. */
+.research__note {
+  margin: 0;
+  padding: 4px 0 4px 14px;
+  border-left: 2px solid var(--line-strong);
+  color: var(--text-2);
+  font-size: 15px;
+}
+.research__answer {
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+/* The picture's example mappings. */
+.research__example {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+.research__example-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Treatment ideas. */
+.research__treatments {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.research__treatment {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  min-width: 0;
+}
+.research__treatment-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.research__treatment-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.research__being-made {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--running);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-chip);
+  padding: 2px 8px;
+}
+.research__treatment-field {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.research__field-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--label);
+}
+
+/* "More like this" voice button. */
+.research__voice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.research__voice-hint {
+  font-size: 12px;
+}
+.research__more-like--recording {
+  color: var(--record);
+  border-color: var(--record);
+}
+.research__voice-error {
+  font-size: 12px;
+  color: var(--needs-you);
+}
+
+/* Open points. */
+.research__open-point {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  font-size: 14px;
+}
+.research__open-point p {
+  margin: 0;
+}
+
+/* Tasks: one plain line each. */
+.research__tasks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.research__task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 2fr);
+  gap: 10px;
+  align-items: baseline;
+  font-size: 13px;
+  min-width: 0;
+}
+.research__task-title {
+  overflow-wrap: anywhere;
+}
+.research__task-result {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.research__task-result--done {
+  color: var(--ok);
+}
+.research__task-result--partial {
+  color: var(--assumed);
+}
+.research__task-result--failed,
+.research__task-result--cancelled {
+  color: var(--needs-you);
+}
+.research__task-result--running {
+  color: var(--running);
+}
+.research__task-result--queued {
+  color: var(--muted);
+}
+.research__task-found {
+  overflow-wrap: anywhere;
+}
+
+/* Claims: sentences with a mark; the mark opens quote and link. */
+.research__claims {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.research__claim {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  min-width: 0;
+}
+/* Assumed claims are visibly different: amber, like the assumed tag. */
+.research__claim--assumed {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+}
+.research__claim-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  font-size: 14px;
+  color: var(--text-2);
+  border-radius: var(--radius-card);
+}
+.research__claim-row:hover {
+  background: var(--raised);
+}
+.research__claim--assumed .research__claim-row:hover {
+  background: transparent;
+}
+.research__claim-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.research__mark {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-chip);
+  border: 1px solid transparent;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  flex: 0 0 auto;
+}
+.research__mark--derived,
+.research__mark--measured {
+  color: var(--info);
+  border-color: var(--line-strong);
+}
+.research__mark--disputed {
+  color: var(--needs-you);
+  border-color: var(--assumed-border);
+}
+.research__claim-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 12px 12px;
+  font-size: 13px;
+}
+.research__quote {
+  margin: 0;
+  padding: 4px 0 4px 12px;
+  border-left: 2px solid var(--line-strong);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.research__unverified {
+  font-size: 12px;
+}
+.research__claim-source a,
+.research__sources a {
+  color: var(--info);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+.research__locator {
+  font-size: 12px;
+}
+.research__calculation {
+  font-size: 12px;
+  color: var(--info);
+}
+
+/* Sources last. */
+.research__sources {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+/* Phone: no horizontal scroll, 44px touch targets. */
+@media (max-width: 699px) {
+  .research__reading {
+    max-width: none;
+  }
+  .research__task {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .research__task-found {
+    grid-column: 1 / -1;
+  }
+  .research .btn,
+  .research__claim-row {
+    min-height: 44px;
+  }
+  .research__claim-row {
+    align-items: center;
+  }
+  .research__sources a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}

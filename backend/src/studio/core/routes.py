@@ -10,6 +10,7 @@ from studio.core.routes_editorial import router as editorial_router
 from studio.core.routes_narration import router as narration_router
 from studio.core.routes_publish import router as publish_router
 from studio.core.routes_records import router as records_router
+from studio.core.routes_research import router as research_router
 from studio.core.routes_voices import router as voices_router
 from studio.core.schemas import (
     CardOut,
@@ -181,5 +182,6 @@ def include_core_routes(app) -> None:
     app.include_router(editorial_router)
     app.include_router(publish_router)
     app.include_router(records_router)
+    app.include_router(research_router)
     app.include_router(narration_router)
     app.include_router(voices_router)

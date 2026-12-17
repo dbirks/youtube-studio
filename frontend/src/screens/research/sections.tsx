@@ -1,0 +1,279 @@
+/**
+ * The research page sections, in reading order (docs/contracts/app.md
+ * "Research page"): what you asked, the picture with its example, where the
+ * picture stops being true, what the viewer should predict, the treatment
+ * ideas, the open points, what each task found, the claims and the sources
+ * (last). Missing parts are simply not rendered — nothing is invented.
+ */
+
+import { useState } from 'react';
+import { SectionLabel, Tag } from '../../ui';
+import { MoreLikeThis } from './MoreLikeThis';
+import type {
+  ResearchClaim,
+  ResearchMentalObject,
+  ResearchOpenPoint,
+  ResearchSource,
+  ResearchTask,
+  ResearchTreatment,
+} from './types';
+
+export function AskSection({
+  note,
+  answer,
+}: {
+  note: { text: string; at: string | null } | null;
+  answer: string | null;
+}) {
+  if (note === null && answer === null) return null;
+  return (
+    <section className="research__section" data-testid="research-ask">
+      <SectionLabel>WHAT YOU ASKED</SectionLabel>
+      {note !== null ? <blockquote className="research__note">“{note.text}”</blockquote> : null}
+      {answer !== null ? <p className="research__answer">{answer}</p> : null}
+    </section>
+  );
+}
+
+export function PictureSection({ mental }: { mental: ResearchMentalObject }) {
+  return (
+    <section className="research__section" data-testid="research-picture">
+      <SectionLabel>THE PICTURE</SectionLabel>
+      <p className="research__lead">{mental.summary}</p>
+      <p>{mental.picture}</p>
+      {mental.maps_to.length > 0 ? (
+        <div className="research__example">
+          <SectionLabel>WHAT STANDS FOR WHAT</SectionLabel>
+          <ul className="research__example-list">
+            {mental.maps_to.map((entry) => (
+              <li key={entry}>{entry}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+export function ListSection({
+  label,
+  testId,
+  items,
+}: {
+  label: string;
+  testId: string;
+  items: string[];
+}) {
+  if (items.length === 0) return null;
+  return (
+    <section className="research__section" data-testid={testId}>
+      <SectionLabel>{label}</SectionLabel>
+      <ul className="research__list">
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Plain-words result for one task line. */
+export function taskResultWord(result: ResearchTask['result']): string {
+  switch (result) {
+    case 'done':
+      return 'found';
+    case 'partial':
+      return 'partial';
+    case 'failed':
+      return 'failed';
+    case 'cancelled':
+      return 'cancelled';
+    case 'running':
+      return 'running';
+    case 'queued':
+      return 'queued';
+  }
+}
+
+export function TasksSection({ tasks }: { tasks: ResearchTask[] }) {
+  if (tasks.length === 0) return null;
+  return (
+    <section className="research__section" data-testid="research-tasks">
+      <SectionLabel>WHAT EACH TASK FOUND</SectionLabel>
+      <ul className="research__tasks">
+        {tasks.map((task) => (
+          <li key={task.id} className="research__task" data-testid="research-task">
+            <span className="research__task-title">{task.title}</span>
+            <span className={`research__task-result research__task-result--${task.result}`}>
+              {taskResultWord(task.result)}
+            </span>
+            <span className="research__task-found muted">
+              {task.summary ?? task.reason ?? task.goal}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function TreatmentsSection({
+  treatments,
+  producingTitles,
+}: {
+  treatments: ResearchTreatment[];
+  producingTitles: Set<string>;
+}) {
+  return (
+    <section className="research__section" data-testid="research-treatments">
+      <SectionLabel>IDEAS FOR THE VIDEO</SectionLabel>
+      <div className="research__treatments">
+        {treatments.map((treatment) => (
+          <article key={treatment.title} className="research__treatment" data-testid="treatment">
+            <div className="research__treatment-head">
+              <h3>{treatment.title}</h3>
+              {producingTitles.has(treatment.title) ? (
+                <span className="research__being-made" data-testid="being-made">
+                  being made
+                </span>
+              ) : null}
+            </div>
+            <p className="research__treatment-field">
+              <span className="research__field-label">What moves and why</span>
+              {treatment.what_moves_and_why}
+            </p>
+            <p className="research__treatment-field">
+              <span className="research__field-label">Where it breaks</span>
+              {treatment.where_it_breaks}
+            </p>
+            <MoreLikeThis treatment={treatment} />
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function OpenPointsSection({ points }: { points: ResearchOpenPoint[] }) {
+  if (points.length === 0) return null;
+  return (
+    <section className="research__section" data-testid="research-open-points">
+      <SectionLabel>STILL OPEN</SectionLabel>
+      {points.map((point) => (
+        <div key={point.prompt ?? ''} className="research__open-point">
+          <p>{point.prompt}</p>
+          {point.assumption !== null ? <p className="muted">For now: {point.assumption}</p> : null}
+          {point.choices.length > 0 ? (
+            <p className="muted">
+              Choices: {point.choices.map((choice) => choice.label).join(' · ')}
+            </p>
+          ) : null}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function ClaimMark({ status }: { status: ResearchClaim['status'] }) {
+  if (status === 'sourced') return <Tag kind="source">sourced</Tag>;
+  if (status === 'assumed') return <Tag kind="assumed">assumed</Tag>;
+  return (
+    <span className={`research__mark research__mark--${status}`}>
+      {status === 'derived' ? 'worked out' : status}
+    </span>
+  );
+}
+
+export function ClaimsSection({ claims }: { claims: ResearchClaim[] }) {
+  const [openIds, setOpenIds] = useState<Set<string>>(new Set());
+  if (claims.length === 0) return null;
+  const toggle = (id: string): void => {
+    setOpenIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  return (
+    <section className="research__section" data-testid="research-claims">
+      <SectionLabel>THE CLAIMS</SectionLabel>
+      <ul className="research__claims">
+        {claims.map((claim) => {
+          const open = openIds.has(claim.id);
+          return (
+            <li
+              key={claim.id}
+              className={
+                claim.status === 'assumed'
+                  ? 'research__claim research__claim--assumed'
+                  : 'research__claim'
+              }
+              data-testid="claim"
+            >
+              <button
+                type="button"
+                className="research__claim-row"
+                aria-expanded={open}
+                onClick={() => toggle(claim.id)}
+              >
+                <span className="research__claim-text">{claim.text}</span>
+                <ClaimMark status={claim.status} />
+              </button>
+              {open ? (
+                <div className="research__claim-detail">
+                  {claim.quote !== null ? (
+                    <blockquote className="research__quote">“{claim.quote}”</blockquote>
+                  ) : (
+                    <p className="muted">No quote on record.</p>
+                  )}
+                  {claim.quote !== null && !claim.quote_verified ? (
+                    <p className="muted research__unverified">
+                      quote not verified against the source
+                    </p>
+                  ) : null}
+                  {claim.source !== null ? (
+                    <p className="research__claim-source">
+                      <a href={claim.source.url} target="_blank" rel="noreferrer">
+                        {claim.source.title}
+                      </a>
+                      {claim.locator !== null ? (
+                        <span className="muted mono"> · {claim.locator}</span>
+                      ) : null}
+                    </p>
+                  ) : claim.locator !== null ? (
+                    <p className="muted mono research__locator">{claim.locator}</p>
+                  ) : null}
+                  {claim.calculation !== null ? (
+                    <p className="research__calculation mono">
+                      {claim.calculation.expression} = {claim.calculation.result}
+                      {claim.calculation.unit !== null ? ` ${claim.calculation.unit}` : ''}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+export function SourcesSection({ sources }: { sources: ResearchSource[] }) {
+  if (sources.length === 0) return null;
+  return (
+    <section className="research__section" data-testid="research-sources">
+      <SectionLabel>SOURCES</SectionLabel>
+      <ul className="research__sources">
+        {sources.map((source) => (
+          <li key={source.id}>
+            <a href={source.url} target="_blank" rel="noreferrer" data-testid="source-link">
+              {source.title}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

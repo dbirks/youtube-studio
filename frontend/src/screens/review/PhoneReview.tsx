@@ -8,7 +8,7 @@
  */
 
 import { type RefObject, type TouchEvent, useEffect, useMemo, useRef } from 'react';
-import { Link } from 'react-router';
+import { Link, useParams } from 'react-router';
 import type { CaptureController, CaptureSnapshot } from '../../capture/controller';
 import { CaptureStateBanners } from '../../capture/states';
 import { formatClock } from '../capture/useCaptureController';
@@ -44,6 +44,8 @@ export function PhoneReview({
   onTalkToggle,
 }: PhoneReviewProps) {
   const { revision, durationMs, timeMs, activeScene, activeLine } = model;
+  /* Only used by the no-video state: the research link needs the project id. */
+  const { projectId = '' } = useParams<{ projectId: string }>();
 
   /* Duck while recording, like the desktop stage. revision?.state
      re-runs it when the video element is replaced by another revision. */
@@ -94,12 +96,26 @@ export function PhoneReview({
   };
 
   if (revision === null) {
+    /* No finished video yet: one sentence about what is happening and the
+       link to the research page (same state as the desktop review). */
+    const statusLine = model.project?.status_line ?? '';
     return (
       <div className="phone-review" data-testid="phone-review" data-candidate="">
         <Link to="/" className="phone-review__back" aria-label="Back">
           ←
         </Link>
-        <p className="muted phone-review__empty">Nothing to review yet.</p>
+        <div className="phone-review__empty-col">
+          <p className="muted phone-review__empty" data-testid="phone-review-no-video">
+            {statusLine !== '' ? statusLine : 'The director is working on this project.'}
+          </p>
+          <Link
+            to={`/projects/${projectId}/research`}
+            className="btn btn--md btn--secondary"
+            data-testid="phone-review-research-link"
+          >
+            See what the director found
+          </Link>
+        </div>
       </div>
     );
   }

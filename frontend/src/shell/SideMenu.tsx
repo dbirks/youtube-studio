@@ -22,6 +22,10 @@ interface NavItem {
 export function SideMenu({ data }: { data: ShellData }) {
   const { pathname } = useLocation();
   const firstProject = data.activeProjects[0];
+  /** Where a project link opens: its research page while there is no
+   * finished video, its review once there is something to review. */
+  const projectHref = (projectId: string, hasVideo: boolean): string =>
+    `/projects/${projectId}/${hasVideo ? 'review' : 'research'}`;
   /** One-line state for a project: its current activity, else its status line. */
   const stateLineFor = (projectId: string, fallback: string): string => {
     const item = data.activity.find((entry) => entry.project_id === projectId);
@@ -29,7 +33,10 @@ export function SideMenu({ data }: { data: ShellData }) {
   };
   const items: NavItem[] = [
     { to: '/', label: 'Home', badge: data.needsYouCount },
-    { to: firstProject ? `/projects/${firstProject.id}/review` : '/library', label: 'Projects' },
+    {
+      to: firstProject ? projectHref(firstProject.id, firstProject.hasVideo) : '/library',
+      label: 'Projects',
+    },
     { to: '/library', label: 'Library' },
     { to: '/publishing', label: 'Publishing' },
     { to: '/settings', label: 'Settings' },
@@ -76,7 +83,7 @@ export function SideMenu({ data }: { data: ShellData }) {
           return (
             <Link
               key={project.id}
-              to={`/projects/${project.id}/review`}
+              to={projectHref(project.id, project.hasVideo)}
               className={`side-project${active ? ' active' : ''}`}
               aria-current={active ? 'page' : undefined}
             >

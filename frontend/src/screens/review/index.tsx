@@ -278,18 +278,31 @@ export default function ReviewScreen() {
   );
 
   if (revision === null) {
+    /* No finished video yet: one sentence about what is happening and the
+       link to the research page. Compare, Narrate and Publish are not shown
+       until there is something to compare, narrate or publish; Versions stays
+       (browsing history needs no finished video). The old task list here said
+       each task twice; the research page now owns "what each task found". */
+    const statusLine = projectData?.project?.status_line ?? '';
     return (
       <div className="review" data-testid="review">
         <div className="review__main">
-          {titleRow}
-          <p className="muted" data-testid="review-empty">
-            No candidates yet. The director will show work rows here while the first render runs.
+          <div className="review__title-row">
+            <div className="review__title-copy">
+              <h1>{candidate?.title ?? projectData?.project?.title ?? 'Review'}</h1>
+            </div>
+            <div className="review__title-actions">
+              <Link to={`/projects/${projectId}/versions`} className="btn btn--md btn--secondary">
+                Versions
+              </Link>
+            </div>
+          </div>
+          <p className="muted" data-testid="review-no-video">
+            {statusLine !== '' ? statusLine : 'The director is working on this project.'}{' '}
+            <Link to={`/projects/${projectId}/research`} data-testid="review-research-link">
+              See what the director found →
+            </Link>
           </p>
-          {(projectData?.tasks ?? []).map((task) => (
-            <p key={task.id} className="review__task muted">
-              {task.title} · {task.detail === '' ? task.state : task.detail}
-            </p>
-          ))}
         </div>
       </div>
     );

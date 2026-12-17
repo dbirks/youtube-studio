@@ -586,6 +586,18 @@ body[data-screen="review"] .shell-panel {
 .phone-review__empty {
   padding: 24px 16px;
 }
+/* No-video state: the sentence and the research link, stacked. */
+.phone-review__empty-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 68px 16px 24px;
+  max-width: 72ch;
+}
+.phone-review__empty-col .phone-review__empty {
+  padding: 0;
+}
 .phone-review__stage-wrap {
   position: relative;
   display: flex;

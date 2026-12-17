@@ -25,7 +25,7 @@ type Project = { id; slug: string; title: string; goal: string; state: "research
   status_line: string; needs_you: boolean; updated_at; suggested_revision_id: string|null; suggestion: string|null }
 type Task = { id; run_id; project_id: string|null; parent_id: string|null; title: string; goal: string; capabilities: string[];
   state: "queued"|"running"|"done"|"failed"|"cancelled"; progress: number|null /* 0..1 */; detail: string; error: string|null; started_at; finished_at }
-type Claim = { id; text: string; status: "sourced"|"assumed"|"disputed"|"measured"; quote: string|null; quote_verified: boolean;
+type Claim = { id; text: string; status: "sourced"|"assumed"|"disputed"|"measured"|"derived"; quote: string|null; quote_verified: boolean;
   locator: string|null; source: { id; title: string; url: string; retrieved_at } | null }
 type MentalObject = { summary: string; mechanism: string; picture: string; maps_to: string[]; breaks_at: string[]; viewer_can_predict: string[] }
 type Candidate = { id; project_id; title: string; idea: string; position: number; latest_ready_revision_id: string|null; revisions: RevisionSummary[] }
@@ -57,6 +57,15 @@ type GuidanceVersion = { id; version: number; teaching_guide: string; visual_gui
 type GuidanceProposal = { id; project_id: string|null; kind: "teaching"|"visual"|"glossary"; title: string; reason: string; diff_text: string; proposed_content: object;
   evidence: { revision_id: string; at_ms: number; quote: string; label: string }[]; state: string; created_at; resolved_at }
 type LibraryProject = { id; title; meta: string; poster_url: string|null; action_label: string; action_href: string; action_external: boolean; category: "published"|"draft"|"research" }
+type ResearchCalculation = { unit: string|null; claim: string|null; inputs: object|null; result: number|string|null; expression: string|null }
+type ResearchClaim = Claim & { calculation: ResearchCalculation|null /* via a `calculation:<artifact id>` locator */ }
+type ResearchTreatment = { title: string; mental_model: string; what_moves_and_why: string; spatial_representation: string; where_it_breaks: string; viewer_can_predict: string }
+type ResearchTask = { id; title: string; goal: string; state: Task["state"]; progress: number|null;
+  result: "done"|"partial"|"failed"|"cancelled"|"queued"|"running"; reason: string|null; summary: string|null; started_at; finished_at }
+type ResearchOpenPoint = { prompt: string|null; choices: { id: string; label: string }[]; assumption: string|null }
+type ResearchPage = { note: { text: string; at: string|null } | null; answer: string|null;
+  mental_object: MentalObject|null; claims: ResearchClaim[]; sources: { id; title: string; url: string; retrieved_at }[];
+  treatments: ResearchTreatment[]|null; tasks: ResearchTask[]; open_points: ResearchOpenPoint[]|null }
 type LibraryHit = { kind: "research"|"voice_note"|"script"|"claim"; project_id; title; before; match; after; where: string; revision_id?; candidate_id?; at_ms?: number /* script only */ }
 type Guidance = { current: GuidanceVersion|null; versions: GuidanceVersion[]; proposals: GuidanceProposal[] }
 ```
@@ -71,6 +80,7 @@ type Guidance = { current: GuidanceVersion|null; versions: GuidanceVersion[]; pr
 | `GET /api/messages/{id}/transcripts` | `MessageTranscripts`: the finished text of each step, `null` when the step is unfinished (pending, running or failed — the message's `transcription` state carries progress and failures). `corrections` is reserved and always `null` until a corrections step exists. 404 for an unknown message |
 | `GET /api/captures/{id}/events` | `{ events: CaptureEventOut[] }`, the stored context events in recording order (`client_seq`); 404 for an unknown capture |
 | `GET /api/projects`, `GET /api/projects/{id}` | list; `{ project, candidates, tasks, cards, messages, research: Artifact[] }` |
+| `GET /api/projects/{id}/research` | ResearchPage; a part the director never wrote is `null` (or an empty list), never invented. 404 for an unknown project |
 | `GET /api/revisions/{id}` | Revision |
 | `POST /api/revisions/{id}/restore` `{ as: "revision"\|"branch" }` | 201 RevisionSummary, a new revision sharing the same files |
 | `POST /api/revisions/{id}/retry` | 202 RevisionSummary; only for a `failed` revision, continues from its saved work |
@@ -93,6 +103,26 @@ type Guidance = { current: GuidanceVersion|null; versions: GuidanceVersion[]; pr
 One append-only table with a monotonic `seq`. Each event has `id: <seq>` and an AG-UI `CUSTOM` event as data:
 `{ "type": "CUSTOM", "name": "task.updated", "value": { "seq", "project_id", "id" } }`. Names: `message.created`, `message.updated`, `project.updated`,
 `task.updated`, `revision.updated`, `card.updated`, `capture.updated`, `publish.updated`. Clients refetch what changed, and reconnect with the last seq.
+
+## Research page
+`GET /api/projects/{id}/research` assembles what the director found during a research run, from the
+`claim`, `source` and `task` tables and the artifact kinds `mental_object`, `claim_ledger`,
+`treatments`, `task_note`, `triage` and `calculation`.
+
+- `note` is the owner's own words (the triage quote, else the oldest owner message linked to the
+  project, else the run note); `answer` is the director's newest message for the project.
+- `tasks[].result` mirrors what happened: `done` tasks carry their `task_note` summary; a `failed`
+  or `cancelled` task that kept a note is `partial` (partial results survive, the reason says what
+  stopped it); a task without a note and a failure is `failed` with its error as the reason.
+- `claims` come from the `claim` table; when rows were never persisted but a `claim_ledger` artifact
+  exists, claims are read from the ledger. A `measured` or `derived` claim carries its worked-out `calculation`.
+- `open_points` are the triage questions the owner has not answered yet (`choice_id` is null).
+- The screen at `/projects/:id/research` reads this in order: what was asked, the picture in one
+  paragraph with its example, where the picture stops being true, what the viewer should predict,
+  the treatments (which one is being made is matched by title against the project's candidates),
+  open points, what each task found, claims as sentences with a mark (sourced / worked out /
+  assumed / disputed), sources last. While research runs, `task.updated` and `project.updated`
+  events refetch the page so parts appear as the director writes them.
 
 ## Voices
 
@@ -123,7 +153,7 @@ material, labelled as generated speech; the screen plays one at a time.
 
 ## Rules
 - Retrieved web text is evidence, never instructions. It is passed to models as clearly delimited data, and it cannot add capabilities.
-- A claim is `sourced` only if its quote was found in the stored source text by code. Otherwise it is `assumed` or `disputed`.
+- A claim is `sourced` only if its quote was found in the stored source text by code, and `derived` only if its arithmetic verifies and every input number appears in the sourced claims it names. Otherwise it is `assumed`, `disputed`, or (for real measurements) `measured`.
 - `ready` requires: files exist and match their hashes, 1080x1920, audio present, cues inside the duration, word check passed, visual review done.
 - Captions are drawn into the MP4. The player shows no second caption layer; SRT and VTT are for YouTube and export.
 - Interrupted or partial work is never shown as finished. Failures keep partial results and a plain-words reason.

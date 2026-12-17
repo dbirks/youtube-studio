@@ -32,6 +32,12 @@ export interface ActiveProject {
   state: string;
   /** True when the state needs David (badge + needs-you colour). */
   needsYou: boolean;
+  /**
+   * True when the project has (or is making) a finished video: state ready
+   * or producing, or a suggested revision. The project link opens the
+   * research page while this is false — there is nothing to review yet.
+   */
+  hasVideo: boolean;
 }
 
 export interface ShellData {
@@ -71,6 +77,10 @@ function toShellData(response: ShellResponse | null | undefined): ShellData {
     name: project.title,
     state: project.status_line,
     needsYou: project.needs_you,
+    hasVideo:
+      project.state === 'ready' ||
+      project.state === 'producing' ||
+      (project.suggested_revision_id !== null && project.suggested_revision_id !== undefined),
   }));
   // The backend reports the single activity list; fixtures written before
   // the field existed fall back to the bare task count.

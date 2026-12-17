@@ -7,6 +7,7 @@ import Capture from './screens/capture';
 /* Every other screen is its own lazy file. */
 const Home = lazy(() => import('./screens/home'));
 const Review = lazy(() => import('./screens/review'));
+const Research = lazy(() => import('./screens/research'));
 const Compare = lazy(() => import('./screens/compare'));
 const Versions = lazy(() => import('./screens/versions'));
 const Narrate = lazy(() => import('./screens/narrate'));
@@ -23,6 +24,7 @@ export function AppRoutes() {
       <Route path="/" element={<Home />} />
       <Route path="/capture" element={<Capture />} />
       <Route path="/projects/:projectId/review" element={<Review />} />
+      <Route path="/projects/:projectId/research" element={<Research />} />
       <Route path="/projects/:projectId/compare" element={<Compare />} />
       <Route path="/projects/:projectId/versions" element={<Versions />} />
       <Route path="/projects/:projectId/narrate" element={<Narrate />} />

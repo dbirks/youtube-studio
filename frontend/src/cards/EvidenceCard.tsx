@@ -8,7 +8,7 @@ import { Tag } from '../ui';
 export interface EvidenceCardProps {
   payload: {
     claim: string;
-    status: 'sourced' | 'assumed' | 'disputed' | 'measured';
+    status: 'sourced' | 'assumed' | 'disputed' | 'measured' | 'derived';
     source: {
       title: string;
       url: string;
@@ -21,10 +21,12 @@ export interface EvidenceCardProps {
   interactive: boolean;
 }
 
-/** Sourced and measured evidence shows the ok "source" tag; disputed and
+/** Sourced, measured and worked-out evidence shows the ok "source" tag; disputed and
  * assumed show the amber "assumed" tag (handoff tokens). */
 function tagKind(status: EvidenceCardProps['payload']['status']): 'source' | 'assumed' {
-  return status === 'sourced' || status === 'measured' ? 'source' : 'assumed';
+  return status === 'sourced' || status === 'measured' || status === 'derived'
+    ? 'source'
+    : 'assumed';
 }
 
 function formatRetrieved(retrievedAt: string | null): string {
