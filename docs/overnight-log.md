@@ -190,3 +190,14 @@ Decisions made while building without David present, and what was observed. Newe
   because `docker kill` keeps the container and its host name). A second Retry of the same revision reused the first
   retry's workflow id and did nothing. Compose and docs fixed; recovery and retry ids briefed.
 - Usefulness: the failure text "No scene line compiled" was shown when the renderer was never reached.
+- 2026-12-18 00:46: first video finished in Docker ("Three Keys, One Joined Answer", 81.3 s, 1080x1920). Checks: format,
+  duration, captions, caption text, loudness, claims (5 sourced), final frames pass; warnings: "En-gram" heard as
+  "N-gram", text smaller than 34 px at 0:28/0:52/1:09, two scene sentences not shown. Restart evidence: director killed
+  and its container recreated (new container id) during production; it continued under the fixed executor id, still
+  4 revisions, the slot and renders went on.
+- My review of its frames: calm, large objects, readable captions; but the slabs (unigram/bigram/trigram) carry no
+  sign of what they hold, an empty picture at 0:20 and nearly empty at 1:14, tiny chips ("vec", "h"). "Engram" and
+  "n-gram" sound the same, so a listener cannot tell them apart. Prompt changes: a thing the speaker names shows what
+  it is looked up by; alike-sounding names get a word that tells them apart.
+- Usefulness: status texts go stale ("Waiting for a render slot" on the video that holds the slot, "Running final
+  checks" on a ready video, "Waiting for the renderer" during a normal final render longer than 120 s).

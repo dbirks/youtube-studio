@@ -66,8 +66,8 @@ async def run_scene_judge(
         if answered != order:
             last_bad.append(f"scene_answers {answered} instead of {order}")
             raise ModelRetry(
-                f"Answer 'with the sound off, would you know what each thing is?' for every "
-                f"sheet in this order: {order}"
+                "Answer 'with the sound off and ignoring name tags, would you know what "
+                f"happens?' for every sheet in this order: {order}"
             )
         if out.best not in ctx.deps:
             last_bad.append(f"best {out.best!r} not in sheets")
@@ -100,12 +100,13 @@ async def run_scene_judge(
         for entry in sheet["sentences"]:
             parts.append(f'- {entry["line_id"]}: "{entry["text"]}"')
     parts.append(
-        "First, for every sheet in order, answer: with the sound off, would you know what each "
-        "thing is? (would_know and a short why). Then pick ONE sheet id as best: with the "
-        "sound off, which one lets a viewer understand what happens? Is the thing the sentence "
-        "is about there as an object, not only as a word? Does something change in every "
-        "sentence? Say briefly why, and name at most three sentences of the winner that do "
-        "not show what they say. Return SceneJudge."
+        "First, for every sheet in order, answer: with the sound off and ignoring every name "
+        "tag, heading or label that only names a thing, would you know what happens? (would_know "
+        "and a short why). Words the things hold (the word or value looked up, a count that "
+        "changes) do count. Then pick ONE sheet id as best: which one shows what happens by what "
+        "moves, lights up, joins or goes away, not by which tags appear? A sentence whose pictures "
+        "differ only in tags does not show what it says. Say briefly why, and name at most three "
+        "sentences of the winner that do not show what they say. Return SceneJudge."
     )
 
     async def call():

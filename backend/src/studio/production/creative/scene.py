@@ -48,7 +48,7 @@ class JudgeMiss(BaseModel):
 
 
 class SceneKnowledge(BaseModel):
-    """One scene's answer to: with the sound off, would you know what each thing is?"""
+    """One scene's answer: sound off, ignoring name tags, would you know what happens?"""
 
     model_config = ConfigDict(extra="forbid")
 

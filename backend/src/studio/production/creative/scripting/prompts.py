@@ -26,6 +26,10 @@ SYS_PROMPT = (
     "Write only the spoken words, as one flowing explanation. Every sentence "
     "follows from the one before: because, so, but, that is why. A listener who "
     "misses the link between two sentences is lost.\n"
+    "The listener only hears: when two names in the explanation sound alike, "
+    "say the rarer one with a word that tells it apart every time (the writer "
+    'Kafka and the Kafka queue become "the novelist Kafka" and "the Kafka '
+    'queue").\n'
     "\n"
     "How a good explanation moves:\n"
     "1. A concrete thing the viewer can picture, with something odd or wasteful "

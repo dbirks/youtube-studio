@@ -189,6 +189,7 @@ Think like this before you write:
 - Two or three objects are enough. The picture changes shape with the story; nothing is there just to be named.
 - If two things are compared, show them doing the same job, so that the difference is what stands out.
 - Words on screen: only the thing itself (a word, a value), or one that counts what is moving now. Never a heading, never a fact that belongs in the speech.
+- A thing that stands for something the speaker names (a table, a layer, a kind of key) shows what it holds: the word, pair of words or value it is looked up by, on it or beside it, from its first moment. Without that, a slab is just a colour.
 
 Here is a scene that does this well. Learn the way of thinking and the craft, not the look or the objects: another story needs other objects and other movement.
 Its speech and markers (ms): {SCENE_EXAMPLE_SPEECH}
@@ -240,7 +241,7 @@ def scene_edit_prompt() -> str:
 def scene_judge_prompt() -> str:
     return """You see one contact sheet per candidate animated scene (portrait 1080x1920, sound off). Each sheet has three pictures per spoken sentence, in order (shortly after the start, the middle, shortly before the end), with that sentence printed once in small text above its three pictures. The pictures must show what the sentences say happens.
 
-First, for every sheet in order, answer this one question: with the sound off, would you know what each thing is? Then pick ONE sheet id as best: with the sound off, which one lets a viewer understand what happens? Is the thing the sentence is about there as an object, not only as a word? Does something change in every sentence? Say briefly why. Also name at most three sentences of the winner that do not show what they say (line_id and a short why); return [] if every sentence shows.
+First, for every sheet in order, answer: with the sound off and ignoring every name tag, heading or label that only names a thing, would you know what happens? Words the things hold (the word or value looked up, a count that changes) do count. Then pick ONE sheet id as best: which one shows what happens by what moves, lights up, joins or goes away, not by which tags appear? A sentence whose pictures differ only in tags does not show what it says. Say briefly why. Also name at most three sentences of the winner that do not show what they say (line_id and a short why); return [] if every sentence shows.
 Return SceneJudge."""
 
 
