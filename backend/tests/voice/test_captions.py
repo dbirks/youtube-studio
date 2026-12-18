@@ -92,6 +92,90 @@ def test_no_overlaps():
         assert previous.end_s <= following.start_s + 1e-9
 
 
+# --- short-cue repair (a short caption is style, not integrity; ADR 0007) -----------
+
+
+def test_short_word_group_merges_with_neighbour_in_same_sentence():
+    # "One two" is spoken too fast to be its own cue; it merges with the rest
+    # of the same sentence instead of being dropped or left short.
+    words = _words(
+        [
+            ("One", 0.0, 0.1),
+            ("two", 0.1, 0.2),
+            ("and", 0.2, 0.35),
+            ("three", 0.35, 0.5),
+            ("four", 0.5, 0.65),
+            ("five", 0.65, 0.8),
+            ("six.", 0.8, 0.95),
+        ]
+    )
+    cues = build_cues(words, audio_end_s=1.5)
+    assert len(cues) == 1
+    assert cues[0].text == "One two and three four five six."
+    assert cues[0].duration_s >= 0.8
+    assert validate_cues(cues, audio_duration_s=1.5) == []
+
+
+def test_short_cue_extends_instead_of_merging_across_sentences():
+    # "Go now." closes a sentence, so it never merges with the next sentence;
+    # it extends into the silence after it instead.
+    words = _words(
+        [
+            ("Go", 0.0, 0.2),
+            ("now.", 0.2, 0.4),
+            ("The", 1.0, 1.2),
+            ("table", 1.2, 1.4),
+            ("is", 1.4, 1.6),
+            ("huge.", 1.6, 1.8),
+        ]
+    )
+    cues = build_cues(words, audio_end_s=2.5)
+    assert cues[0].text == "Go now."
+    assert cues[0].end_s == 1.0  # extended into the gap, not merged
+    assert cues[0].duration_s >= 0.8
+    assert validate_cues(cues, audio_duration_s=2.5) == []
+
+
+def test_final_short_cue_extends_into_trailing_silence():
+    words = _words(
+        [
+            ("Go", 0.0, 0.2),
+            ("now.", 0.2, 0.4),
+            ("The", 1.0, 1.2),
+            ("table", 1.2, 1.4),
+            ("is", 1.4, 1.6),
+            ("huge.", 1.6, 1.75),
+        ]
+    )
+    cues = build_cues(words, audio_end_s=3.0)
+    assert cues[-1].end_s == 3.0  # the trailing silence is room enough
+    assert validate_cues(cues, audio_duration_s=3.0) == []
+
+
+def test_merge_never_exceeds_the_word_or_line_budget():
+    # Dense speech: "One two" cannot merge with the 6-word continuation (8 > 7
+    # words) and there is no silence to extend into. It stays short and is
+    # reported; repairing it would break a caption rule, so nothing does.
+    words = _words(
+        [
+            ("One", 0.0, 0.08),
+            ("two", 0.08, 0.16),
+            ("the", 0.16, 0.24),
+            ("small", 0.24, 0.32),
+            ("table", 0.32, 0.4),
+            ("is", 0.4, 0.48),
+            ("huge", 0.48, 0.56),
+            ("today.", 0.56, 0.64),
+        ]
+    )
+    cues = build_cues(words, audio_end_s=2.0)
+    violations = validate_cues(cues, audio_duration_s=2.0)
+    assert any("duration" in violation for violation in violations)
+    assert any("could not be repaired" in " ".join(cue.warnings) for cue in cues)
+    # The merge was refused, not forced: no cue exceeds the word budget.
+    assert all(len(cue.text.split()) <= 7 for cue in cues)
+
+
 def test_glue_keeps_units_whole():
     words = _words(
         [

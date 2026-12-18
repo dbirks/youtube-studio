@@ -160,6 +160,44 @@ async def test_time_rejects_invalid_script(tmp_path):
         await time(script, narration, asr_words=[])
 
 
+async def test_unrepairable_short_cue_survives_as_a_violation(tmp_path):
+    # A two-word sentence spoken too fast, with no pause after it and a
+    # two-word sentence after that: no merge fits inside the sentence rules,
+    # no silence to extend into, and the neighbour cannot lend a word. The
+    # cue stays short as a reported violation instead of breaking the video.
+    data = make_script_dict(
+        segments=[
+            {"id": "s1", "written": "The table is huge.", "scene_id": "a"},
+            {"id": "s2", "written": "Go now.", "scene_id": "a", "pause_after_ms": 0},
+            {"id": "s3", "written": "Stop here.", "scene_id": "b"},
+        ],
+    )
+    script = parse_script(data)
+    narration = build_narration(script, tmp_path / "narr", Glossary([]))
+    result = await time(script, narration, asr_words=auto_words(narration))
+    short = [v for v in result.caption_violations if "duration" in v]
+    assert short, result.caption_violations
+    assert "Go now." in " ".join(cue.text for cue in result.cues)
+
+
+def test_caption_timing_warning_is_a_warn_check_never_a_failure():
+    from studio.production.media.timing import caption_timing_warning
+
+    clean = caption_timing_warning([])
+    assert clean["code"] == "caption_timing"
+    assert clean["status"] == "pass"
+    warned = caption_timing_warning(
+        ["cue 17: duration 0.56s < 0.8s", "cue 38: duration 0.48s < 0.8s"]
+    )
+    assert warned["code"] == "caption_timing"
+    assert warned["status"] == "warn"
+    assert "0.56s" in warned["detail"] and "0.48s" in warned["detail"]
+    # The shape is the extra-check row shape step_checks appends.
+    from studio.production.media.script import CheckRow
+
+    CheckRow(**warned)
+
+
 # --------------------------------------------------------------------------
 # SIGKILL mid-function: the worker blocks inside the joined-audio
 # transcription; the restart must reproduce the same padded audio.

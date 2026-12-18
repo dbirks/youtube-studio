@@ -38,6 +38,31 @@ def test_tokenize_drops_punctuation_only_tokens():
         ("don't", "do not"),
         ("cannot", "can not"),
         ("can not", "can not"),
+        # Hyphen joining spans possessives: "En-gram's" used to be dropped.
+        ("En-gram's", "engram's"),
+        ("Engram's", "engram's"),
+        ("e-mail", "email"),
+        ("email", "email"),
+        # Digit + scale folds to the same numeral as the number words.
+        ("384 million", "384000000"),
+        ("three hundred eighty-four million", "384000000"),
+        ("1.5 billion", "1500000000"),
+        ("one point five billion", "1500000000"),
+        ("24 thousand", "24000"),
+        ("twenty-four thousand", "24000"),
+        ("2 thousand and 5", "2005"),
+        ("two thousand and five", "2005"),
+        ("2 million and 300 thousand", "2300000"),
+        # British/American spelling variants (explicit table + inflections).
+        ("neighbours", "neighbors"),
+        ("neighbors", "neighbors"),
+        ("neighbour", "neighbor"),
+        ("colour", "color"),
+        ("modelling", "modeling"),
+        ("centre", "center"),
+        ("grey", "gray"),
+        ("analyse", "analyze"),
+        ("travelling", "traveling"),
     ],
 )
 def test_equivalences(text: str, expected: str):
@@ -63,6 +88,13 @@ def test_equivalences(text: str, expected: str):
         ("softmax", "soft max plus"),
         ("I N T four", "I N T five"),
         ("it's", "its"),  # contraction expands; bare "its" must stay different
+        # Tonight's word-check false alarms, reversed: near misses must differ.
+        ("En-gram's", "Graham's"),  # joining must not merge real names
+        ("384 million", "384 thousand"),  # a different scale is a different number
+        ("1.5 billion", "1.5 million"),
+        ("two thousand and five", "2 thousand and 6"),
+        ("neighbours", "neighbor"),  # plural stays plural; only spelling joins
+        ("colour", "collar"),  # unlisted words are never touched
     ],
 )
 def test_substitutions_are_never_hidden(left: str, right: str):
@@ -71,6 +103,14 @@ def test_substitutions_are_never_hidden(left: str, right: str):
 
 def test_ain_not_is_not_expanded():
     assert canonical_text("ain't") == "ain't"
+
+
+def test_spelling_table_does_not_touch_unlisted_words():
+    # The table is explicit data: words that only look similar keep their form.
+    assert canonical_text("collar") == "collar"
+    assert canonical_text("collars") == "collars"
+    # Unlisted derived forms are not joined either (the table is reviewed data).
+    assert canonical_text("colourful") == "colourful"
 
 
 def test_number_word_parser_rejects_non_numbers():

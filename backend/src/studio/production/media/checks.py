@@ -197,7 +197,14 @@ def _captions_check(final: FinalInput, duration_s: float) -> CheckItem:
             "pass",
             f"{len(cues)} cues inside the duration, no overlaps",
         )
-    return CheckItem("captions", "Caption timing", "fail", "; ".join(violations[:8]))
+    # Only captions that are in the wrong place damage the video; length and display time are style
+    # (ADR 0007) and become a warning.
+    broken = [v for v in violations if any(part in v for part in _BROKEN_CUE)]
+    status = "fail" if broken else "warn"
+    return CheckItem("captions", "Caption timing", status, "; ".join((broken or violations)[:8]))
+
+
+_BROKEN_CUE = ("overlaps previous cue", "end before start", "ends past audio end")
 
 
 def _caption_text_check(final: FinalInput) -> CheckItem:

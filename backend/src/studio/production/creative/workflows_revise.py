@@ -69,6 +69,7 @@ from studio.production.creative.state import (
 )
 from studio.production.creative.vision_agents import run_revision_compare
 from studio.production.media.script import CheckRow
+from studio.production.media.timing import caption_timing_warning
 from studio.production.media.timing import time as time_stage
 
 
@@ -321,10 +322,9 @@ async def step_revise_time(
             )
         finally:
             await close_client(client)
-        if timing.caption_violations:
-            raise RuntimeError(
-                "Caption timing rules were not met: " + "; ".join(timing.caption_violations[:6])
-            )
+        # A short caption is style, not integrity (ADR 0007): the violations
+        # stay in the timing payload and surface as the "caption_timing"
+        # warning check instead of failing the revision.
         seconds = timing.duration_ms / 1000.0
         if not 45.0 <= seconds <= 90.0:
             raise RuntimeError(
@@ -801,7 +801,11 @@ async def _drive_revise(
         revision_id_str, int(timing["duration_ms"]), final_json, "revise.final_sanity"
     )
     sanity = json.loads(sanity_json)
-    extra_checks = [compare["comparison_check"], sanity["check"]]
+    extra_checks = [
+        compare["comparison_check"],
+        sanity["check"],
+        caption_timing_warning(list(timing.get("caption_violations") or [])),
+    ]
     checks_json = await step_checks(
         revision_id_str,
         _json(start["input"]),

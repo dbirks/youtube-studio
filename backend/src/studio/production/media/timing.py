@@ -277,6 +277,31 @@ def recut_short_cues(
     return result
 
 
+def caption_timing_warning(caption_violations: list[str]) -> dict[str, str]:
+    """The "caption_timing" extra check for cues that are still short.
+
+    A short caption is style, not integrity (ADR 0007): :func:`build_cues`
+    merges what it can within a sentence and extends into silence,
+    :func:`recut_short_cues` re-cuts the rest at word boundaries. Whatever
+    still measures short is reported as a warning with this check's shape
+    ({code, label, status, detail}); it never fails the video.
+    """
+    short = [violation for violation in caption_violations if "duration" in violation]
+    if not short:
+        return {
+            "code": "caption_timing",
+            "label": "Caption timing",
+            "status": "pass",
+            "detail": f"every cue lasts at least {MIN_CUE_DURATION_S:g} seconds",
+        }
+    return {
+        "code": "caption_timing",
+        "label": "Caption timing",
+        "status": "warn",
+        "detail": f"{len(short)} cue(s) still short after repair: " + "; ".join(short[:8]),
+    }
+
+
 async def time(  # noqa: A001 - the task names this stage "time"
     script: Script,
     narration: NarrationResult,
@@ -345,7 +370,7 @@ async def time(  # noqa: A001 - the task names this stage "time"
             )
         )
 
-    cues = enforce_onset_policy(build_cues(timed_written), pcm, rate)
+    cues = enforce_onset_policy(build_cues(timed_written, audio_end_s=duration_s), pcm, rate)
     violations = validate_cues(cues, audio_duration_s=duration_s)
     if any("duration" in violation for violation in violations):
         cues = recut_short_cues(timed_written, cues)

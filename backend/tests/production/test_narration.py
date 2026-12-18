@@ -350,3 +350,18 @@ def test_two_workers_at_once_produce_identical_output(tmp_path):
         other = reference / path.name
         assert other.exists(), f"{path.name} missing from the reference run"
         assert path.read_bytes() == other.read_bytes(), f"{path.name} differs"
+
+
+def test_each_retake_is_said_differently_with_the_same_words():
+    """The voice gives the same sound for the same text: a retake must change speed or pauses."""
+    from studio.production.media.narration import _retake_delivery
+    from studio.voice.textnorm import canonical_text
+    from studio.voice.tts import VoiceProfile
+
+    spoken = "Doesn't En-gram's second layer earn its cost?"
+    profile = VoiceProfile(model="kokoro-82m", voice="af_heart")
+    takes = [_retake_delivery(spoken, profile, index) for index in (1, 2, 3)]
+    assert len({(text, take.speed) for text, take in takes}) == 3
+    assert takes[1][0] == "Doesn't, En-gram's second layer earn its cost?"
+    for text, _take in takes:
+        assert canonical_text(text) == canonical_text(spoken)

@@ -210,6 +210,15 @@ async def test_caption_timing_check(tmp_path, media):
     items = items_by_code(await check(final, client=fake, glossary=Glossary([])))
     assert items["captions"].status == "fail"
     assert "overlaps" in items["captions"].detail
+    # A caption shown too briefly is style: a warning, the video stays.
+    brief = [
+        CueRow(start_ms=0, end_ms=400, text="The table is huge."),
+        CueRow(start_ms=400, end_ms=2000, text="One lookup does not read a row."),
+    ]
+    final = make_final(tmp_path, media, cues=brief)
+    items = items_by_code(await check(final, client=fake, glossary=Glossary([])))
+    assert items["captions"].status == "warn", items["captions"].detail
+    assert "duration" in items["captions"].detail
 
 
 async def test_caption_text_equality_check(tmp_path, media):

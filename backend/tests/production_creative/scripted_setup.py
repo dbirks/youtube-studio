@@ -126,7 +126,9 @@ def _id_with_number(claims: dict[str, str], number: str) -> str:
     return next(iter(claims), "c1")
 
 
-def scripted_screen(prompt: str, *, mutate: bool = False) -> dict[str, Any]:
+def scripted_screen(
+    prompt: str, *, mutate: bool = False, scenario: str = "happy"
+) -> dict[str, Any]:
     claims = _claim_ids(prompt)
     c24 = _id_with_number(claims, "24")
     c8 = _id_with_number(claims, "8")
@@ -209,6 +211,21 @@ def scripted_screen(prompt: str, *, mutate: bool = False) -> dict[str, Any]:
         lines[0]["text"] = (
             "Why does one lookup read 24 rows clearly from a table held in host memory?"
         )
+    if scenario == "short_caption":
+        # A two-word sentence spoken too fast, with no pause after it and a
+        # two-word first cue behind it: no caption repair can reach 0.8 s.
+        # The pipeline must carry it as the "caption_timing" warning and
+        # finish the video instead of failing on caption rules.
+        for line in lines:
+            if line["id"] == "s9":
+                line["text"] = "Go now."
+                line["pause_after_ms"] = 0
+            elif line["id"] == "s10":
+                line["text"] = (
+                    "Stop now the small table is huge today and the whole footprint "
+                    "scales with rows and width rather than with the depth of the "
+                    "transformer model."
+                )
     return {
         "language": "en",
         "title": "One lookup reads 24 rows",

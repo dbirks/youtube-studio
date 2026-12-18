@@ -100,7 +100,7 @@ def _run_produce(
         }
         for row in rows
     }
-    screen = scripted_screen(ledger_prompt(claims))
+    screen = scripted_screen(ledger_prompt(claims), scenario=scenario)
     save_checkpoint(
         tmp_path / "work" / ids["revision_id"],
         "script",

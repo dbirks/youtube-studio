@@ -121,6 +121,18 @@ def _units(words: list[TimedWrittenWord], glue: frozenset[str]) -> list[list[Tim
     return units
 
 
+def _ends_sentence(cue: Cue) -> bool:
+    """True when the cue's last word closes a sentence (merges stop here)."""
+    return bool(_SENTENCE_END_RE.search(cue.lines[-1]))
+
+
+def _merge_fits(merged_text: str, max_words: int, max_chars: int, max_lines: int) -> bool:
+    """A merged cue may never break the word or line-budget rules."""
+    if len(merged_text.split()) > max_words:
+        return False
+    return len(_wrap(merged_text, max_chars)) <= max_lines
+
+
 def _end_score(words: list[TimedWrittenWord]) -> int:
     """Score for ending a cue after ``words``: sentence end > clause end > none."""
     previous = words[-1]
@@ -202,48 +214,88 @@ def build_cues(
         lines = tuple(_wrap(text, max_chars))
         cues.append(Cue(index=index + 1, start_s=start, end_s=end, lines=lines))
 
-    # Enforce minimum duration and no overlaps: extend into the following gap,
-    # or merge with the next cue when extension cannot reach the minimum.
-    warnings: dict[int, list[str]] = {index: [] for index in range(len(cues))}
+    # Enforce minimum duration and no overlaps. A short caption is style, not
+    # integrity (ADR 0007), so it is repaired here and never discarded: merge
+    # the cue with a neighbour in the same sentence while the merged cue still
+    # fits the word and line budgets (the shorter neighbour wins), otherwise
+    # extend it into the silence after it. A cue no repair can fix stays short
+    # and carries a warning; validate_cues reports it and the pipeline turns it
+    # into the "caption_timing" warning check instead of losing the video.
     repaired: list[Cue] = []
-    skip_next = False
+    consumed: set[int] = set()
     for index in range(len(cues)):
-        if skip_next:
-            skip_next = False
+        if index in consumed:
             continue
         cue = cues[index]
         if cue.duration_s >= min_duration_s:
             repaired.append(cue)
             continue
-        if index + 1 < len(cues):
-            next_cue = cues[index + 1]
-            if next_cue.start_s - cue.start_s >= min_duration_s:
-                repaired.append(
-                    Cue(cue.index, cue.start_s, next_cue.start_s, cue.lines, cue.warnings)
-                )
-                continue
-            merged_words = len(cue.text.split()) + len(next_cue.text.split())
-            if merged_words <= max_words:
-                merged_text = f"{cue.text} {next_cue.text}"
-                merged_lines = tuple(_wrap(merged_text, max_chars))
-                repaired.append(
-                    Cue(cue.index, cue.start_s, next_cue.end_s, merged_lines, cue.warnings)
-                )
-                skip_next = True
-                continue
-            warnings[index].append(f"short cue ({cue.duration_s:.2f}s) extended to next cue start")
-            repaired.append(Cue(cue.index, cue.start_s, next_cue.start_s, cue.lines, cue.warnings))
+        notes: list[str] = []
+        # 1. Merge with a neighbour in the same sentence within budget.
+        neighbours: list[int] = []
+        if index > 0 and (index - 1) not in consumed and not _ends_sentence(cues[index - 1]):
+            neighbours.append(index - 1)
+        if index + 1 < len(cues) and not _ends_sentence(cue):
+            neighbours.append(index + 1)
+        best: tuple[int, int] | None = None  # (merged word count, neighbour index)
+        for neighbour in neighbours:
+            other = cues[neighbour]
+            merged_text = (
+                f"{other.text} {cue.text}" if neighbour < index else f"{cue.text} {other.text}"
+            )
+            if _merge_fits(merged_text, max_words, max_chars, max_lines):
+                count = len(merged_text.split())
+                if best is None or count < best[0]:
+                    best = (count, neighbour)
+        if best is not None:
+            neighbour = best[1]
+            other = cues[neighbour]
+            merged_text = (
+                f"{other.text} {cue.text}" if neighbour < index else f"{cue.text} {other.text}"
+            )
+            merged = Cue(
+                index=min(cue.index, other.index),
+                start_s=min(cue.start_s, other.start_s),
+                end_s=max(cue.end_s, other.end_s),
+                lines=tuple(_wrap(merged_text, max_chars)),
+                warnings=cue.warnings + other.warnings,
+            )
+            if neighbour < index:
+                # The neighbour was appended in the previous iteration; replace
+                # it with the merged cue and consume this one.
+                repaired[-1] = merged
+                consumed.add(index)
+            else:
+                consumed.add(neighbour)
+                repaired.append(merged)
             continue
-        # Final cue: extend into trailing silence (captions may outlast speech).
-        warnings[index].append(f"short final cue ({cue.duration_s:.2f}s) extended")
-        repaired.append(
-            Cue(cue.index, cue.start_s, cue.start_s + min_duration_s, cue.lines, cue.warnings)
-        )
+        # 2. Extend into the silence after the cue, up to the next cue's start.
+        if index + 1 < len(cues) and cues[index + 1].start_s - cue.start_s >= min_duration_s:
+            repaired.append(
+                Cue(cue.index, cue.start_s, cues[index + 1].start_s, cue.lines, cue.warnings)
+            )
+            continue
+        # 3. A final cue may outlast the speech: extend into the trailing silence.
+        if index == len(cues) - 1:
+            target = cue.start_s + min_duration_s
+            if audio_end_s is not None:
+                target = max(target, audio_end_s)
+            if audio_end_s is None or audio_end_s - cue.start_s < min_duration_s - 1e-9:
+                notes.append(f"short final cue ({cue.duration_s:.2f}s) extended")
+            repaired.append(
+                Cue(cue.index, cue.start_s, target, cue.lines, cue.warnings + tuple(notes))
+            )
+            continue
+        # 4. No repair fits: keep the cue short (extended to the next start at
+        #    most) and report it; the warning check carries it, not a failure.
+        end_s = max(cue.end_s, cues[index + 1].start_s)
+        notes.append(f"short cue ({cue.duration_s:.2f}s) could not be repaired")
+        repaired.append(Cue(cue.index, cue.start_s, end_s, cue.lines, cue.warnings + tuple(notes)))
     cues = repaired
 
     result: list[Cue] = []
-    for index, cue in enumerate(cues):
-        extra = tuple(warnings[index])
+    for cue in cues:
+        extra = cue.warnings
         if len(cue.lines) > 1 or any(len(line) > max_chars for line in cue.lines):
             extra += ("line budget exceeded",)
         if len(cue.text.split()) < min_words:

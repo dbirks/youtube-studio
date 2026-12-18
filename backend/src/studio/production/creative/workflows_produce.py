@@ -122,6 +122,7 @@ from studio.production.media import narrate
 from studio.production.media.narration import NarrationResult
 from studio.production.media.render import RenderJob
 from studio.production.media.script import CheckRow
+from studio.production.media.timing import caption_timing_warning
 from studio.production.media.timing import time as time_stage
 
 
@@ -552,10 +553,9 @@ async def step_time_produce(
         )
     finally:
         await close_client(client)
-    if timing.caption_violations:
-        raise RuntimeError(
-            "Caption timing rules were not met: " + "; ".join(timing.caption_violations[:6])
-        )
+    # A short caption is style, not integrity (ADR 0007): the violations stay
+    # in the timing payload and surface as the "caption_timing" warning check
+    # instead of failing the video.
     seconds = timing.duration_ms / 1000.0
     if not 45.0 <= seconds <= 90.0:
         raise RuntimeError(
@@ -1549,6 +1549,7 @@ async def _drive_produce(
         _scene_judge_warning_check(best),
         _word_warning_check(best),
         sanity["check"],
+        caption_timing_warning(list(timing.get("caption_violations") or [])),
     ]
     checks_json = await step_checks(
         revision_id_str,

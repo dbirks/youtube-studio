@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -249,7 +250,8 @@ async def _retake(
     best_pcm, best_heard, best_report = rec.pcm, rec.heard, rec.report
     best_attempt: RetakeAttempt | None = original
     for attempt_index in range(1, max_retakes + 1):
-        pcm, _elapsed = await synthesize_text(client, rec.spoken, rec.profile)
+        text, profile = _retake_delivery(rec.spoken, rec.profile, attempt_index)
+        pcm, _elapsed = await synthesize_text(client, text, profile)
         wav_path = out_dir / f"segment-{rec.segment.id}-retake-{attempt_index}.wav"
         await write_atomic_wav_async(wav_path, pcm, rec.profile.sample_rate)
         heard = await _transcribe_text(client, wav_path, check_model)
@@ -276,6 +278,23 @@ async def _retake(
     ]
     rec.pcm, rec.heard, rec.report = best_pcm, best_heard, best_report
     rec.status = STATUS_PASS if (best_report is not None and best_report.ok) else STATUS_FAIL
+
+
+#: How each retake is said differently: the same words, so the script and captions stay as they are.
+#: The voice gives the same sound for the same text, so a retake of the identical text is wasted.
+_RETAKE_DELIVERIES = ((0.9, False), (1.0, True), (0.85, True))
+
+
+def _retake_delivery(
+    spoken: str, profile: VoiceProfile, attempt_index: int
+) -> tuple[str, VoiceProfile]:
+    """Attempt 1 slower, 2 with a short pause before each name, 3 slower with pauses.
+
+    Seen on 2026-12-17: "Doesn't Engram's" was run together into "Doesn't Graham's" four times.
+    """
+    speed, pauses = _RETAKE_DELIVERIES[(attempt_index - 1) % len(_RETAKE_DELIVERIES)]
+    text = re.sub(r"(?<=[a-z'’]) (?=[A-Z])", ", ", spoken) if pauses else spoken
+    return text, dataclasses.replace(profile, speed=profile.speed * speed)
 
 
 def _diff_count(report: VerificationReport) -> int:

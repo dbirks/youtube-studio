@@ -40,6 +40,21 @@ def test_plan_misses_and_layout_facts_are_warnings_not_gates(database_url, tmp_p
     assert statuses["caption_text"] == "pass"
 
 
+def test_short_caption_is_a_warning_and_the_video_continues(database_url, tmp_path, dbos_schema):
+    # A cue no repair can fix (a lone fast sentence with no room to merge or
+    # extend) must not throw the video away: the run finishes and the checks
+    # carry a "caption_timing" warning instead (ADR 0007: style, not integrity).
+    row, _ids, artifacts, _roles = _run_produce(
+        database_url, tmp_path, dbos_schema, "short_caption"
+    )
+    assert row["state"] == "ready", row["error"]
+    checks = {item["code"]: item for item in row["checks"]}
+    assert checks["caption_timing"]["status"] == "warn"
+    assert "duration" in checks["caption_timing"]["detail"]
+    assert row["render_sha256"]
+    assert artifacts["creative_manifest"]
+
+
 def test_worse_new_sheet_dropped_and_best_old_kept(database_url, tmp_path, dbos_schema):
     row, _ids, artifacts, roles = _run_produce(
         database_url, tmp_path, dbos_schema, "judge_keeps_old"
