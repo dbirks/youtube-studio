@@ -52,31 +52,188 @@ def is_fatal(diff: WordDiff) -> bool:
     return _is_number(expected) and _is_number(heard) and expected != heard
 
 
-def reviewed_heard_as(diff: WordDiff, glossary: Glossary | None) -> str | None:
+def _strip_possessive_plural(canonical: str) -> str:
+    """Strip a trailing possessive or plural from a canonical form.
+
+    ``qwen's`` -> ``qwen``, ``qns`` -> ``qn``. Only trailing inflections are
+    removed, and ``ss`` is never stripped (``class`` stays ``class``). The
+    term is the same word inflected, so inflected forms compare equal to the
+    base form when matching reviewed glossary spellings.
+    """
+    stripped = canonical
+    while stripped.endswith("'s") or stripped.endswith("\u2019s"):
+        stripped = stripped[:-2]
+    if len(stripped) > 1 and stripped.endswith("s") and not stripped.endswith("ss"):
+        stripped = stripped[:-1]
+    return stripped
+
+
+def _canonical_forms(surface: str) -> list[str]:
+    return [token.canonical for token in normalize(surface)]
+
+
+@dataclass(frozen=True)
+class ReviewedMatch:
+    """A difference explained by a reviewed ``heard_as`` spelling.
+
+    ``expected_span`` is the ``[start, end)`` range of expected tokens the
+    glossary term covers when the term spans several tokens (e.g. the spoken
+    form ``Q WEN``); ``None`` otherwise. Differences strictly inside a span
+    are parts of the same term and are explained by the same spelling (the
+    word check splits a multi-token term into a substitution plus surplus
+    omitted/added tokens).
+    """
+
+    spelling: str
+    expected_span: tuple[int, int] | None = None
+
+
+def reviewed_match(
+    diff: WordDiff,
+    glossary: Glossary | None,
+    expected_tokens: list[str] | None = None,
+) -> ReviewedMatch | None:
     """Return the reviewed ``heard_as`` spelling matching this difference.
 
     Matches when the difference's expected word canonicalises to a glossary
     entry's written or spoken form, and what the ASR heard is one of that
-    entry's ``heard_as`` spellings (compared canonically). Such differences
-    are warnings, never silent passes.
+    entry's ``heard_as`` spellings (compared canonically). Possessive and
+    plural inflections are stripped on both sides, so ``Qwen's`` matches
+    ``Q WEN`` and ``QN``/``QN's``/``QNs`` all match the reviewed ``QN``.
+    Multi-token spoken forms (``Q WEN``) are matched as a span of the
+    expected tokens starting at the difference's position; pass
+    ``expected_tokens`` (the canonical keys of the expected text) to enable
+    that, and read ``expected_span`` from the result.
+
+    Such differences are warnings, never silent passes.
     """
     if glossary is None or diff.expected_canonical is None or diff.asr_canonical is None:
         return None
-    expected_canonical = diff.expected_canonical
-    heard_key = " ".join(token.canonical for token in normalize(diff.asr_canonical))
+    heard = _strip_possessive_plural(diff.asr_canonical)
     for entry in glossary.entries:
         if not entry.heard_as:
             continue
-        forms = {
-            " ".join(token.canonical for token in normalize(entry.written)),
-            " ".join(token.canonical for token in normalize(entry.spoken)),
-        }
-        if expected_canonical not in forms:
+        reviewed = next(
+            (
+                candidate
+                for candidate in entry.heard_as
+                if _strip_possessive_plural(" ".join(_canonical_forms(candidate))) == heard
+            ),
+            None,
+        )
+        if reviewed is None:
             continue
-        for reviewed in entry.heard_as:
-            if " ".join(token.canonical for token in normalize(reviewed)) == heard_key:
-                return reviewed
+        expected = _strip_possessive_plural(diff.expected_canonical)
+        for surface in (entry.written, entry.spoken):
+            form = _canonical_forms(surface)
+            if not form:
+                continue
+            if len(form) == 1:
+                if expected == form[0]:
+                    return ReviewedMatch(reviewed)
+            elif expected_tokens is not None and diff.expected_index is not None:
+                # The term spans several expected tokens (a spoken form);
+                # match the span starting at the difference's position. The
+                # last token may carry a possessive/plural inflection.
+                start = diff.expected_index
+                end = start + len(form)
+                if end <= len(expected_tokens):
+                    span = expected_tokens[start:end]
+                    if [_strip_possessive_plural(token) for token in span] == form:
+                        return ReviewedMatch(reviewed, (start, end))
     return None
+
+
+def reviewed_heard_as(
+    diff: WordDiff,
+    glossary: Glossary | None,
+    expected_tokens: list[str] | None = None,
+) -> str | None:
+    """The reviewed ``heard_as`` spelling matching this difference, if any.
+
+    See :func:`reviewed_match` for the matching rules; pass
+    ``expected_tokens`` to match multi-token spoken forms as spans.
+    """
+    match = reviewed_match(diff, glossary, expected_tokens)
+    return match.spelling if match is not None else None
+
+
+#: Pairs of unstressed word-final endings whose vowel difference is a
+#: recogniser spelling of the same sound, not a different word
+#: (scalar/scaler, -ant/-ent, -ance/-ence, -able/-ible). Each ending must be
+#: the complete tail of both words, starting at the one differing letter.
+#: Deliberately narrow: see :func:`is_recogniser_spelling`.
+_UNSTRESSED_ENDING_PAIRS: tuple[tuple[str, str], ...] = (
+    ("ar", "er"),  # scalar / scaler
+    ("ar", "or"),
+    ("er", "or"),
+    ("ant", "ent"),
+    ("ance", "ence"),
+    ("able", "ible"),  # scalable / scalible
+)
+
+_VOWEL_LETTERS = frozenset("aeiou")
+
+
+def _glossary_name_forms(glossary: Glossary) -> set[str]:
+    """Canonical forms of every glossary term (written, spoken, heard_as)."""
+    forms: set[str] = set()
+    for entry in glossary.entries:
+        for surface in (entry.written, entry.spoken, *entry.heard_as):
+            for canonical in _canonical_forms(surface):
+                forms.add(canonical)
+                forms.add(_strip_possessive_plural(canonical))
+    return forms
+
+
+def is_recogniser_spelling(diff: WordDiff, glossary: Glossary | None = None) -> bool:
+    """True when a substitution differs only in the spelling of one sound.
+
+    When both recognisers hear the same non-script word whose spelling
+    differs from the script's word only in one vowel of an unstressed
+    ending, the difference is a recogniser spelling (scalar/scaler sound
+    alike), not a wrong word, and may be downgraded to a warning.
+
+    Deliberately narrow and explicit. Requirements: a substitution; both
+    words at least 5 letters; equal length differing in exactly one letter;
+    that letter a vowel; and the two words' tails from that letter one of
+    the endings in ``_UNSTRESSED_ENDING_PAIRS`` (so the ending must be
+    word-final). Numbers, negations, and glossary terms are never
+    recogniser spellings; omitted/added words never are either (a dropped
+    ``not`` is never a spelling variant).
+    """
+    if diff.kind != "substituted":
+        return False
+    expected = diff.expected_canonical
+    heard = diff.asr_canonical
+    if expected is None or heard is None:
+        return False
+    if len(expected) < 5 or len(heard) < 5:
+        return False
+    if _is_number(expected) or _is_number(heard):
+        return False
+    if expected in NEGATIONS or heard in NEGATIONS:
+        return False
+    if glossary is not None:
+        names = _glossary_name_forms(glossary)
+        if expected in names or heard in names:
+            return False
+    if len(expected) != len(heard):
+        return False
+    differing = [
+        index
+        for index, (left, right) in enumerate(zip(expected, heard, strict=True))
+        if left != right
+    ]
+    if len(differing) != 1:
+        return False
+    index = differing[0]
+    if expected[index] not in _VOWEL_LETTERS or heard[index] not in _VOWEL_LETTERS:
+        return False
+    for left, right in _UNSTRESSED_ENDING_PAIRS:
+        if {expected[index:], heard[index:]} == {left, right}:
+            return True
+    return False
 
 
 @dataclass(frozen=True)

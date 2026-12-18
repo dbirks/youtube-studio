@@ -2,8 +2,11 @@
 gate and the research-to-production handoff.
 
 - ``start_produce``, ``start_revise`` and ``retry_revision`` outbox rows start
-  their durable workflow exactly once, with a workflow id derived from the
-  revision (the ``start_explore`` pattern). The produce queue is registered on
+  their durable workflow exactly once. Produce and revise ids derive from the
+  revision (the ``start_explore`` pattern); a retry id also carries the outbox
+  row id, so every Retry press is its own workflow instead of DBOS returning
+  the old result of an earlier retry (which would strand the revision in
+  "Queued to try again"). The produce queue is registered on
   the same DBOS instance as the director queues, so a worker restart continues
   unfinished videos of both kinds through DBOS recovery.
 - The scene and render stage is gated by a Postgres advisory lock
@@ -25,6 +28,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -35,7 +39,7 @@ from dbos import DBOS
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from studio.director.config import load_runtime_config, sync_dsn
+from studio.director.config import DEFAULT_DBOS_SCHEMA, load_runtime_config, sync_dsn
 from studio.director.db import (
     append_event_sync,
     det_uuid,
@@ -131,13 +135,19 @@ def retrieve_produce_queue() -> Any:
 
 
 def production_workflow_id(
-    job_type: str, target_id: uuid.UUID, run_id: uuid.UUID | None, payload: dict
+    job_type: str, target_id: uuid.UUID, run_id: uuid.UUID | None, payload: dict, outbox_id: str
 ) -> str:
-    """Stable workflow id for one production job, derived from the revision.
+    """Stable workflow id for one production job.
 
     ``start_revise`` creates a new revision whose id is deterministic from the
     base revision, run and note; the id must match the one the workflow itself
     computes, so restarts and retries deduplicate correctly.
+
+    ``retry_revision`` carries the outbox row id as a suffix: every Retry
+    press writes a new row, so a second retry is a new workflow instead of
+    DBOS handing back the first retry's stored result (which left the revision
+    "Queued to try again" forever). The row id is stable across worker
+    restarts, like the retry-task/stop-task ids in intake.
     """
     revision_id = str(payload.get("revision_id") or target_id)
     if job_type == "start_produce":
@@ -149,7 +159,58 @@ def production_workflow_id(
         run_id_str = str(run_id) if run_id else None
         new_id = revise_revision_id(revision_id, run_id_str, str(note) if note else None)
         return f"revise-{new_id}"
-    return f"retry-{revision_id}"
+    return f"retry-{revision_id}-{_retry_outbox_suffix(outbox_id)}"
+
+
+def _retry_outbox_suffix(outbox_id: str) -> str:
+    """The per-Retry-press part of a retry workflow id (the outbox row id)."""
+    try:
+        return uuid.UUID(outbox_id).hex[:12]
+    except ValueError:  # pragma: no cover - job_outbox.id is always a UUID
+        return "".join(ch for ch in outbox_id if ch.isalnum())[:12] or "0"
+
+
+#: DBOS system schema of the running worker; :func:`set_dbos_schema` lets the
+#: worker register it at launch so stop can find retry workflows by id prefix.
+_DBOS_SCHEMA: str = DEFAULT_DBOS_SCHEMA
+
+_SCHEMA_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def set_dbos_schema(schema: str) -> None:
+    """Remember the DBOS system schema of the running worker (see above)."""
+    global _DBOS_SCHEMA
+    if schema.strip():
+        _DBOS_SCHEMA = schema.strip()
+
+
+def _retry_workflow_ids(database_url: str, revision_id: str) -> list[str]:
+    """Every durable workflow id of one revision's retry workflows.
+
+    Retry ids carry the per-press outbox suffix (``retry-{revision_id}-…``),
+    so a stop cannot use a single exact id: it finds all retry rows of the
+    revision in the DBOS system tables (including a legacy bare
+    ``retry-{revision_id}`` from before the suffix existed). Falls back to
+    the bare id when the system schema is unknown or unreachable.
+    """
+    base = f"retry-{revision_id}"
+    schema = os.environ.get("STUDIO_DBOS_SCHEMA", "").strip() or _DBOS_SCHEMA
+    if not _SCHEMA_NAME_RE.match(schema):
+        return [base]
+    try:
+        eng = get_sync_engine(database_url)
+        with eng.connect() as conn:
+            rows = conn.execute(
+                text(
+                    f"SELECT workflow_uuid FROM {schema}.workflow_status "
+                    "WHERE workflow_uuid = :base OR workflow_uuid LIKE :pattern"
+                ),
+                {"base": base, "pattern": base + "-%"},
+            ).scalars()
+            found = [str(row) for row in rows]
+    except Exception:  # noqa: BLE001 - unknown schema: keep the legacy behaviour
+        return [base]
+    return found or [base]
 
 
 def enqueue_production_job(
@@ -227,8 +288,20 @@ def _revision_id_from_workflow() -> str | None:
     if not wfid:
         return None
     for prefix in PRODUCTION_WORKFLOW_PREFIXES:
-        if str(wfid).startswith(prefix):
-            return str(wfid)[len(prefix) :] or None
+        if not str(wfid).startswith(prefix):
+            continue
+        rest = str(wfid)[len(prefix) :]
+        if prefix == "retry-" and rest:
+            # Retry ids carry the per-press outbox suffix: retry-{uuid}-{hex}.
+            head, sep, _suffix = rest.rpartition("-")
+            if sep:
+                try:
+                    uuid.UUID(head)
+                except ValueError:
+                    pass
+                else:
+                    rest = head
+        return rest or None
     return None
 
 
@@ -681,12 +754,18 @@ async def stop_production_revision(database_url: str, revision_id: str) -> dict[
 
     cancelled: list[str] = []
     for prefix in PRODUCTION_WORKFLOW_PREFIXES:
-        wfid = f"{prefix}{revision_id}"
-        try:
-            await DBOS.cancel_workflow_async(wfid, cancel_children=True)
-            cancelled.append(wfid)
-        except Exception:  # noqa: BLE001 - not running, finished, or unknown
-            pass
+        if prefix == "retry-":
+            # Retry workflows carry the per-press outbox suffix, so a stop
+            # must find every retry workflow of the revision, not one exact id.
+            candidates = _retry_workflow_ids(database_url, revision_id)
+        else:
+            candidates = [f"{prefix}{revision_id}"]
+        for wfid in candidates:
+            try:
+                await DBOS.cancel_workflow_async(wfid, cancel_children=True)
+                cancelled.append(wfid)
+            except Exception:  # noqa: BLE001 - not running, finished, or unknown
+                pass
     settled = False
     if cancelled:
         deadline = time.monotonic() + 10.0

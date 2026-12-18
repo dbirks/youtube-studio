@@ -259,3 +259,179 @@ async def test_added_negation_is_fatal(joined_wav):
     added = report.added[0]
     assert added.asr_canonical == "not"
     assert is_fatal(added)
+
+
+# --- real cases: reviewed possessive/plural heard_as, recogniser spellings --------
+
+QWEN_GLOSSARY = Glossary(
+    [GlossaryEntry(written="Qwen", spoken="Q WEN", heard_as=("QN", "QWN", "Q Wen"))]
+)
+ENGRAM_GLOSSARY = Glossary(
+    [GlossaryEntry(written="Engram", spoken="En-gram", heard_as=("n-gram",))]
+)
+
+
+def _timing(words: list[str], step: float = 0.4) -> list:
+    return [
+        AsrWord(text=word, start_s=index * step, end_s=index * step + 0.25)
+        for index, word in enumerate(words)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("spoken", "heard"),
+    [
+        # Script "Now, Qwen's system called n-gram PLE ...", spoken via the
+        # glossary as "Q WEN's"; both recognisers hear "QN" for the term.
+        (
+            "Now, Q WEN's system called n gram P L E is fast.",
+            "Now, QN system called ngram P L E is fast.",
+        ),
+        # Possessive on the heard side too.
+        (
+            "Now, Q WEN's system called n gram P L E is fast.",
+            "Now, QN's system called ngram P L E is fast.",
+        ),
+        # Plural heard spelling for the bare term.
+        (
+            "Now, Q WEN system called n gram P L E is fast.",
+            "Now, QNs system called ngram P L E is fast.",
+        ),
+    ],
+)
+async def test_reviewed_qwen_possessive_and_plural_is_warn(joined_wav, spoken, heard):
+    report = verify(spoken, heard)
+    assert not report.ok
+    client = _fake_client({"nemotron-3-5-asr-0-6b": heard})
+    opinion = await resolve_differences(
+        client,
+        joined_wav,
+        spoken,
+        report,
+        first_model="qwen3-asr-1-7b",
+        timing_words=_timing(["Now", "Q", "WEN", "system", "called", "ngram", "ple", "is", "fast"]),
+        glossary=QWEN_GLOSSARY,
+    )
+    assert opinion.status == STATUS_WARN
+    assert len(opinion.differences) == 2  # substitution + omitted term tail
+    for resolved in opinion.differences:
+        assert not resolved.fatal
+        assert resolved.reviewed_heard_as == "QN"
+    assert any("part of the reviewed term" in d.note for d in opinion.differences)
+
+
+async def test_unlisted_qn_spelling_still_fails(joined_wav):
+    # Without "QN" in heard_as, the same hearing is a failure again.
+    glossary = Glossary([GlossaryEntry(written="Qwen", spoken="Q WEN")])
+    spoken = "Now, Q WEN's system called n gram P L E is fast."
+    heard = "Now, QN system called ngram P L E is fast."
+    report = verify(spoken, heard)
+    client = _fake_client({"nemotron-3-5-asr-0-6b": heard})
+    opinion = await resolve_differences(
+        client,
+        joined_wav,
+        spoken,
+        report,
+        first_model="qwen3-asr-1-7b",
+        timing_words=_timing(["Now", "Q", "WEN", "system", "called", "ngram", "ple", "is", "fast"]),
+        glossary=glossary,
+    )
+    assert opinion.status == STATUS_FAIL
+    assert all(d.reviewed_heard_as is None for d in opinion.differences)
+
+
+async def test_scalar_scaler_both_recognisers_agree_is_warn(joined_wav):
+    # Script "... with Engram's single scalar, ..." heard "single scaler,"
+    # by both: same sound, different spelling of an unstressed ending.
+    spoken = "We trained it with En-gram's single scalar value."
+    heard = "We trained it with En-gram's single scaler value."
+    report = verify(spoken, heard)
+    assert len(report.substituted) == 1
+    client = _fake_client({"nemotron-3-5-asr-0-6b": heard})
+    opinion = await resolve_differences(
+        client,
+        joined_wav,
+        spoken,
+        report,
+        first_model="qwen3-asr-1-7b",
+        timing_words=_timing(
+            ["We", "trained", "it", "with", "En-gram's", "single", "scalar", "value"]
+        ),
+        glossary=ENGRAM_GLOSSARY,
+    )
+    resolved = opinion.differences[0]
+    assert resolved.status == CONFIRMED
+    assert resolved.recogniser_spelling is True
+    assert not resolved.fatal
+    assert opinion.status == STATUS_WARN
+
+
+async def test_scalar_scaler_without_second_agreement_still_fails(joined_wav):
+    # The second recogniser hears yet another word: not a shared spelling.
+    spoken = "We trained it with En-gram's single scalar value."
+    heard = "We trained it with En-gram's single scaler value."
+    report = verify(spoken, heard)
+    client = _fake_client(
+        {"nemotron-3-5-asr-0-6b": "We trained it with En-gram's single scholar value."}
+    )
+    opinion = await resolve_differences(
+        client,
+        joined_wav,
+        spoken,
+        report,
+        first_model="qwen3-asr-1-7b",
+        timing_words=_timing(
+            ["We", "trained", "it", "with", "En-gram's", "single", "scalar", "value"]
+        ),
+        glossary=ENGRAM_GLOSSARY,
+    )
+    assert opinion.differences[0].recogniser_spelling is False
+    assert opinion.status == STATUS_FAIL
+
+
+async def test_grahams_for_engrams_still_fails(joined_wav):
+    spoken = "We spoke with En-gram's team."
+    heard = "We spoke with Graham's team."
+    report = verify(spoken, heard)
+    client = _fake_client({"nemotron-3-5-asr-0-6b": heard})
+    opinion = await resolve_differences(
+        client,
+        joined_wav,
+        spoken,
+        report,
+        first_model="qwen3-asr-1-7b",
+        timing_words=_timing(["We", "spoke", "with", "En-gram's", "team"]),
+        glossary=ENGRAM_GLOSSARY,
+    )
+    assert opinion.differences[0].recogniser_spelling is False
+    assert opinion.status == STATUS_FAIL
+
+
+async def test_two_for_three_still_fails(joined_wav):
+    spoken = "There are three layers."
+    heard = "There are two layers."
+    report = verify(spoken, heard)
+    client = _fake_client({"nemotron-3-5-asr-0-6b": heard})
+    opinion = await resolve_differences(
+        client,
+        joined_wav,
+        spoken,
+        report,
+        first_model="qwen3-asr-1-7b",
+        timing_words=_timing(["There", "are", "three", "layers"]),
+    )
+    assert opinion.differences[0].fatal is True
+    assert opinion.differences[0].recogniser_spelling is False
+    assert opinion.status == STATUS_FAIL
+
+
+async def test_can_for_cant_still_fails(joined_wav):
+    spoken = "It can fail safely."
+    heard = "It can't fail safely."
+    report = verify(spoken, heard)
+    assert report.substituted == []  # it is an added negation, not a spelling
+    client = _fake_client({"nemotron-3-5-asr-0-6b": "It cannot fail safely."})
+    opinion = await resolve_differences(
+        client, joined_wav, spoken, report, first_model="qwen3-asr-1-7b"
+    )
+    assert opinion.status == STATUS_FAIL

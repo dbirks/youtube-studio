@@ -17,11 +17,17 @@ Overall status:
   added ``not``/``no``/``never``, or a different number) that the second
   recogniser did NOT rescue by hearing exactly the script's words;
 - ``warn`` - differences remain but none fail (all ``recogniser``/``unclear``,
-  or differences explained by a reviewed ``heard_as`` spelling);
+  or differences explained by a reviewed ``heard_as`` spelling, or a
+  recogniser spelling: both recognisers hear the same sound spelled
+  differently in an unstressed ending, e.g. scalar/scaler);
 - ``pass`` - the word check found no differences at all.
 
 A reviewed ``heard_as`` spelling (see the glossary) can never produce ``pass``:
-the difference still shows up, downgraded to a warning.
+the difference still shows up, downgraded to a warning. A glossary term heard
+as one reviewed spelling can split into several differences (the spoken
+``Q WEN's`` heard as ``QN`` is a substitution plus an omitted token); every
+difference strictly inside the term's expected span is explained by the same
+reviewed spelling.
 """
 
 from __future__ import annotations
@@ -38,7 +44,14 @@ from studio.voice.asr import ANALYSIS_RATE, AsrWord
 from studio.voice.client import InferenceClient
 from studio.voice.glossary import Glossary
 from studio.voice.textnorm import normalize
-from studio.voice.verify import VerificationReport, WordDiff, is_fatal, reviewed_heard_as
+from studio.voice.verify import (
+    ReviewedMatch,
+    VerificationReport,
+    WordDiff,
+    is_fatal,
+    is_recogniser_spelling,
+    reviewed_match,
+)
 
 CONFIRMED = "confirmed"
 RECOGNISER = "recogniser"
@@ -77,6 +90,9 @@ class ResolvedDifference:
     reviewed_heard_as: str | None
     region_s: tuple[float, float] | None
     second_text: str | None
+    #: Both recognisers hear the same sound spelled differently in an
+    #: unstressed ending (a recogniser spelling, not a wrong word).
+    recogniser_spelling: bool = False
     note: str = ""
 
     def describe(self) -> str:
@@ -85,6 +101,8 @@ class ResolvedDifference:
             tags.append("fatal")
         if self.reviewed_heard_as:
             tags.append(f"heard_as {self.reviewed_heard_as!r}")
+        if self.recogniser_spelling:
+            tags.append("recogniser spelling")
         return f"{' '.join(tags)}: {self.diff.describe()}"
 
 
@@ -103,6 +121,7 @@ class SecondOpinion:
                     "status": d.status,
                     "fatal": d.fatal,
                     "reviewed_heard_as": d.reviewed_heard_as,
+                    "recogniser_spelling": d.recogniser_spelling,
                     "region_s": [round(x, 3) for x in d.region_s] if d.region_s else None,
                     "second_text": d.second_text,
                     "note": d.note,
@@ -124,8 +143,12 @@ def _status_for(differences: list[ResolvedDifference]) -> str:
                 return STATUS_FAIL
             continue
         if resolved.status == CONFIRMED and resolved.reviewed_heard_as is None:
-            return STATUS_FAIL
-        # Reviewed heard_as differences are warnings, never a silent pass.
+            # A recogniser spelling (both recognisers hear the same sound
+            # spelled differently) is a warning, not a wrong word.
+            if not resolved.recogniser_spelling:
+                return STATUS_FAIL
+        # Reviewed heard_as and recogniser-spelling differences are warnings,
+        # never a silent pass.
     return STATUS_WARN
 
 
@@ -217,6 +240,12 @@ async def resolve_differences(
     glossary-expanded). ``timing_words`` are word times from the word-times
     recogniser on the same joined audio; without them the region of each
     difference cannot be located and it stays ``unclear``.
+
+    With a ``glossary``, differences explained by a reviewed ``heard_as``
+    spelling are marked (differences inside one term's expected span are all
+    marked, since the word check splits a multi-token term), and substitutions
+    both recognisers hear as an unstressed-ending spelling variant of the
+    script's word (``is_recogniser_spelling``) are downgraded to warnings.
     """
     second_model = second_model or other_recogniser(first_model)
     diffs = report.omitted + report.added + report.substituted
@@ -231,6 +260,7 @@ async def resolve_differences(
         ).words
 
     resolved: list[ResolvedDifference] = []
+    matches: list[ReviewedMatch | None] = []  # per diff, aligned with resolved
     pcm: object | None = None
     with tempfile.TemporaryDirectory(prefix="studio-second-") as tmp:
         tmp_dir = Path(tmp)
@@ -238,11 +268,13 @@ async def resolve_differences(
             pcm = await asyncio.to_thread(audio.decode_pcm, joined_path, ANALYSIS_RATE)
         for diff in diffs:
             fatal = is_fatal(diff)
-            reviewed = reviewed_heard_as(diff, glossary)
+            match = reviewed_match(diff, glossary, expected_keys)
+            reviewed = match.spelling if match is not None else None
             window = _expected_window(diff, len(expected_keys))
             region = _region_for(window, alignment_words, diff)
             note = ""
             second_text: str | None = None
+            spelling_agreed = False
             if not timing_words:
                 status = UNCLEAR
                 note = "no word times to locate the region"
@@ -272,17 +304,56 @@ async def resolve_differences(
                         status = RECOGNISER
                     else:
                         status = CONFIRMED
+                        # Both recognisers agreeing on the same heard word:
+                        # an unstressed-ending spelling variant of the
+                        # script's word is a recogniser spelling, not wrong.
+                        spelling_agreed = (
+                            diff.asr_canonical is not None
+                            and diff.asr_canonical in heard_keys
+                            and is_recogniser_spelling(diff, glossary)
+                        )
+                        if spelling_agreed:
+                            note = (
+                                "both recognisers hear the same sound, "
+                                "differently spelled unstressed ending"
+                            )
             resolved.append(
                 ResolvedDifference(
                     diff=diff,
                     status=status,
                     fatal=fatal,
                     reviewed_heard_as=reviewed,
+                    recogniser_spelling=spelling_agreed,
                     region_s=region,
                     second_text=second_text,
                     note=note,
                 )
             )
+            matches.append(match)
+    # A multi-token glossary term heard as one reviewed spelling produces
+    # more than one difference (spoken "Q WEN's" heard as "QN" is a
+    # substitution plus an omitted token). Differences strictly inside a
+    # matched term's expected span are parts of the same term and are
+    # explained by the same spelling. Fatal differences are never grouped.
+    spans = [
+        (match.expected_span, match.spelling)
+        for match in matches
+        if match is not None and match.expected_span is not None
+    ]
+    for resolved_diff in resolved:
+        if resolved_diff.fatal or resolved_diff.reviewed_heard_as is not None:
+            continue
+        expected_index = resolved_diff.diff.expected_index
+        if expected_index is None:
+            continue
+        for (start, end), spelling in spans:
+            if start < expected_index < end:
+                resolved_diff.reviewed_heard_as = spelling
+                detail = f"part of the reviewed term heard as {spelling!r}"
+                resolved_diff.note = (
+                    f"{resolved_diff.note}; {detail}" if resolved_diff.note else detail
+                )
+                break
     return SecondOpinion(
         status=_status_for(resolved), second_model=second_model, differences=resolved
     )

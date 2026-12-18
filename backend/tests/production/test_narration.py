@@ -11,7 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from studio.production.media.narration import MAX_RETAKE_ATTEMPTS, narrate
+from studio.production.media.narration import (
+    MAX_RETAKE_ATTEMPTS,
+    narrate,
+    renarrate_reworded,
+)
 from studio.production.media.script import parse_script
 from studio.voice.glossary import Glossary
 
@@ -365,3 +369,81 @@ def test_each_retake_is_said_differently_with_the_same_words():
     assert takes[1][0] == "Doesn't, En-gram's second layer earn its cost?"
     for text, _take in takes:
         assert canonical_text(text) == canonical_text(spoken)
+
+
+async def _first_narration_failing_on_s2(tmp_path):
+    """The narration whose s2 fails after every retake (the reword trigger)."""
+    script = parse_script(base_script())
+    wrong_words = words_for(S2_WRONG, segment_duration_s(S2))
+    verdicts = [
+        {"text": S1, "call": 0, "heard": S1},
+        {"text": S3, "call": 0, "heard": S3},
+    ]
+    for call in range(MAX_RETAKE_ATTEMPTS + 1):
+        verdicts.append({"text": S2, "call": call, "heard": S2_WRONG, "words": wrong_words})
+    fake = make_fake(verdicts)
+    first = await narrate(script, fake, glossary=Glossary([]), out_dir=tmp_path / "first")
+    assert first.status == "fail"
+    assert first.failed_segment_ids == ["s2"]
+    return script, first
+
+
+REWORDED_S2 = "One lookup reads no row at all."
+
+
+def _reworded_script():
+    data = base_script()
+    data["segments"][1]["written"] = REWORDED_S2
+    return parse_script(data)
+
+
+async def test_renarrate_reworded_keeps_other_takes_and_revoices_the_changed_segment(tmp_path):
+    _script, first = await _first_narration_failing_on_s2(tmp_path)
+    fake = make_fake([{"text": REWORDED_S2, "call": 0, "heard": REWORDED_S2}])
+    result = await renarrate_reworded(
+        _reworded_script(), first, fake, glossary=Glossary([]), out_dir=tmp_path / "second"
+    )
+    assert result.status == "pass"
+    assert result.failed_segment_ids == []
+    # Only the changed sentence was synthesized: one speech call, none for s1/s3.
+    assert [call["text"] for call in fake.speech_calls] == [REWORDED_S2]
+    # The unchanged segments keep their exact previous audio files.
+    assert result.segments[0].wav_path == first.segments[0].wav_path
+    assert result.segments[2].wav_path == first.segments[2].wav_path
+    assert result.segments[0].check.status == "pass"
+    # The changed segment carries the new written text and a fresh wav.
+    assert result.segments[1].written == REWORDED_S2
+    assert result.segments[1].wav_path != first.segments[1].wav_path
+    assert result.segments[1].check.ok
+
+
+async def test_renarrate_reworded_keeps_a_failure_that_was_not_reworded(tmp_path):
+    script, first = await _first_narration_failing_on_s2(tmp_path)
+    fake = make_fake([])
+    result = await renarrate_reworded(
+        script, first, fake, glossary=Glossary([]), out_dir=tmp_path / "second"
+    )
+    # Nothing changed: the failure stays and no speech request is made.
+    assert result.status == "fail"
+    assert result.failed_segment_ids == ["s2"]
+    assert result.segments[1].written == S2
+    assert fake.speech_calls == []
+
+
+async def test_renarrate_reworded_reports_a_reworded_segment_that_still_fails(tmp_path):
+    _script, first = await _first_narration_failing_on_s2(tmp_path)
+    wrong_words = words_for(S2_WRONG, segment_duration_s(REWORDED_S2))
+    verdicts = []
+    for call in range(MAX_RETAKE_ATTEMPTS + 1):
+        verdicts.append(
+            {"text": REWORDED_S2, "call": call, "heard": S2_WRONG, "words": wrong_words}
+        )
+    fake = make_fake(verdicts)
+    result = await renarrate_reworded(
+        _reworded_script(), first, fake, glossary=Glossary([]), out_dir=tmp_path / "second"
+    )
+    assert result.status == "fail"
+    assert result.failed_segment_ids == ["s2"]
+    segment = result.segments[1]
+    assert segment.written == REWORDED_S2
+    assert len(segment.check.attempts) == MAX_RETAKE_ATTEMPTS + 1

@@ -32,6 +32,8 @@ services:
       STUDIO_HOST: 0.0.0.0
       STUDIO_PORT: "8000"
       STUDIO_MEDIA_DIR: /data/media
+      # The renderer service watches this same volume (mounted there as /spool).
+      STUDIO_RENDERER_SPOOL: /data/spool
       STUDIO_ROLES: api
       # Browser origins allowed to send mutating requests; set to the URL you
       # actually open (must include the published port).
@@ -70,6 +72,8 @@ services:
       # The app service migrates on startup; the director waits for it.
       STUDIO_SKIP_MIGRATIONS: "1"
       STUDIO_MEDIA_DIR: /data/media
+      # The renderer service watches this same volume (mounted there as /spool).
+      STUDIO_RENDERER_SPOOL: /data/spool
       STUDIO_ROLES: worker
       STUDIO_INFERENCE_BASE_URL: ${STUDIO_INFERENCE_BASE_URL:-}
       LLMC_API_KEY: ${LLMC_API_KEY:-}
@@ -80,6 +84,19 @@ services:
       # renderer" (default 120 s).
       STUDIO_RENDER_SLOTS: ${STUDIO_RENDER_SLOTS:-1}
       STUDIO_RENDERER_WAITING_AFTER_S: ${STUDIO_RENDERER_WAITING_AFTER_S:-120}
+      # DBOS executor id: keep it stable across restarts of the single
+      # director so DBOS continues the old executor's pending work directly
+      # (docs/deployment.md). A restarting director also reclaims dead
+      # executors' pending workflows via the liveness lock below, but a fixed
+      # id makes recovery deterministic. On Kubernetes use a StatefulSet name
+      # or this env; a Deployment pod name changes on every restart.
+      STUDIO_EXECUTOR_ID: ${STUDIO_EXECUTOR_ID:-director}
+      # A starting director re-enqueues the PENDING workflows of executor ids
+      # that are no longer alive (liveness = the executor's session-level
+      # advisory lock; DBOS has no heartbeat). Keep true for the single
+      # director; set 0 only when several directors share one database and
+      # must never take over each other's work.
+      STUDIO_RECOVER_OTHER_EXECUTORS: ${STUDIO_RECOVER_OTHER_EXECUTORS:-true}
     volumes:
       - media:/data/media
       - spool:/data/spool
@@ -122,8 +139,11 @@ services:
       # bwrap makes. No effect on hosts without AppArmor.
       - apparmor=unconfined
       - "no-new-privileges:true"
-    user: pwuser
+    # The same uid as the app image's "studio" user: both write job folders,
+    # cancel markers and results into the shared spool volume.
+    user: "10001:10001"
     environment:
+      HOME: /tmp
       RENDERER_SPOOL: /spool
       RENDERER_BROWSER_DIR: /ms-playwright
     volumes:

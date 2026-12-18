@@ -31,6 +31,7 @@ from studio.production.creative.config import (
     set_frame_extract_override,
     set_inference_client_factory,
 )
+from studio.production.creative.reword import reword_sentences_from_prompt
 
 CLAIM_LINE_RE = re.compile(r"^- id: (\S+) \[(\w+)\] (.*)$", re.M)
 FRAME_RE = re.compile(r"FRAME (\S+) at (\d+) ms")
@@ -83,6 +84,7 @@ class CreativeFakeInference(FakeInference):
         duration = wav_duration_s(data) or 1.0
         if key is not None:
             text, _call = key
+            text = mishearing_for(text)
             self._append_log({"kind": "transcribe", "text": text, "word_times": word_times})
             if word_times:
                 return {
@@ -94,6 +96,28 @@ class CreativeFakeInference(FakeInference):
             return {"text": text}
         self._append_log({"kind": "transcribe", "text": "", "word_times": word_times})
         return {"text": "", "words": [], "segments": [], "duration": duration}
+
+
+#: Scenario rules for the rewording branches: the recogniser hears a fatal
+#: difference wherever this substring appears in the spoken text (264 -> 64 is
+#: a substitution between two different numbers, fatal by rule). The second
+#: opinion cannot rescue a fatal difference, so the segment fails after every
+#: retake until the sentence is reworded. The reworded sentence of the happy
+#: rewording scenario avoids the substring, so the retake of the reworded
+#: text passes.
+MISHEARING_RULES: dict[str, tuple[str, str]] = {
+    "narration_reword": ("exactly 264 bytes", "exactly 64 bytes"),
+    "narration_reword_still_fails": ("exactly 264 bytes", "exactly 64 bytes"),
+}
+
+
+def mishearing_for(text: str) -> str:
+    """The scripted mishearing of the current scenario, if any."""
+    rule = MISHEARING_RULES.get(os.environ.get("STUDIO_CREATIVE_SCENARIO", ""))
+    if rule is None:
+        return text
+    needle, replacement = rule
+    return text.replace(needle, replacement)
 
 
 def _prompt_text(messages: list[ModelMessage]) -> str:
@@ -692,6 +716,33 @@ def make_model_factory(scenario: str = "happy"):
                     )
                 if step == "replace_false":
                     return ModelResponse(parts=[ToolCallPart(tool_name, {"replacements": []})])
+                if step == "narration_reword":
+                    # One replacement per unclear sentence the prompt lists;
+                    # the still-failing scenario rewords to a sentence that
+                    # still triggers the scripted mishearing.
+                    olds = reword_sentences_from_prompt(prompt)
+                    if scenario == "narration_reword_still_fails":
+                        new = (
+                            "Every retrieved row is exactly 264 bytes of stored "
+                            "values; each row scales."
+                        )
+                    else:
+                        new = (
+                            "Every retrieved row stores exactly two hundred "
+                            "sixty-four bytes of values and scales."
+                        )
+                    return ModelResponse(
+                        parts=[
+                            ToolCallPart(
+                                tool_name,
+                                {
+                                    "replacements": [
+                                        {"old_sentence": old, "new_sentence": new} for old in olds
+                                    ]
+                                },
+                            )
+                        ]
+                    )
                 if step == "screen_words":
                     wrong = (
                         [{"sentence": 1, "on_screen": "wrong words", "why": "the screen disagrees"}]

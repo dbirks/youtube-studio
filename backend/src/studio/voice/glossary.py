@@ -10,6 +10,14 @@ Matching ignores case on the written form with word boundaries (scripts may
 vary in case; a silent miss would be worse than a loose match). Entries may
 span multiple written words (``KV cache`` -> ``K V cache``); the longest
 written phrase wins at each position.
+
+A glossary term may carry a trailing possessive or plural inflection that is
+not part of the entry (``Qwen's``, ``Qwen’s``, ``Qwens``, ``Qwens'``):
+the inflection is matched after the term and stays attached to the last
+spoken token (``Qwen's`` -> ``Q WEN's``), so the spoken form keeps the
+ending a listener hears. Matching stays whole-word: ``Qwenly`` or
+``DeepSeeker`` do not match. The span map still ties the spoken tokens back
+to the full written word (``Qwen's``).
 """
 
 from __future__ import annotations
@@ -60,10 +68,41 @@ class SpokenExpansion:
 _WORD_TOKEN_RE = re.compile(r"\S+")
 #: Punctuation that may wrap a word without being part of the glossary match.
 _WRAP = ".,;:!?\"'()[]{}…—–-"
+#: Trailing possessive or plural inflections that may attach to a term:
+#: ``'s``, ``’s``, ``s`` (plural), ``s'`` and ``s’``. The inflection is not
+#: part of the term; it stays attached to the last spoken token.
+_INFLECTION_RE = re.compile(r"(?:['\u2019]s|s['\u2019]?)$")
 
 
 def _bare(word: str) -> str:
     return word.strip(_WRAP)
+
+
+def _word_parts(word: str) -> tuple[str, str, str, str]:
+    """Split a written word into (wrap prefix, base, inflection, wrap suffix).
+
+    ``base`` is the matchable core with wrapping punctuation removed; the
+    trailing possessive/plural inflection (``Qwen's``, ``Qwens``, ``Qwens'``)
+    is detected on the raw word *before* wrapping stripping, so the
+    apostrophe of ``Qwens'`` is not mistaken for wrapping punctuation. A
+    bare plural ``s`` is only an inflection when the base does not end in
+    ``s`` (``Boss`` is the term, not ``bos`` + ``s``; ``class`` stays
+    ``class``); an apostrophed form always wins (``Boss's`` -> ``Boss`` +
+    ``'s``). A lone ``'s`` is not an inflection (empty base).
+    """
+    prefix_len = len(word) - len(word.lstrip(_WRAP))
+    suffix_len = len(word) - len(word.rstrip(_WRAP))
+    prefix = word[:prefix_len]
+    wrap_suffix = word[len(word) - suffix_len :] if suffix_len else ""
+    core = word[prefix_len : len(word) - suffix_len]
+    match = _INFLECTION_RE.search(core)
+    if match and match.start() > 0:
+        base = _bare(core[: match.start()])
+        inflection = match.group(0)
+        if base and ("'" in inflection or "\u2019" in inflection or not base.endswith("s")):
+            trailing = _bare(core[match.end() :])
+            return prefix, base, inflection, trailing + wrap_suffix
+    return prefix, _bare(core), "", wrap_suffix
 
 
 class Glossary:
@@ -108,12 +147,16 @@ class Glossary:
                 continue
             entry = self._matched_entry(tokens, index, match_length)
             spoken_tokens = entry.spoken.split()
-            # Re-attach trailing punctuation of the last matched written word
-            # (e.g. "FP8." -> "F P eight.") so the spoken text keeps its stops.
-            last_written = tokens[index + match_length - 1]
-            trailing = last_written[len(_bare(last_written)) :]
-            if trailing and spoken_tokens:
-                spoken_tokens[-1] += trailing
+            # Keep the wrapping punctuation and the trailing inflection of
+            # the matched written words around the spoken form (e.g.
+            # "Qwen's." -> "Q WEN's.", "(FP8)" -> "(F P eight)").
+            first_prefix = tokens[index][: len(tokens[index]) - len(tokens[index].lstrip(_WRAP))]
+            _, _, inflection, trailing = _word_parts(tokens[index + match_length - 1])
+            if spoken_tokens:
+                if first_prefix:
+                    spoken_tokens[0] = first_prefix + spoken_tokens[0]
+                if inflection or trailing:
+                    spoken_tokens[-1] += inflection + trailing
             start = len(spoken_parts)
             spoken_parts.extend(spoken_tokens)
             # Split the spoken tokens evenly across the matched written words.
@@ -139,6 +182,23 @@ class Glossary:
             matched_written_indices=frozenset(matched),
         )
 
+    def _phrase_bases(self, tokens: list[str], index: int, length: int) -> list[str]:
+        """Lowercased matchable bases of the written words at ``index``.
+
+        The last word of the phrase may carry a trailing possessive or
+        plural inflection (``Qwen's``, ``Qwens``, ``Qwens'``); the
+        inflection is stripped for matching and stays attached to the spoken
+        form (see :func:`_word_parts`).
+        """
+        bases: list[str] = []
+        for offset in range(length):
+            word = tokens[index + offset]
+            if offset == length - 1:
+                bases.append(_word_parts(word)[1].lower())
+            else:
+                bases.append(_bare(word).lower())
+        return bases
+
     def _match_at(self, tokens: list[str], index: int) -> int | None:
         """Longest glossary phrase (in written words) starting at ``index``."""
         best: int | None = None
@@ -149,13 +209,13 @@ class Glossary:
                 continue
             if best is not None and length <= best:
                 continue
-            window = [_bare(tokens[index + offset]).lower() for offset in range(length)]
+            window = self._phrase_bases(tokens, index, length)
             if window == [part.lower() for part in phrase]:
                 best = length
         return best
 
     def _matched_entry(self, tokens: list[str], index: int, length: int) -> GlossaryEntry:
-        phrase = " ".join(_bare(tokens[index + offset]).lower() for offset in range(length))
+        phrase = " ".join(self._phrase_bases(tokens, index, length))
         for entry in self._entries:
             if " ".join(entry.written.split()).lower() == phrase:
                 return entry

@@ -63,6 +63,7 @@ from studio.production.creative.db import (
     set_revision_guidance_version,
     transition_revision,
 )
+from studio.production.creative.reword import UnclearSentence, reword_once
 from studio.production.creative.scene import (
     SCENE_COMPILE_FIX_ATTEMPTS,
     SceneJudge,
@@ -119,7 +120,7 @@ from studio.production.creative.state import (
 )
 from studio.production.creative.vision_agents import run_scene_judge
 from studio.production.media import narrate
-from studio.production.media.narration import NarrationResult
+from studio.production.media.narration import NarrationResult, renarrate_reworded
 from studio.production.media.render import RenderJob
 from studio.production.media.script import CheckRow
 from studio.production.media.timing import caption_timing_warning
@@ -491,6 +492,8 @@ async def step_narrate_full(
     script = script_from_screen(screen.model_dump(mode="json"), voice)
     models_cfg = models_config()
     client = make_client(models_cfg)
+    reworded: list[dict[str, str]] = []
+    reword: dict[str, Any] | None = None
     try:
         result = await narrate(
             script,
@@ -498,6 +501,27 @@ async def step_narrate_full(
             glossary=run_glossary(start),
             out_dir=workdir / "narration",
         )
+        if result.status == "fail":
+            # A sentence the voice cannot say clearly is reworded once (not
+            # the end of the video): the rewording call is checkpointed, so a
+            # restarted step never rewords twice.
+            reword = await reword_once(
+                workdir,
+                screen=screen,
+                sentences=_unclear_sentences(result),
+                models_cfg=models_cfg,
+                model_name=script_model_name(models_cfg),
+            )
+            if reword.get("screen") is not None:
+                reworded = list(reword.get("changes") or [])
+                reworded_screen = ScreenScript.model_validate(reword["screen"])
+                result = await renarrate_reworded(
+                    script_from_screen(reworded_screen.model_dump(mode="json"), voice),
+                    result,
+                    client,
+                    glossary=run_glossary(start),
+                    out_dir=workdir / "narration",
+                )
     finally:
         await close_client(client)
     if result.status == "fail":
@@ -508,10 +532,32 @@ async def step_narrate_full(
             for failure in segment.check.failures
         ]
         reason = "Narration did not match the script: " + "; ".join(failures[:6])
+        if reworded:
+            reason += " after one rewording"
         raise RuntimeError(reason[:900])
     payload = serialize_narration(result)
+    payload["reworded"] = reworded
+    script_payload = dict(script_out)
+    if reworded and reword is not None:
+        script_payload = {
+            **script_payload,
+            "screen": reword["screen"],
+            "usages": [*list(script_payload.get("usages") or []), *(reword.get("usages") or [])],
+            "reworded": reworded,
+            "reword_warnings": list(reword.get("warnings") or []),
+        }
+    payload["script_out"] = script_payload
     save_checkpoint(workdir, "narration", payload)
     return _json(payload)
+
+
+def _unclear_sentences(result: NarrationResult) -> list[UnclearSentence]:
+    """The segments still failing after retakes: what was said, what was heard."""
+    return [
+        UnclearSentence(id=segment.id, written=segment.written, heard=segment.check.heard)
+        for segment in result.segments
+        if segment.check.status == "fail"
+    ]
 
 
 @DBOS.step(name="creative.time", preemptible=True)
@@ -1435,6 +1481,23 @@ def _word_warning_check(best: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _reworded_warning_checks(reworded: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One warn check per sentence the voice said unclearly and was reworded
+    (the video still finishes; the rewording is recorded, never hidden)."""
+    return [
+        {
+            "code": "narration_reworded",
+            "label": "Narration reworded",
+            "status": "warn",
+            "detail": (
+                f"sentence {item['id']} was reworded because the voice said it "
+                f"unclearly: {item['old']} -> {item['new']}"
+            ),
+        }
+        for item in reworded
+    ]
+
+
 async def _drive_produce(
     project_id_str: str,
     candidate_id_str: str,
@@ -1470,10 +1533,15 @@ async def _drive_produce(
     else:
         script_out_json = await step_script_write(revision_id_str, start_json, run_id_str)
         narration_json = await step_narrate_full(revision_id_str, start_json, script_out_json)
+        # A reworded sentence makes the reworded script the revision's script:
+        # timing, scene, captions and checks all read it from here on.
+        if json.loads(narration_json).get("script_out"):
+            script_out_json = _json(json.loads(narration_json)["script_out"])
         timing_json = await step_time_produce(
             revision_id_str, start_json, script_out_json, narration_json
         )
     timing = json.loads(timing_json)
+    narration_data = json.loads(narration_json)
     screen_json = _json(json.loads(script_out_json)["screen"])
     scene_usages: list[dict[str, Any]] = []
     project_id_str = str(start_data["input"]["project_id"])
@@ -1550,6 +1618,7 @@ async def _drive_produce(
         _word_warning_check(best),
         sanity["check"],
         caption_timing_warning(list(timing.get("caption_violations") or [])),
+        *_reworded_warning_checks(list(narration_data.get("reworded") or [])),
     ]
     checks_json = await step_checks(
         revision_id_str,

@@ -37,7 +37,14 @@ Environment (all `STUDIO_*`, see `backend/src/studio/config.py`):
 `STUDIO_FRONTEND_DIR` (directory with the built SPA; unset/empty serves no
 pages), `STUDIO_MIGRATIONS_DIR` (used by `/readyz`; defaults to `./migrations`,
 which is `/opt/studio/migrations` in the image),
-`LLMC_API_KEY` (inference; empty disables). Wherever the worker role runs
+`LLMC_API_KEY` (inference; empty disables),
+`STUDIO_RENDERER_SPOOL` (the folder shared with the renderer service, which
+watches `in/` and writes `out/`; compose sets `/data/spool`. Unset, it falls back to
+`renderer/out/spool` of a source checkout, which a separate renderer container never sees). The app, the director and the renderer must be able to write
+the spool: run them with the same uid (compose runs the renderer as `10001:10001`,
+the app image's `studio` user) or give them a shared group (Kubernetes `fsGroup`)
+with group-writable folders. Seen 2026-12-17: with the renderer as `pwuser` (1001)
+the director could not write a cancel marker and no scene ever rendered. Wherever the worker role runs
 (`STUDIO_ROLES` including `worker`, i.e. the `director` service), two production
 settings apply (see `backend/src/studio/director/production_intake.py`):
 `STUDIO_RENDER_SLOTS` (default `1`) caps how many videos may be in the scene
@@ -47,7 +54,22 @@ waiting revisions say they wait for a render slot; `STUDIO_RENDERER_WAITING_AFTE
 revision detail says "Waiting for the renderer" instead of staying silent. The
 scene/render slot is a Postgres advisory lock held on the worker's connection,
 so a killed worker releases it; DBOS recovery continues unfinished videos of
-both kinds after a restart. Probes: `GET /healthz` is the
+both kinds after a restart. Two more worker settings keep durable work alive
+across restarts (see `backend/src/studio/director/intake.py`):
+`STUDIO_EXECUTOR_ID` (default `director-<hostname>` when unset; compose sets
+`director`) is the DBOS executor id. DBOS startup recovery continues pending
+workflows only under the *same* executor id, so a single director must keep a
+stable id across restarts - a container or Kubernetes pod whose name changes
+every restart would otherwise strand its pending work with the old id. As a
+backstop, `STUDIO_RECOVER_OTHER_EXECUTORS` (default `true`) makes a starting
+director re-enqueue the PENDING workflows of executor ids that are no longer
+alive: every worker holds a session-level advisory lock for its executor id
+(the liveness signal; DBOS 3.8 has no heartbeat), and a lock a newcomer can
+take means the executor died with its connection, so its pending work is
+recovered (ENQUEUED work needs no recovery - any live worker dispatches it).
+Set it to `0` only when several directors share one database and must never
+take over each other's work; the price is that a restarted director with a new
+executor id then strands its old pending work forever. Probes: `GET /healthz` is the
 cheap liveness check (database `SELECT 1` + media-dir write probe); `GET
 /readyz` additionally requires the database to be migrated to the newest
 alembic revision and answers plain JSON (`{"status": "ready", "revision":
@@ -58,7 +80,19 @@ same image with `command: ["studio", "worker"]`.
 
 ### Kubernetes notes (owner-operated; nothing here touches cluster manifests)
 
-- `livenessProbe`: `GET /healthz` — cheap, no migration scan; a failure means
+- The director (worker role) must keep a **stable DBOS executor id**: set
+  `STUDIO_EXECUTOR_ID` explicitly, or run it as a StatefulSet (each pod keeps
+  its name/identity across restarts). A Deployment gives every restart a new
+  pod hostname, and the default executor id (`director-<hostname>`) would
+  change with it. Pending workflows of the old id are then only continued by
+  `STUDIO_RECOVER_OTHER_EXECUTORS` (default `true`), which reclaims them when
+  the old executor's liveness lock is gone; with recovery disabled, work
+  enqueued under the old id would strand. Never run two directors that share
+  an executor id, and do not run multiple directors on one database with
+  recovery enabled unless you accept that a restarted director reclaims the
+  pending work of any executor whose lock is gone (a network-partitioned
+  executor can look dead).
+- `livenessProbe`: `GET /healthz` - cheap, no migration scan; a failure means
   the process or its dependencies are broken, so restart.
 - `readinessProbe`: `GET /readyz` — remove the pod from service endpoints
   until the database is reachable **and** migrated to head (e.g. right after

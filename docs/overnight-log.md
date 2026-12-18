@@ -171,3 +171,22 @@ Decisions made while building without David present, and what was observed. Newe
 - **Test videos: none accepted yet.** 14:11 and 15:22 show the name of the first example as the answer for the second one; 14:48 has blank tiles. The model that sees images overlooked all three. The words on screen are now taken from the renderer's report and compared with the voice by a text model (12 of 15 caught, 6 of 27 false alarms; it never rejects a video).
 - **The renderer mixed two sentences made of single word cards for the third time.** It had to guess what belongs together; a new building block lets the scene say it. Being built.
 - **GitHub starts no checks** (payment or spending limit). Everything pushed this afternoon was checked in a clean clone on this machine instead.
+
+## 2026-12-17 evening: first real run from a spoken note on current main
+
+- Spoken note (fake microphone in Playwright) -> real ASR word for word -> research in 22 min: 19 sources, 13 sourced
+  claims, 1 assumed claim with reason, 6 tasks the director invented. Director SIGKILLed during production and
+  restarted: still 4 revisions, no duplicate jobs, work resumed.
+- All four videos failed on our own checks, not on content: the word check emptied "En-gram's", read "384 million" as
+  "384 1000000", treated neighbours/neighbors as different words; every retake sent identical text; a caption shown
+  0.5 s ended a video. Fixed in 94397e8 (retakes vary speed and pauses, captions too brief are merged or warned).
+- Usefulness notes from the project page: failure text is raw check output; "Claims 0" while research has 13;
+  the sidebar says "Producing the videos" while all have failed.
+- Full backend test run hangs in tests/core/test_publish_api.py after ~715 tests (passes alone); being investigated.
+- Three deployment bugs that only the Docker stack shows (all three are why no scene ever rendered in Docker):
+  compose never set `STUDIO_RENDERER_SPOOL` (previews went to a folder inside the app install); the renderer ran as
+  uid 1001 and the app as 10001, so the director could not write into the shared spool; and the executor id came from
+  the host name, so a recreated director never continued the old workflows (the earlier SIGKILL check passed only
+  because `docker kill` keeps the container and its host name). A second Retry of the same revision reused the first
+  retry's workflow id and did nothing. Compose and docs fixed; recovery and retry ids briefed.
+- Usefulness: the failure text "No scene line compiled" was shown when the renderer was never reached.

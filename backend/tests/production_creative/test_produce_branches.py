@@ -77,3 +77,50 @@ def test_failed_final_checks_keep_partial_work_and_fail_revision(
     assert any(c["code"] == "words" and c["status"] == "fail" for c in checks)
     assert "scene_source" in artifacts
     assert row["video_artifact_id"] is None
+
+
+def test_unclear_sentence_is_reworded_once_and_the_video_finishes_with_a_warning(
+    database_url, tmp_path, dbos_schema
+):
+    # A segment still failing after every retake is not the end of the video:
+    # the sentence is reworded once, re-narrated, and the video finishes with
+    # a "narration_reworded" warning check; the stored script is the reworded
+    # one (captions, scene and timing read it after voicing).
+    row, _ids, artifacts, roles = _run_produce(
+        database_url, tmp_path, dbos_schema, "narration_reword"
+    )
+    assert row["state"] == "ready", row["error"]
+    assert _count_roles(roles, "scripting_narration_reword") == 1
+    reworded = [item for item in row["checks"] if item["code"] == "narration_reworded"]
+    assert len(reworded) == 1
+    assert reworded[0]["status"] == "warn"
+    assert reworded[0]["detail"].startswith(
+        "sentence s5 was reworded because the voice said it unclearly:"
+    )
+    assert "exactly 264 bytes" in reworded[0]["detail"]
+    assert "two hundred sixty-four bytes" in reworded[0]["detail"]
+    texts = " ".join(str(item["written"]) for item in row["script"])
+    assert "two hundred sixty-four bytes" in texts
+    assert "exactly 264 bytes" not in texts
+    assert row["render_sha256"]
+
+
+def test_a_reworded_sentence_that_still_fails_fails_the_video(database_url, tmp_path, dbos_schema):
+    # The rewording happens once; a reworded sentence that the voice still
+    # says unclearly fails the video with the usual message plus "after one
+    # rewording".
+    row, _ids, _artifacts, roles = _run_produce(
+        database_url, tmp_path, dbos_schema, "narration_reword_still_fails"
+    )
+    assert row["state"] == "failed"
+    assert "Narration did not match the script" in row["error"]
+    assert "after one rewording" in row["error"]
+    assert _count_roles(roles, "scripting_narration_reword") == 1
+    assert row["video_artifact_id"] is None
+
+
+def test_a_passing_narration_never_calls_the_rewording(database_url, tmp_path, dbos_schema):
+    row, _ids, _artifacts, roles = _run_produce(database_url, tmp_path, dbos_schema, "happy")
+    assert row["state"] == "ready", row["error"]
+    assert _count_roles(roles, "scripting_narration_reword") == 0
+    assert not any(item["code"] == "narration_reworded" for item in row["checks"])

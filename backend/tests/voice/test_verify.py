@@ -190,3 +190,152 @@ def test_reviewed_heard_as_no_match_is_none():
 def test_reviewed_heard_as_needs_glossary():
     report = verify("En-gram", "n-gram")
     assert reviewed_heard_as(report.substituted[0], None) is None
+
+
+# --- possessive/plural heard_as matching and recogniser spellings -----------------
+
+from studio.voice.textnorm import normalize  # noqa: E402
+from studio.voice.verify import is_recogniser_spelling, reviewed_match  # noqa: E402
+
+QWEN_GLOSSARY = Glossary(
+    [
+        GlossaryEntry(written="Qwen", spoken="Q WEN", heard_as=("QN", "QWN", "Q Wen")),
+        GlossaryEntry(written="Engram", spoken="En-gram", heard_as=("n-gram",)),
+    ]
+)
+
+
+def _keys(text: str) -> list[str]:
+    return [token.canonical for token in normalize(text)]
+
+
+def test_reviewed_heard_as_matches_possessive_written_form():
+    # The glossary now says "Qwen's" as "Q WEN's"; heard "QN" is the reviewed
+    # spelling of that spoken span, so every difference is reviewed.
+    spoken = QWEN_GLOSSARY.expand("Now, Qwen's system called n-gram").spoken_text
+    assert spoken == "Now, Q WEN's system called n-gram"
+    report = verify(spoken, "Now, QN system called n gram")
+    match = reviewed_match(report.substituted[0], QWEN_GLOSSARY, _keys(spoken))
+    assert match is not None
+    assert match.spelling == "QN"
+
+
+@pytest.mark.parametrize(
+    ("heard", "heard_canonical"),
+    [
+        ("Now, QN system called n gram P L E", "qn"),
+        ("Now, QN's system called n gram P L E", "qn's"),
+    ],
+)
+def test_reviewed_heard_as_matches_possessive_spoken_form_span(heard, heard_canonical):
+    # Spoken "Q WEN's" heard as "QN"/"QN's": the term spans two expected
+    # tokens, so the difference carries the term's expected span.
+    expected = "Now, Q WEN's system called n gram P L E"
+    report = verify(expected, heard)
+    sub = report.substituted[0]
+    assert (sub.expected_canonical, sub.asr_canonical) == ("q", heard_canonical)
+    match = reviewed_match(sub, QWEN_GLOSSARY, _keys(expected))
+    assert match is not None
+    assert match.spelling == "QN"
+    assert match.expected_span == (1, 3)
+    # The omitted tail of the term has no heard side of its own; second_opinion
+    # groups it into the same reviewed span.
+    omitted = report.omitted[0]
+    assert omitted.expected_canonical == "wen's"
+    assert reviewed_match(omitted, QWEN_GLOSSARY, _keys(expected)) is None
+
+
+def test_reviewed_heard_as_matches_plural_heard_form():
+    # Script "Qwen" (spoken "Q WEN"), heard "QNs": the plural still matches.
+    expected = "Now, Q WEN system called n gram P L E"
+    report = verify(expected, "Now, QNs system called n gram P L E")
+    sub = report.substituted[0]
+    match = reviewed_match(sub, QWEN_GLOSSARY, _keys(expected))
+    assert match is not None
+    assert match.spelling == "QN"
+    assert match.expected_span == (1, 3)
+
+
+def test_reviewed_heard_as_unlisted_spelling_is_not_reviewed():
+    # "QN" is only reviewed when the glossary entry lists it.
+    glossary = Glossary([GlossaryEntry(written="Qwen", spoken="Q WEN")])
+    expected = "Now, Q WEN's system called n gram"
+    report = verify(expected, "Now, QN system called n gram")
+    sub = report.substituted[0]
+    assert reviewed_heard_as(sub, glossary, _keys(expected)) is None
+
+
+def _sub_diff(expected: str, heard: str):
+    report = verify(f"the {expected} value", f"the {heard} value")
+    assert len(report.substituted) == 1
+    return report.substituted[0]
+
+
+@pytest.mark.parametrize(
+    ("expected", "heard"),
+    [
+        ("scalar", "scaler"),  # -ar/-er
+        ("scalar", "scalor"),  # -ar/-or
+        ("scaler", "scalor"),  # -er/-or
+        ("distant", "distent"),  # -ant/-ent
+        ("perseverance", "perseverence"),  # -ance/-ence
+        ("scalable", "scalible"),  # -able/-ible
+    ],
+)
+def test_is_recogniser_spelling_accepts_unstressed_ending_variants(expected, heard):
+    assert is_recogniser_spelling(_sub_diff(expected, heard))
+
+
+@pytest.mark.parametrize(
+    ("expected", "heard"),
+    [
+        ("porter", "parter"),  # one vowel letter, but not a word-final ending
+        ("calar", "celar"),  # the vowel is not part of a listed ending
+        ("scalar", "scalter"),  # more than one letter differs
+        ("er", "or"),  # shorter than five letters
+    ],
+)
+def test_is_recogniser_spelling_rejects_other_differences(expected, heard):
+    assert not is_recogniser_spelling(_sub_diff(expected, heard))
+
+
+def test_is_recogniser_spelling_never_numbers():
+    report = verify("uses 2.5 GB", "uses 3.5 GB")
+    sub = report.substituted[0]
+    assert is_fatal(sub)
+    assert not is_recogniser_spelling(sub)
+    report = verify("there are three layers", "there are two layers")
+    assert is_fatal(report.substituted[0])
+    assert not is_recogniser_spelling(report.substituted[0])
+
+
+def test_is_recogniser_spelling_never_negations():
+    # "can" for "can't" is an added negation, not a substitution.
+    report = verify("it can run", "it can't run")
+    assert report.substituted == []
+    added_not = [d for d in report.added if d.asr_canonical == "not"]
+    assert len(added_not) == 1
+    assert is_fatal(added_not[0])
+    assert not any(is_recogniser_spelling(d) for d in report.added + report.substituted)
+
+
+def test_grahams_for_engrams_is_not_a_recogniser_spelling():
+    report = verify("we spoke with En-gram's team", "we spoke with Graham's team")
+    sub = report.substituted[0]
+    assert sub.expected_canonical == "engram's"
+    assert sub.asr_canonical == "graham's"
+    assert not is_recogniser_spelling(sub)
+
+
+def test_glossary_names_are_never_recogniser_spellings():
+    glossary = Glossary([GlossaryEntry(written="Scaler", spoken="Scaler")])
+    diff = _sub_diff("scalar", "scaler")
+    assert is_recogniser_spelling(diff)  # no glossary: a spelling variant
+    assert not is_recogniser_spelling(diff, glossary)  # a glossary term: never
+
+
+def test_omitted_words_are_never_recogniser_spellings():
+    report = verify("the scalar value", "the value")
+    omitted = report.omitted[0]
+    assert omitted.expected_canonical == "scalar"
+    assert not is_recogniser_spelling(omitted)

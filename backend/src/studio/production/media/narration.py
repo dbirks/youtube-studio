@@ -33,6 +33,7 @@ import numpy as np
 
 from studio.production.media.atomicio import write_atomic_wav_async
 from studio.production.media.script import Script, ScriptValidationError, validate_script
+from studio.voice import audio
 from studio.voice.asr import AsrWord, parse_transcription
 from studio.voice.client import InferenceClient
 from studio.voice.glossary import Glossary, SpokenExpansion, load_default_glossary
@@ -301,47 +302,8 @@ def _diff_count(report: VerificationReport) -> int:
     return len(report.omitted) + len(report.added) + len(report.substituted)
 
 
-async def narrate(
-    script: Script,
-    client: InferenceClient,
-    *,
-    glossary: Glossary | None = None,
-    out_dir: str | Path,
-    check_model: str = DEFAULT_CHECK_MODEL,
-    word_model: str = WORD_TIMES_MODEL,
-    max_retakes: int = MAX_RETAKE_ATTEMPTS,
-) -> NarrationResult:
-    """Synthesize, verify, re-check and retake; return the joined narration."""
-    errors = validate_script(script)
-    if errors:
-        raise ScriptValidationError(errors)
-    glossary = glossary if glossary is not None else load_default_glossary()
-    profile = VoiceProfile(
-        model=script.voice.model,
-        voice=script.voice.voice,
-        sample_rate=script.voice.sample_rate,
-        speed=script.voice.speed,
-    )
-    out = Path(out_dir)
-    await asyncio.to_thread(out.mkdir, parents=True, exist_ok=True)
-    rate = profile.sample_rate
-
-    records: list[_Record] = []
-    for segment in script.segments:
-        spoken, expansion = _expand(segment, glossary)
-        rec = _Record(segment, spoken, expansion, profile)
-        pcm, _elapsed = await synthesize_text(client, spoken, profile)
-        rec.pcm = pcm
-        rec.wav_path = out / f"segment-{segment.id}.wav"
-        await write_atomic_wav_async(rec.wav_path, pcm, rate)
-        records.append(rec)
-
-    for rec in records:
-        await _word_check(rec, client, glossary, check_model, word_model)
-    for rec in records:
-        if rec.status == STATUS_FAIL and max_retakes > 0:
-            await _retake(rec, client, out, check_model, max_retakes)
-
+async def _assemble(records: list[_Record], out: Path, rate: int) -> NarrationResult:
+    """Join the segment PCM with the script pauses and build the result."""
     joined_parts: list[np.ndarray] = []
     for index, rec in enumerate(records):
         assert rec.pcm is not None
@@ -393,3 +355,114 @@ async def narrate(
         status=status,
         failed_segment_ids=failed,
     )
+
+
+async def narrate(
+    script: Script,
+    client: InferenceClient,
+    *,
+    glossary: Glossary | None = None,
+    out_dir: str | Path,
+    check_model: str = DEFAULT_CHECK_MODEL,
+    word_model: str = WORD_TIMES_MODEL,
+    max_retakes: int = MAX_RETAKE_ATTEMPTS,
+) -> NarrationResult:
+    """Synthesize, verify, re-check and retake; return the joined narration."""
+    errors = validate_script(script)
+    if errors:
+        raise ScriptValidationError(errors)
+    glossary = glossary if glossary is not None else load_default_glossary()
+    profile = VoiceProfile(
+        model=script.voice.model,
+        voice=script.voice.voice,
+        sample_rate=script.voice.sample_rate,
+        speed=script.voice.speed,
+    )
+    out = Path(out_dir)
+    await asyncio.to_thread(out.mkdir, parents=True, exist_ok=True)
+    rate = profile.sample_rate
+
+    records: list[_Record] = []
+    for segment in script.segments:
+        spoken, expansion = _expand(segment, glossary)
+        rec = _Record(segment, spoken, expansion, profile)
+        pcm, _elapsed = await synthesize_text(client, spoken, profile)
+        rec.pcm = pcm
+        rec.wav_path = out / f"segment-{segment.id}.wav"
+        await write_atomic_wav_async(rec.wav_path, pcm, rate)
+        records.append(rec)
+
+    for rec in records:
+        await _word_check(rec, client, glossary, check_model, word_model)
+    for rec in records:
+        if rec.status == STATUS_FAIL and max_retakes > 0:
+            await _retake(rec, client, out, check_model, max_retakes)
+
+    return await _assemble(records, out, rate)
+
+
+async def renarrate_reworded(
+    script: Script,
+    previous: NarrationResult,
+    client: InferenceClient,
+    *,
+    glossary: Glossary | None = None,
+    out_dir: str | Path,
+    check_model: str = DEFAULT_CHECK_MODEL,
+    word_model: str = WORD_TIMES_MODEL,
+    max_retakes: int = MAX_RETAKE_ATTEMPTS,
+) -> NarrationResult:
+    """Re-record only the segments whose written text changed since ``previous``.
+
+    After a failed narration, the failing sentences are reworded (once) and
+    their new text is synthesized, word-checked and retaken exactly like
+    ``narrate`` does. Every segment whose written text is unchanged keeps its
+    exact previous audio and check result - no speech request is made for it -
+    and the joined WAV is rebuilt with the same pauses. A segment that is
+    still failing keeps its failure, so the caller can fail the video.
+    """
+    errors = validate_script(script)
+    if errors:
+        raise ScriptValidationError(errors)
+    glossary = glossary if glossary is not None else load_default_glossary()
+    profile = VoiceProfile(
+        model=script.voice.model,
+        voice=script.voice.voice,
+        sample_rate=script.voice.sample_rate,
+        speed=script.voice.speed,
+    )
+    rate = profile.sample_rate
+    out = Path(out_dir)
+    await asyncio.to_thread(out.mkdir, parents=True, exist_ok=True)
+    previous_by_id = {segment.id: segment for segment in previous.segments}
+
+    records: list[_Record] = []
+    changed: list[_Record] = []
+    for segment in script.segments:
+        spoken, expansion = _expand(segment, glossary)
+        old = previous_by_id.get(segment.id)
+        if old is not None and old.written == segment.written:
+            # Unchanged sentence: keep the exact previous take and its check.
+            pcm = await asyncio.to_thread(audio.decode_pcm, old.wav_path, rate)
+            rec = _Record(segment, spoken, expansion, profile)
+            rec.pcm = pcm
+            rec.wav_path = old.wav_path
+            rec.heard = old.check.heard
+            rec.status = old.check.status
+            records.append(rec)
+            continue
+        rec = _Record(segment, spoken, expansion, profile)
+        pcm, _elapsed = await synthesize_text(client, spoken, profile)
+        rec.pcm = pcm
+        rec.wav_path = out / f"segment-{segment.id}.wav"
+        await write_atomic_wav_async(rec.wav_path, pcm, rate)
+        records.append(rec)
+        changed.append(rec)
+
+    for rec in changed:
+        await _word_check(rec, client, glossary, check_model, word_model)
+    for rec in changed:
+        if rec.status == STATUS_FAIL and max_retakes > 0:
+            await _retake(rec, client, out, check_model, max_retakes)
+
+    return await _assemble(records, out, rate)
