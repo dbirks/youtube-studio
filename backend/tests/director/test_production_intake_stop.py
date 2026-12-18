@@ -152,6 +152,18 @@ async def test_stop_settles_in_10s_keeps_work_and_retry_finishes(
         assert checkpoints.is_dir(), "work directory with checkpoints was lost"
         assert any(checkpoints.glob("*.json")), list(checkpoints.iterdir())
 
+        # The script stage was not redone: the checkpoint was reused. The
+        # script-quality writer's calls all carry scripting_* roles; none may
+        # happen again once the retry starts.
+        def _scripting_calls() -> int:
+            return sum(
+                1
+                for line in model_log.read_text().splitlines()
+                if line.strip() and json.loads(line)["role"].startswith("scripting_")
+            )
+
+        scripting_calls_before = _scripting_calls()
+
         # Retry through the HTTP API continues from the saved work.
         async with httpx.AsyncClient(base_url=api_base, timeout=20) as client:
             resp = await client.post(f"/api/revisions/{ids['revision_id']}/retry")
@@ -162,11 +174,9 @@ async def test_stop_settles_in_10s_keeps_work_and_retry_finishes(
         )
         assert ready["state"] == "ready", ready.get("error")
         assert ready["render_sha256"]
-        # The script stage was not redone: the checkpoint was reused.
-        roles = [
-            json.loads(line)["role"] for line in model_log.read_text().splitlines() if line.strip()
-        ]
-        assert roles.count("creative_script") == 1, roles
+        assert _scripting_calls() == scripting_calls_before, (
+            "the script stage ran again after retry"
+        )
     except Exception as exc:
         from tests.director.test_production_intake_support import worker_log_tail
 
@@ -282,6 +292,18 @@ async def test_stop_via_http_api_reaches_worker_and_retry_continues(
         assert checkpoints.is_dir(), "work directory with checkpoints was lost"
         assert any(checkpoints.glob("*.json")), list(checkpoints.iterdir())
 
+        # The script stage was not redone: the checkpoint was reused. The
+        # script-quality writer's calls all carry scripting_* roles; none may
+        # happen again once the retry starts.
+        def _scripting_calls() -> int:
+            return sum(
+                1
+                for line in model_log.read_text().splitlines()
+                if line.strip() and json.loads(line)["role"].startswith("scripting_")
+            )
+
+        scripting_calls_before = _scripting_calls()
+
         # Retry through the HTTP API continues from the saved work.
         async with httpx.AsyncClient(base_url=api_base, timeout=20) as client:
             resp = await client.post(f"/api/revisions/{ids['revision_id']}/retry")
@@ -292,11 +314,9 @@ async def test_stop_via_http_api_reaches_worker_and_retry_continues(
         )
         assert ready["state"] == "ready", ready.get("error")
         assert ready["render_sha256"]
-        # The script stage was not redone: the checkpoint was reused.
-        roles = [
-            json.loads(line)["role"] for line in model_log.read_text().splitlines() if line.strip()
-        ]
-        assert roles.count("creative_script") == 1, roles
+        assert _scripting_calls() == scripting_calls_before, (
+            "the script stage ran again after retry"
+        )
     except Exception as exc:
         from tests.director.test_production_intake_support import worker_log_tail
 

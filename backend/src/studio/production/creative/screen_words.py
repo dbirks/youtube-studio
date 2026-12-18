@@ -122,6 +122,65 @@ def spoken_words_not_shown(report: dict[str, Any], sentences: list[dict[str, Any
     return facts
 
 
+LANGUAGE_PROMPT = (
+    "These lines of words stand on the screen of a short explainer video. Some are example "
+    "sentences the viewer is meant to read. Name only the lines that a native speaker would call "
+    "broken: words in an order no one would write, or a sentence that stops in the middle of a "
+    "thought. Names, labels, short phrases, numbers and questions are fine, and so is a sentence "
+    "that is plain or odd but correct. Most lines are fine; then return an empty list. For each "
+    "broken line give the line exactly as written and one short corrected line that keeps the "
+    "same key words."
+)
+
+
+class BrokenLine(BaseModel):
+    line: str
+    better: str = ""
+
+
+class BrokenLinesOut(BaseModel):
+    broken: list[BrokenLine] = Field(default_factory=list)
+
+
+def screen_lines(report: dict[str, Any]) -> list[str]:
+    """Every distinct text of three words or more on the screen, lines of words read as one."""
+    seen: list[str] = []
+    for frame in report.get("problem_frames") or []:
+        for text in _frame_words(frame).split(" | "):
+            text = " ".join(text.replace(" ,", ",").replace(" .", ".").split())
+            if len(text.split()) >= 3 and text not in seen:
+                seen.append(text)
+    # A line that builds up word by word is read whole, not each of its beginnings.
+    return [text for text in seen if not any(o != text and o.startswith(text) for o in seen)]
+
+
+async def run_language_check(
+    report: dict[str, Any], *, models_cfg: RuntimeModels, model: str
+) -> tuple[list[str], list[Usage]]:
+    """One plain line for every example sentence on screen that is not correct language."""
+    lines = screen_lines(report)
+    if not lines:
+        return [], []
+    out, usage = await run_struct_agent(
+        system_prompt=LANGUAGE_PROMPT,
+        user_prompt="\n".join(f"- {line}" for line in lines),
+        schema=BrokenLinesOut,
+        models_cfg=models_cfg,
+        model_name=model,
+        step="screen_language",
+        effort="none",
+        max_tokens=800,
+        retries=1,
+    )
+    known = {line.casefold() for line in lines}
+    return [
+        f'"{item.line}" on screen is not correct language. Write it as a real sentence, '
+        f'for example "{item.better}".'
+        for item in out.broken  # type: ignore[attr-defined]
+        if item.line.casefold().strip() in known
+    ], [usage]
+
+
 async def run_screen_words_check(
     report: dict[str, Any],
     sentences: list[dict[str, Any]],

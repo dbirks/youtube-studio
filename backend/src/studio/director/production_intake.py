@@ -346,21 +346,39 @@ async def _watch_renderer(spool: str | Path, revision_id: str | None) -> None:
 
 
 def _make_gated_render(limit: int, real_render: Any) -> Any:
+    # The gate is per video, not per render call: the scene build renders
+    # several lines of one video in parallel, and they share the single slot
+    # their video holds. The first render of a video takes the slot and runs
+    # the renderer-waiting watcher; concurrent renders of the same video ride
+    # along, and the slot is released when the last one finishes.
+    active: dict[str, int] = {}
+    held: dict[str, tuple[Any, int, asyncio.Task[None] | None]] = {}
+
     async def gated_render(job: Any, mode: str, *args: Any, **kwargs: Any) -> Any:
         revision_id = _revision_id_from_workflow()
         spool = kwargs.get("spool")
-        conn, key = await _acquire_render_slot(revision_id, limit)
-        watcher: asyncio.Task[None] | None = None
-        if spool is not None and renderer_waiting_after_s() > 0:
-            watcher = asyncio.create_task(_watch_renderer(spool, revision_id))
+        gate_key = revision_id or ""
+        active[gate_key] = active.get(gate_key, 0) + 1
         try:
+            if active[gate_key] == 1:
+                conn, slot_key = await _acquire_render_slot(revision_id, limit)
+                watcher: asyncio.Task[None] | None = None
+                if spool is not None and renderer_waiting_after_s() > 0:
+                    watcher = asyncio.create_task(_watch_renderer(spool, revision_id))
+                held[gate_key] = (conn, slot_key, watcher)
             return await real_render(job, mode, *args, **kwargs)
         finally:
-            if watcher is not None:
-                watcher.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await watcher
-            await _release_render_slot(conn, key, revision_id)
+            active[gate_key] -= 1
+            if active[gate_key] <= 0:
+                active.pop(gate_key, None)
+                state = held.pop(gate_key, None)
+                if state is not None:
+                    conn, slot_key, watcher = state
+                    if watcher is not None:
+                        watcher.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await watcher
+                    await _release_render_slot(conn, slot_key, revision_id)
 
     return gated_render
 

@@ -323,6 +323,7 @@ async def test_research_runs_while_a_render_holds_the_slot(
         # pipeline: research never waits for a render.
         b_state = None
         a_state_when_b_done = None
+        a_error_when_b_done = None
         deadline = time.time() + 90
         while time.time() < deadline:
             eng = get_sync_engine(database_url)
@@ -334,12 +335,13 @@ async def test_research_runs_while_a_render_holds_the_slot(
             if b_state == "done":
                 a_row = await asyncio.to_thread(revision_row, database_url, ids["revision_id"])
                 a_state_when_b_done = a_row and a_row["state"]
+                a_error_when_b_done = a_row and a_row.get("error")
                 break
             await asyncio.sleep(0.2)
         assert b_state == "done", f"explore run ended as {b_state!r}"
         assert a_state_when_b_done not in (None, "ready", "failed"), (
             f"video A was {a_state_when_b_done!r} when research finished; "
-            "research must not wait for a render"
+            f"research must not wait for a render; error: {a_error_when_b_done!r}"
         )
         # The end-of-research handoff queues one video per picked treatment.
         rows = await wait_outbox_rows(database_url, "start_produce", 5, timeout_s=45)
@@ -348,8 +350,11 @@ async def test_research_runs_while_a_render_holds_the_slot(
         ]
         assert len(b_revision_ids) == 4, b_revision_ids
         # At least one handoff-queued video renders through the gate to ready.
+        # Every render of every video (scene previews included) takes the one
+        # slot in turn, so with a 12 s renderer the budget must cover the
+        # serialized queue ahead of that video.
         ready_any = False
-        deadline = time.time() + 150
+        deadline = time.time() + 300
         while time.time() < deadline and not ready_any:
             for rid in b_revision_ids:
                 row = await asyncio.to_thread(revision_row, database_url, rid)

@@ -682,6 +682,8 @@ def make_model_factory(scenario: str = "happy"):
                         else []
                     )
                     return ModelResponse(parts=[ToolCallPart(tool_name, {"wrong": wrong})])
+                if step == "screen_language":
+                    return ModelResponse(parts=[ToolCallPart(tool_name, {"broken": []})])
                 if step == "revise_words":
                     if scenario == "revise_words_untouched":
                         return ModelResponse(parts=[ToolCallPart(tool_name, {"replacements": []})])

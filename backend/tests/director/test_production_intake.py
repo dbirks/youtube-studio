@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy import text
 from tests.director.test_production_intake_support import (
     count_rows,
+    expected_script_line_count,
     new_executor_id,
     spawn_real_worker,
     wait_outbox_rows,
@@ -161,7 +162,7 @@ async def test_start_produce_runs_to_ready_through_real_worker_and_http(
             database_url, ids["revision_id"], {"ready", "failed"}, timeout_s=180
         )
         assert row["state"] == "ready", row.get("error")
-        assert len(row["script"]) == 10
+        assert len(row["script"]) == expected_script_line_count()
         assert row["render_sha256"]
         await asyncio.to_thread(wait_outbox_state, database_url, outbox, "done")
 
@@ -171,7 +172,7 @@ async def test_start_produce_runs_to_ready_through_real_worker_and_http(
             body = resp.json()
             assert body["state"] == "ready"
             assert body["render_sha256"]
-            assert len(body["script"]) == 10
+            assert len(body["script"]) == expected_script_line_count()
             assert body["video_url"]
     except Exception as exc:
         from tests.director.test_production_intake_support import worker_log_tail

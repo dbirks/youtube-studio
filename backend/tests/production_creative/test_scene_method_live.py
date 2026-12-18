@@ -52,7 +52,11 @@ from studio.production.creative.scene_agents import (
     scene_candidate_angles,
 )
 from studio.production.creative.schemas import ScreenScript
-from studio.production.creative.screen_words import run_screen_words_check, spoken_words_not_shown
+from studio.production.creative.screen_words import (
+    run_language_check,
+    run_screen_words_check,
+    spoken_words_not_shown,
+)
 from studio.production.creative.state import script_from_screen, voice_from_script
 from studio.production.creative.vision_agents import run_scene_judge
 from studio.production.media.narration import narrate
@@ -296,6 +300,11 @@ async def _compile_preview(
                     model=script_model_name(models_cfg),
                 )
                 usages.extend(usage.model_dump() for usage in screen_usages)
+                broken, language_usages = await run_language_check(
+                    report, models_cfg=models_cfg, model=script_model_name(models_cfg)
+                )
+                screen_lines = list(screen_lines) + broken
+                usages.extend(usage.model_dump() for usage in language_usages)
             except Exception as exc:  # noqa: BLE001
                 print(f"[screen words] check failed for {key}: {str(exc)[:200]}", flush=True)
             word_facts = spoken_words_not_shown(report, sentence_frames(timing, screen)) + list(

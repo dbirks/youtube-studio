@@ -96,10 +96,11 @@ def setup_no_key() -> None:
 def setup_research_and_creative() -> None:
     """Director research models plus the creative happy fakes.
 
-    Role hints decide the factory: creative_* roles get the scripted creative
-    pipeline, everything else the scripted research director. The full offline
-    creative fakes (speech, checks, timing stubs) install first so the videos
-    never touch a real backend. Research search and fetch stay offline too.
+    Role hints decide the factory: creative_* and scripting_* roles get the
+    scripted creative pipeline, everything else the scripted research director.
+    The full offline creative fakes (speech, checks, timing stubs) install
+    first so the videos never touch a real backend. Research search and fetch
+    stay offline too.
     """
     from tests.director.scripted_models import (
         ScriptedResearchProvider,
@@ -120,7 +121,7 @@ def setup_research_and_creative() -> None:
     director = make_scripted_model_factory("two_rounds")
 
     def factory(model_name: str, role_hint: str) -> Any:
-        if role_hint.startswith("creative_"):
+        if role_hint.startswith("creative_") or role_hint.startswith("scripting_"):
             return creative(model_name, role_hint)
         return director(model_name, role_hint)
 
@@ -186,6 +187,20 @@ def spawn_real_worker(
     proc._creative_log_fh = handle  # type: ignore[attr-defined]
     proc._creative_log_path = log_path  # type: ignore[attr-defined]
     return proc
+
+
+def expected_script_line_count() -> int:
+    """How many script lines the scripted pipeline writes.
+
+    The script-quality writer cuts the scripted spoken text (SCRIPTING_SPOKEN)
+    into lines with the production code, so the count follows the scripted
+    setup instead of being hard-coded in a test.
+    """
+    from tests.production_creative.scripted_setup import SCRIPTING_SPOKEN
+
+    from studio.production.creative.scripting.rules import cut_to_lines
+
+    return len(cut_to_lines(SCRIPTING_SPOKEN))
 
 
 def worker_log_tail(proc: subprocess.Popen, limit: int = 3000) -> str:

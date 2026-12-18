@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 from tests.director.test_production_intake_support import (
+    expected_script_line_count,
     kill_worker,
     new_executor_id,
     spawn_real_worker,
@@ -39,7 +40,7 @@ from studio.production.creative.workflows_revise import revise_revision_id
 
 
 @pytest.mark.parametrize(
-    "step", ["produce.start", "produce.narrate", "produce.scene_initial", "produce.preview"]
+    "step", ["produce.start", "produce.narrate", "produce.scene_plan", "produce.preview"]
 )
 async def test_sigkill_produce_restarts_completes_exactly_once(
     database_url: str, dbos_schema: str, tmp_path: Path, step: str
@@ -107,7 +108,7 @@ async def test_sigkill_produce_restarts_completes_exactly_once(
         stop_proc(renderer)
 
     assert row["state"] == "ready", row.get("error")
-    assert len(row["script"]) == 10
+    assert len(row["script"]) == expected_script_line_count()
     assert row["render_sha256"]
     eng = get_sync_engine(database_url)
     with eng.connect() as conn:

@@ -12,9 +12,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import re
 import subprocess
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -658,7 +660,12 @@ def _write_png(path: str | Path, pixels: Any) -> None:
     )
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(png)
+    # Write beside the target and rename: a Stop can leave one compose thread
+    # finishing in the background while a retry writes the same sheet, and an
+    # in-place write could be seen half-written.
+    staging = target.with_name(f".{target.name}.staging-{os.getpid()}-{uuid.uuid4().hex}")
+    staging.write_bytes(png)
+    os.replace(staging, target)
 
 
 def _block_tile(paths: list[str], text: str, tile_path: Path, font: str, work: Path) -> int:
@@ -728,6 +735,10 @@ def compose_sheet(frames: list[dict[str, Any]], out_path: str | Path) -> Path:
     target = Path(out_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     work = target.parent
+    # A unique token per call: a Stop can leave this compose thread finishing
+    # in the background while a retry composes the same sheet, and two runs
+    # sharing tile names would unlink each other's files mid-read.
+    token = f"{os.getpid()}-{time.monotonic_ns()}"
     groups: list[list[dict[str, Any]]] = []
     for item in frames:
         if groups and groups[-1][0]["line_id"] == item["line_id"]:
@@ -736,7 +747,7 @@ def compose_sheet(frames: list[dict[str, Any]], out_path: str | Path) -> Path:
             groups.append([item])
     blocks: list[tuple[Path, int]] = []
     for index, group in enumerate(groups):
-        tile_path = work / f".{target.name}.block-{index:02d}.png"
+        tile_path = work / f".{target.name}.block-{index:02d}.{token}.png"
         height = _block_tile(
             [str(item["path"]) for item in group], str(group[0]["text"]), tile_path, font, work
         )

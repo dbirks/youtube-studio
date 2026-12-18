@@ -32,7 +32,7 @@ from sqlalchemy import text
 
 from studio.director.db import get_sync_engine
 from studio.director.policy import plain_style
-from studio.production.creative import hooks
+from studio.production.creative import common_steps, hooks
 from studio.production.creative.common_steps import (
     close_client,
     database_url,
@@ -91,7 +91,11 @@ from studio.production.creative.scene_agents import (
     scene_candidate_angles,
 )
 from studio.production.creative.schemas import ScreenScript
-from studio.production.creative.screen_words import run_screen_words_check, spoken_words_not_shown
+from studio.production.creative.screen_words import (
+    run_language_check,
+    run_screen_words_check,
+    spoken_words_not_shown,
+)
 from studio.production.creative.scripting import (
     apply_candidate_titles,
     divide_project,
@@ -116,7 +120,7 @@ from studio.production.creative.state import (
 from studio.production.creative.vision_agents import run_scene_judge
 from studio.production.media import narrate
 from studio.production.media.narration import NarrationResult
-from studio.production.media.render import RenderJob, render
+from studio.production.media.render import RenderJob
 from studio.production.media.script import CheckRow
 from studio.production.media.timing import time as time_stage
 
@@ -764,10 +768,15 @@ async def _scene_screen_words(
     hooks.record_marker("produce.screen_words", {"name": name})
     hooks.maybe_pause("produce.screen_words")
     try:
-        lines, usages = await run_screen_words_check(
-            report, sentences, models_cfg=models_config(), model=script_model_name(models_config())
+        cfg = models_config()
+        (lines, usages), (broken, language_usages) = await asyncio.gather(
+            run_screen_words_check(report, sentences, models_cfg=cfg, model=script_model_name(cfg)),
+            run_language_check(report, models_cfg=cfg, model=script_model_name(cfg)),
         )
-        payload = {"lines": lines, "usages": [usage.model_dump() for usage in usages]}
+        payload = {
+            "lines": lines + broken,
+            "usages": [usage.model_dump() for usage in usages + language_usages],
+        }
     except Exception as exc:  # noqa: BLE001
         print(f"[screen words] check failed for {name}: {str(exc)[:200]}", flush=True)
         payload = {"lines": [], "usages": []}
@@ -786,7 +795,9 @@ async def _scene_preview(
     timing = json.loads(timing_json)
     screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
     job = job_from_timing(timing, screen)
-    outcome = await render(
+    # Through the common_steps entry so the director's render gate (slot,
+    # "Waiting for the renderer" watcher) wraps this call too.
+    outcome = await common_steps.render(
         job,
         "preview",
         scene_code=code,
@@ -1153,19 +1164,19 @@ async def _build_scene_method(
                     rewrite_payload["plan"],
                 )
                 usages.append(code_payload["usage"])
+                compiled = await _compile_candidate_preview(
+                    revision_id_str=revision_id_str,
+                    workdir=workdir,
+                    timing_json=timing_json,
+                    script_out_json=script_out_json,
+                    candidate_key=line_key,
+                    code=str(code_payload["code"]),
+                    plan=str(code_payload["plan"]),
+                    sheet_dir=sheet_dir,
+                    usages=usages,
+                )
             except Exception as exc:  # noqa: BLE001 - a failed line drops out
                 return {"candidate": index, "valid": False, "error": str(exc)[:400]}
-            compiled = await _compile_candidate_preview(
-                revision_id_str=revision_id_str,
-                workdir=workdir,
-                timing_json=timing_json,
-                script_out_json=script_out_json,
-                candidate_key=line_key,
-                code=str(code_payload["code"]),
-                plan=str(code_payload["plan"]),
-                sheet_dir=sheet_dir,
-                usages=usages,
-            )
             if not compiled.get("valid"):
                 return {
                     "candidate": index,

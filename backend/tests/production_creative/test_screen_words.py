@@ -9,6 +9,7 @@ from studio.director.config import set_model_override
 from studio.production.creative.common_steps import models_config
 from studio.production.creative.screen_words import (
     run_screen_words_check,
+    screen_lines,
     spoken_words_not_shown,
     words_on_screen,
 )
@@ -116,3 +117,16 @@ def test_a_quoted_phrase_must_be_on_screen_while_it_is_said():
     in_pieces = _report((1000, ["The Old", "Man and", "the Sea"]), (5000, ["sea"]))
     assert spoken_words_not_shown(in_pieces, sentences) == []
     assert spoken_words_not_shown({}, sentences) == []
+
+
+def test_a_line_that_builds_up_is_read_whole():
+    report = _report(
+        (1000, ["I live in"]),
+        (2000, ["I live in New York City", "0 layers"]),
+        (3000, ["hash → address", "Diana, Princess of Wales"]),
+    )
+    assert screen_lines(report) == [
+        "I live in New York City",
+        "hash → address",
+        "Diana, Princess of Wales",
+    ]
