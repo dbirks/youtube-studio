@@ -28,7 +28,7 @@ function applyBands(
   side.color.set(bands.side);
 }
 
-function isTreeVisible(object: THREE.Object3D): boolean {
+export function isTreeVisible(object: THREE.Object3D): boolean {
   let cur: THREE.Object3D | null = object;
   while (cur) {
     if (!cur.visible) return false;

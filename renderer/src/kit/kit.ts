@@ -91,7 +91,14 @@ export interface KitRuntime {
     ctx: CanvasRenderingContext2D,
     tMs: number,
     captionBounds: Rect[],
-  ): { items: OverlayItem[]; geometryBlocks: GeometryBlock[]; arrowObstacles: ArrowObstacle[] };
+  ): {
+    items: OverlayItem[];
+    geometryBlocks: GeometryBlock[];
+    arrowObstacles: ArrowObstacle[];
+    groupObjects: GeometryBlock[];
+  };
+  /** Index of the shot the camera is on at tMs, or null when the scene has no shots. */
+  shotIndex(tMs: number): number | null;
   project(p: Vec3): { x: number; y: number };
   currentTime(): number;
   dispose(): void;
@@ -229,13 +236,13 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     return true;
   }
 
-  function geometryBlocks(): GeometryBlock[] {
+  function projectGeometry(entries: GeometryEntry[]): GeometryBlock[] {
     camera.updateMatrixWorld(true);
     const blocks: GeometryBlock[] = [];
     const tmp = new THREE.Box3();
     const v = new THREE.Vector3();
     const wbox = new THREE.Box3();
-    for (const entry of ctx.geometryEntries) {
+    for (const entry of entries) {
       if (!entryVisible(entry)) continue;
       const corners: Point2[] = [];
       entry.object.updateMatrixWorld(true);
@@ -286,6 +293,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       const size = wbox.getSize(new THREE.Vector3());
       blocks.push({
         id: entry.id,
+        kind: entry.kind,
         rect: { x1, y1, x2, y2 },
         poly: hull,
         stackId: entry.stackId,
@@ -296,6 +304,16 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       });
     }
     return blocks;
+  }
+
+  /** The geometry label placement avoids and the geometry checks measure against. */
+  function geometryBlocks(): GeometryBlock[] {
+    return projectGeometry(ctx.geometryEntries.filter((entry) => !entry.layoutOnly));
+  }
+
+  /** Whole-object entries (rows, table groups) for the cut-at-edge layout check only. */
+  function groupGeometryBlocks(): GeometryBlock[] {
+    return projectGeometry(ctx.geometryEntries.filter((entry) => entry.layoutOnly));
   }
 
   function matchOwnerEntry(anchorWorld: Vec3): GeometryEntry | null {
@@ -772,6 +790,9 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     },
     applyCamera,
     usesShots: () => director !== null,
+    shotIndex(tMs: number): number | null {
+      return director?.shotIndexAt(tMs) ?? null;
+    },
     planShots: () => director?.plan() ?? null,
     useShotPlan: (plan) => {
       director?.use(plan);
@@ -790,7 +811,12 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       ctx2d: CanvasRenderingContext2D,
       _tMs: number,
       captionBounds: Rect[],
-    ): { items: OverlayItem[]; geometryBlocks: GeometryBlock[]; arrowObstacles: ArrowObstacle[] } {
+    ): {
+      items: OverlayItem[];
+      geometryBlocks: GeometryBlock[];
+      arrowObstacles: ArrowObstacle[];
+      groupObjects: GeometryBlock[];
+    } {
       camera.updateMatrixWorld(true);
       const blocks = geometryBlocks();
       const arrows = arrowObstacles();
@@ -812,7 +838,12 @@ export function createKit(options: SceneKitOptions): CreatedKit {
         ownerIds,
         unprojectPoint,
       );
-      return { items: result.items, geometryBlocks: blocks, arrowObstacles: arrows };
+      return {
+        items: result.items,
+        geometryBlocks: blocks,
+        arrowObstacles: arrows,
+        groupObjects: groupGeometryBlocks(),
+      };
     },
     dispose(): void {
       ctx.resources.dispose();

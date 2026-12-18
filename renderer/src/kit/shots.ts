@@ -82,6 +82,8 @@ export interface ShotDirector {
   use(plan: ShotPlan): void;
   /** Place the camera for this moment; returns how much larger cards are drawn. */
   apply(tMs: number): number;
+  /** Index of the shot the camera is on at tMs: the last one whose moment has arrived. */
+  shotIndexAt(tMs: number): number;
 }
 
 export function createShots(
@@ -315,6 +317,14 @@ export function createShots(
       camera.updateProjectionMatrix();
       camera.updateMatrixWorld(true);
       return clamp(view.scale / widest, 1, MAX_CARD_SCALE);
+    },
+    shotIndexAt(tMs: number): number {
+      let index = 0;
+      for (let i = 0; i < order.length; i++) {
+        if (order[i].at > tMs) break;
+        index = i;
+      }
+      return index;
     },
   };
 }

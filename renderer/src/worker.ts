@@ -633,9 +633,26 @@ async function main(): Promise<void> {
     );
     const motion: MotionReport = computeMotionReport(job, FPS, motionHashes, 500);
     const frameReports = [...sampleReports.values()].sort((a, b) => a.frame - b.frame);
-    const layoutProblems = frameReports.flatMap((r) =>
-      r.problems.map((p) => ({ frame: r.frame, code: p.code, message: p.message, item: p.item })),
-    );
+    // An object cut at the picture edge is one fact for the whole shot that frames something
+    // else, not one per frame: report it once per object, side and shot (the first frame of
+    // the run, like the other problems' first occurrence).
+    const layoutProblems: { frame: number; code: string; message: string; item?: string }[] = [];
+    const cutReported = new Set<string>();
+    for (const r of frameReports) {
+      for (const p of r.problems) {
+        if (p.code === "object_cut_at_edge") {
+          const key = `${p.item}|${p.edge}|${r.shot ?? ""}`;
+          if (cutReported.has(key)) continue;
+          cutReported.add(key);
+        }
+        layoutProblems.push({
+          frame: r.frame,
+          code: p.code,
+          message: p.message,
+          item: p.item,
+        });
+      }
+    }
     for (const problem of motion.problems) {
       layoutProblems.push({
         frame: -1,

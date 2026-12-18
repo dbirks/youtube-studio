@@ -28,6 +28,12 @@ export interface GeometryEntry {
   stackIndex?: number;
   baseColor?: () => string;
   isVisible?: () => boolean;
+  /**
+   * Whole-object entry of a composite handle (rows, table): checked for objects cut at the
+   * picture edge, kept out of the geometry that label placement avoids and the other
+   * geometry checks measure against.
+   */
+  layoutOnly?: boolean;
 }
 
 export interface StackMeta {

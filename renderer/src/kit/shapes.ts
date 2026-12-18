@@ -2,9 +2,9 @@
 import * as THREE from "three";
 import { clamp01 } from "../shared/math.js";
 import { type ColorInput, SAFE_AREA, type Vec3 } from "../shared/types.js";
-import { type BoxHandleImpl, buildBox } from "./box.js";
+import { type BoxHandleImpl, buildBox, isTreeVisible } from "./box.js";
 import type { KitContext } from "./context.js";
-import { boxAnchors, resolvePosition, setTreeOpacity } from "./drawable.js";
+import { boxAnchors, GONE, resolvePosition, setTreeOpacity } from "./drawable.js";
 import { fontString } from "./overlay-panels.js";
 import type {
   BarsHandle,
@@ -17,6 +17,21 @@ import type {
 
 function firstColor(value: ColorInput | undefined, fallback: ColorInput): ColorInput {
   return value ?? fallback;
+}
+
+/**
+ * World bounds of a composite handle's whole group (rows, table): correct for slabs or cells
+ * moved one by one, so the group is one object for the cut-at-edge layout check even when its
+ * parts no longer sit where the handle was built.
+ */
+function groupBounds(group: THREE.Group): THREE.Box3 {
+  group.updateMatrixWorld(true);
+  return new THREE.Box3().setFromObject(group);
+}
+
+/** A group counts as visible while it is in the tree and not faded out. */
+function groupIsVisible(group: THREE.Group, firstMaterial: THREE.Material): boolean {
+  return isTreeVisible(group) && firstMaterial.opacity > GONE;
 }
 
 export interface RowsHandleImpl extends RowsHandle {
@@ -58,6 +73,12 @@ export function buildRows(ctx: KitContext, options: RowsOptions): RowsHandleImpl
     );
   }
   if (options.visible === false) group.visible = false;
+  // The whole stack is one object for the cut-at-edge layout check; its slabs stay the
+  // individual geometry they already are.
+  ctx.registerGeometry(ctx.nextId("rows"), "rows", group, () => groupBounds(group), {
+    layoutOnly: true,
+    isVisible: () => groupIsVisible(group, slabs[0].frontMaterial),
+  });
   const anchors = boxAnchors(group);
   const handle: RowsHandleImpl = {
     object: group,
@@ -159,6 +180,12 @@ export function buildTable(ctx: KitContext, options: TableOptions): TableHandle 
     boxes.push(row);
   }
   if (options.visible === false) group.visible = false;
+  // The whole table is one object for the cut-at-edge layout check; its cells stay the
+  // individual geometry they already are.
+  ctx.registerGeometry(ctx.nextId("table"), "table", group, () => groupBounds(group), {
+    layoutOnly: true,
+    isVisible: () => groupIsVisible(group, boxes[0][0].frontMaterial),
+  });
   const anchors = boxAnchors(group);
   const handle: TableHandle = {
     object: group,

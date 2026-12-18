@@ -37,6 +37,7 @@ interface RenderState {
   overlayItems: OverlayItem[];
   captions: CaptionItem[];
   geometryBlocks: GeometryBlock[];
+  groupObjects: GeometryBlock[];
   arrowObstacles: ArrowObstacle[];
 }
 
@@ -200,6 +201,7 @@ async function boot(): Promise<void> {
     overlayItems: OverlayItem[];
     captions: CaptionItem[];
     geometryBlocks: GeometryBlock[];
+    groupObjects: GeometryBlock[];
     arrowObstacles: ArrowObstacle[];
   }
   let lastFull: FullRenderRecord | null = null;
@@ -298,6 +300,7 @@ async function boot(): Promise<void> {
         overlayItems: reused.overlayItems,
         captions: reused.captions,
         geometryBlocks: reused.geometryBlocks,
+        groupObjects: reused.groupObjects,
         arrowObstacles: reused.arrowObstacles,
         skipped: true,
       };
@@ -338,6 +341,7 @@ async function boot(): Promise<void> {
       overlayItems: overlayResult.items,
       captions,
       geometryBlocks: overlayResult.geometryBlocks,
+      groupObjects: overlayResult.groupObjects,
       arrowObstacles: overlayResult.arrowObstacles,
     };
     prof.full_frames++;
@@ -347,6 +351,7 @@ async function boot(): Promise<void> {
       overlayItems: overlayResult.items,
       captions,
       geometryBlocks: overlayResult.geometryBlocks,
+      groupObjects: overlayResult.groupObjects,
       arrowObstacles: overlayResult.arrowObstacles,
       skipped: false,
     };
@@ -457,11 +462,13 @@ async function boot(): Promise<void> {
             overlayItems: lastFull.overlayItems,
             captions: lastFull.captions,
             geometryBlocks: lastFull.geometryBlocks,
+            groupObjects: lastFull.groupObjects,
             arrowObstacles: lastFull.arrowObstacles,
             baseCtx: baseCtx,
             compositeCtx: compositeCtx,
             palette,
           });
+          report.shot = runtime.shotIndex(next.tMs) ?? undefined;
           prof.analyze_ms += performance.now() - mark;
         }
         return report ? { png: null, same: true, report } : { png: null, same: true };
@@ -488,11 +495,13 @@ async function boot(): Promise<void> {
         overlayItems: next.overlayItems,
         captions: next.captions,
         geometryBlocks: next.geometryBlocks,
+        groupObjects: next.groupObjects,
         arrowObstacles: next.arrowObstacles,
         baseCtx: baseCtx,
         compositeCtx: compositeCtx,
         palette,
       });
+      report.shot = runtime.shotIndex(next.tMs) ?? undefined;
       prof.analyze_ms += performance.now() - analyzeMark;
       return { png, same, report };
     },

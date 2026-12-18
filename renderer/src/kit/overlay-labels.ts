@@ -18,6 +18,7 @@ import { clippedSegmentLength } from "./segment.js";
 
 export interface GeometryBlock {
   id: string;
+  kind: string;
   rect: Rect;
   poly: Point2[];
   stackId?: string;

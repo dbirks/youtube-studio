@@ -13,6 +13,8 @@ export interface LayoutProblem {
   code: string;
   message: string;
   item?: string;
+  /** object_cut_at_edge: which picture edge the object is cut at, for the once-per-shot dedup. */
+  edge?: string;
 }
 
 export interface ReportTextItem {
@@ -32,6 +34,8 @@ export interface ReportTextItem {
 export interface LayoutFrameReport {
   frame: number;
   t_ms: number;
+  /** Index of the camera shot this frame belongs to; absent when the scene has no shots. */
+  shot?: number;
   safe_area_share: number;
   safe_area_bbox_share: number;
   safe_area_used_pixels: number;
@@ -47,10 +51,60 @@ export interface AnalyzeInput {
   overlayItems: OverlayItem[];
   captions: CaptionItem[];
   geometryBlocks: GeometryBlock[];
+  /** Whole-object geometry entries (rows, table groups) checked for cuts at the picture edge. */
+  groupObjects: GeometryBlock[];
   arrowObstacles: ArrowObstacle[];
   baseCtx: CanvasRenderingContext2D;
   compositeCtx: CanvasRenderingContext2D;
   palette: Palette;
+}
+
+/**
+ * The picture ends where the caption band begins: below y = 1330 an object is behind the
+ * captions, not framed. An object crossing a picture edge by at least 15 % and at most 85 %
+ * of its projected area is cut; fully inside or fully outside is not a problem.
+ */
+const PICTURE_BOTTOM = 1330;
+const CUT_MIN_SHARE = 0.15;
+const CUT_MAX_SHARE = 0.85;
+
+function rectInside(outer: Rect, inner: Rect, tol: number): boolean {
+  return (
+    inner.x1 >= outer.x1 - tol &&
+    inner.y1 >= outer.y1 - tol &&
+    inner.x2 <= outer.x2 + tol &&
+    inner.y2 <= outer.y2 + tol
+  );
+}
+
+/**
+ * Which picture edge cuts this projected rectangle, and what share of its area is outside.
+ * The side is the one with the most outside area; ties fall to left, right, top, bottom.
+ */
+function cutAtEdge(rect: Rect, width: number): { side: string; share: number } | null {
+  const w = rect.x2 - rect.x1;
+  const h = rect.y2 - rect.y1;
+  const area = w * h;
+  if (!(area > 0)) return null;
+  const inW = Math.max(0, Math.min(rect.x2, width) - Math.max(rect.x1, 0));
+  const inH = Math.max(0, Math.min(rect.y2, PICTURE_BOTTOM) - Math.max(rect.y1, 0));
+  const outside = 1 - (inW * inH) / area;
+  if (outside < CUT_MIN_SHARE || outside > CUT_MAX_SHARE) return null;
+  const sides: [string, number][] = [
+    ["left", Math.max(0, -rect.x1) * h],
+    ["right", Math.max(0, rect.x2 - width) * h],
+    ["top", Math.max(0, -rect.y1) * w],
+    ["bottom", Math.max(0, rect.y2 - PICTURE_BOTTOM) * w],
+  ];
+  let side = sides[0][0];
+  let best = sides[0][1];
+  for (const [name, sideArea] of sides.slice(1)) {
+    if (sideArea > best) {
+      side = name;
+      best = sideArea;
+    }
+  }
+  return { side, share: outside };
 }
 
 function overlapArea(a: Rect, b: Rect): number {
@@ -95,8 +149,16 @@ function sampleContrast(
 }
 
 export function analyzeFrame(input: AnalyzeInput): LayoutFrameReport {
-  const { overlayItems, captions, geometryBlocks, arrowObstacles, baseCtx, compositeCtx, palette } =
-    input;
+  const {
+    overlayItems,
+    captions,
+    geometryBlocks,
+    groupObjects,
+    arrowObstacles,
+    baseCtx,
+    compositeCtx,
+    palette,
+  } = input;
   const items: ReportTextItem[] = [];
   for (const it of overlayItems) {
     items.push({
@@ -281,6 +343,26 @@ export function analyzeFrame(input: AnalyzeInput): LayoutFrameReport {
         });
       }
     }
+  }
+
+  // Objects the picture cuts off: a shot framed something else and this object stands half
+  // out of the picture. Parts of a registered group (rows slabs, table cells) are covered by
+  // their group's report and skipped.
+  for (const block of [...geometryBlocks, ...groupObjects]) {
+    const partOfGroup = groupObjects.some(
+      (group) => group !== block && rectInside(group.rect, block.rect, 0.5),
+    );
+    if (partOfGroup) continue;
+    const cut = cutAtEdge(block.rect, input.width);
+    if (!cut) continue;
+    problems.push({
+      code: "object_cut_at_edge",
+      item: block.id,
+      edge: cut.side,
+      message: `${block.id} (${block.kind}) is cut at the ${cut.side} edge: ${Math.round(
+        cut.share * 100,
+      )} % outside`,
+    });
   }
 
   const comp = compositeCtx.getImageData(SAFE_AREA.x1, SAFE_AREA.y1, cropW, cropH).data;
