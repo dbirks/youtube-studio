@@ -556,9 +556,13 @@ def test_five_drafts_run_before_the_pick():
 
 
 def test_one_failing_draft_leaves_the_other_four(monkeypatch):
-    monkeypatch.setattr(retry_mod, "RETRY_DELAYS_S", (0.01,))
-    monkeypatch.setattr(retry_mod, "JITTER_S", 0.0)
-    monkeypatch.setattr(retry_mod, "MAX_RETRY_S", 0.2)
+    # The failing draft goes through the central model-call wrapper, which waits
+    # out capacity errors on a backoff ladder (10..160 s); make the waits instant
+    # here so the ladder is exhausted without real sleeping.
+    async def instant_sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", instant_sleep)
     payload = run_write(responders={"draft_draft-3": ConnectionError("backend at capacity")})
     assert len(payload["drafts"]) == 4
     assert len(payload["draft_failures"]) == 1

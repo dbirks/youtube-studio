@@ -19,23 +19,22 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import random
 import re
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from dbos import DBOS
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent, ModelRetry, RunContext, UnexpectedModelBehavior
+from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.models.openai import OpenAIChatModelSettings
 
-from studio.director.agents import _is_transient_model_error
+from studio.director.agents import run_agent_timed
 from studio.director.config import (
-    MIN_TOKENS_PER_S,
     RuntimeModels,
     build_chat_model,
+    effective_max_tokens,
+    min_timeout_for_budget,
     structured_output,
 )
 from studio.director.policy import find_meta_work_text
@@ -262,7 +261,8 @@ def _failure_ctx(run_id: str, project_id: str) -> dict[str, Any] | None:
 
 
 def _settings(*, effort: str, temperature: float, max_tokens: int, timeout_s: float) -> Any:
-    timeout_s = max(timeout_s, 60.0 + max_tokens / MIN_TOKENS_PER_S)
+    max_tokens = effective_max_tokens(effort, max_tokens)
+    timeout_s = max(timeout_s, min_timeout_for_budget(max_tokens))
     return OpenAIChatModelSettings(
         temperature=temperature,
         openai_reasoning_effort=effort,  # type: ignore[typeddict-item]
@@ -295,56 +295,40 @@ async def _run_text(
     timeout_s: float,
     failure_ctx: dict[str, Any] | None,
 ) -> tuple[str, dict[str, Any]]:
-    """One free-text call with bounded retries on transient backend errors."""
+    """One free-text call.
+
+    Retries are central in ``run_agent_timed``: a reasoning-starved answer is retried
+    with double the budget (x2, x4, capped) and a busy backend (429 "backend at
+    capacity", 503/5xx) is waited out with backoff before the call fails.
+    """
     models_cfg = _models_cfg()
     model_name = models_cfg.task_model
-    for attempt in range(3):
-        model = build_chat_model(model_name, models_cfg, role_hint=role_hint)
-        agent: Agent[None, str] = Agent(
-            model,
-            name=agent_name,
-            system_prompt=system_prompt,
-            output_type=str,
-            model_settings=_settings(
-                effort=effort,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                timeout_s=timeout_s,
-            ),
-            retries=0,
-        )
-        t0 = time.monotonic()
-        try:
-            result = await agent.run(user_prompt)
-            text = str(result.output).strip()
-            if not text:
-                raise RuntimeError(f"explain step '{agent_name}' returned an empty completion")
-            return text, _usage_dict(result, model_name, role_hint, time.monotonic() - t0)
-        except Exception as exc:
-            elapsed = time.monotonic() - t0
-            if _is_transient_model_error(exc) and attempt < 2:
-                delay = 4.0 * (attempt + 1) + random.uniform(0.5, 2.5)
-                logger.warning(
-                    "Transient error on %s (%s): %s; retrying in %.1fs (%d/2)",
-                    role_hint,
-                    model_name,
-                    type(exc).__name__,
-                    delay,
-                    attempt + 1,
-                )
-                await asyncio.sleep(delay)
-                continue
-            from studio.director.agents import log_and_record_model_failure
-
-            await log_and_record_model_failure(
-                step_name=role_hint,
-                model_name=model_name,
-                elapsed_s=elapsed,
-                exc=exc,
-                failure_ctx=failure_ctx,
-            )
-            raise
-    raise RuntimeError("unreachable")  # pragma: no cover
+    model = build_chat_model(model_name, models_cfg, role_hint=role_hint)
+    agent: Agent[None, str] = Agent(
+        model,
+        name=agent_name,
+        system_prompt=system_prompt,
+        output_type=str,
+        model_settings=_settings(
+            effort=effort,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout_s=timeout_s,
+        ),
+        retries=0,
+    )
+    res, usage = await run_agent_timed(
+        agent,
+        user_prompt,
+        step_name=role_hint,
+        model_name=model_name,
+        repair_message=f"Explain step '{role_hint}' could not produce valid output.",
+        failure_ctx=failure_ctx,
+    )
+    text = str(res.output).strip()
+    if not text:
+        raise RuntimeError(f"explain step '{agent_name}' returned an empty completion")
+    return text, usage
 
 
 async def _run_struct[T: BaseModel](
@@ -362,7 +346,11 @@ async def _run_struct[T: BaseModel](
     retries: int = 2,
     failure_ctx: dict[str, Any] | None = None,
 ) -> tuple[T, dict[str, Any]]:
-    """One typed call; ``validate`` raises ModelRetry to make the model fix itself."""
+    """One typed call; ``validate`` raises ModelRetry to make the model fix itself.
+
+    Retries are central in ``run_agent_timed`` (starvation budget doubling, busy-backend
+    backoff), so ``claim_support`` and the explain steps share one defence.
+    """
     models_cfg = _models_cfg()
     model_name = models_cfg.task_model
     model = build_chat_model(model_name, models_cfg, role_hint=role_hint)
@@ -384,42 +372,16 @@ async def _run_struct[T: BaseModel](
             validate(out)
         return out
 
-    for attempt in range(3):
-        t0 = time.monotonic()
-        try:
-            result = await agent.run(user_prompt, deps=None)
-            return result.output, _usage_dict(result, model_name, role_hint, time.monotonic() - t0)
-        except Exception as exc:
-            elapsed = time.monotonic() - t0
-            if _is_transient_model_error(exc) and attempt < 2:
-                delay = 4.0 * (attempt + 1) + random.uniform(0.5, 2.5)
-                logger.warning(
-                    "Transient error on %s (%s): %s; retrying in %.1fs (%d/2)",
-                    role_hint,
-                    model_name,
-                    type(exc).__name__,
-                    delay,
-                    attempt + 1,
-                )
-                await asyncio.sleep(delay)
-                continue
-            if isinstance(exc, UnexpectedModelBehavior):
-                from studio.director.agents import ModelRepairFailed
-
-                raise ModelRepairFailed(
-                    f"Explain step '{role_hint}' could not produce valid output: {exc}"
-                ) from exc
-            from studio.director.agents import log_and_record_model_failure
-
-            await log_and_record_model_failure(
-                step_name=role_hint,
-                model_name=model_name,
-                elapsed_s=elapsed,
-                exc=exc,
-                failure_ctx=failure_ctx,
-            )
-            raise
-    raise RuntimeError("unreachable")  # pragma: no cover
+    res, usage = await run_agent_timed(
+        agent,
+        user_prompt,
+        step_name=role_hint,
+        model_name=model_name,
+        repair_message=f"Explain step '{role_hint}' could not produce valid output.",
+        failure_ctx=failure_ctx,
+        deps=None,
+    )
+    return res.output, usage
 
 
 _DESCRIBED_FOR_RE = re.compile(r"^described for\s+([^,]+),\s*", re.IGNORECASE)

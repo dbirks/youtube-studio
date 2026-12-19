@@ -27,7 +27,6 @@ from sqlalchemy import text
 from studio.director.agents import (
     ModelConnectionStalled,
     ModelRepairFailed,
-    _is_transient_model_error,
     extract_usage,
     log_and_record_model_failure,
     read_model_stream,
@@ -71,46 +70,6 @@ from studio.director.tools import ChildToolDeps, _excerpt_matching_lines, regist
 from studio.research import wrap_untrusted
 
 logger = logging.getLogger("studio.director.agents_explore")
-
-
-async def _run_agent_timed_with_retry(
-    agent: Agent[Any, Any],
-    prompt: str,
-    *,
-    step_name: str,
-    model_name: str,
-    repair_message: str,
-    failure_ctx: dict[str, Any] | None = None,
-    max_retries: int = 2,
-    **run_kwargs: Any,
-) -> tuple[Any, dict[str, Any]]:
-    for attempt in range(max_retries + 1):
-        try:
-            return await run_agent_timed(
-                agent,
-                prompt,
-                step_name=step_name,
-                model_name=model_name,
-                repair_message=repair_message,
-                failure_ctx=failure_ctx if attempt == max_retries else None,
-                **run_kwargs,
-            )
-        except Exception as exc:
-            if _is_transient_model_error(exc) and attempt < max_retries:
-                delay_s = 4.0 * (attempt + 1) + random.uniform(0.5, 2.5)
-                logger.warning(
-                    "Transient error on %s (%s): %s; retrying in %.1fs (%d/%d)",
-                    step_name,
-                    model_name,
-                    type(exc).__name__,
-                    delay_s,
-                    attempt + 1,
-                    max_retries,
-                )
-                await asyncio.sleep(delay_s)
-                continue
-            raise
-    raise RuntimeError("unreachable")  # pragma: no cover
 
 
 def _treatment_texts(t: TreatmentSpec) -> list[str]:
@@ -598,7 +557,7 @@ async def run_explore_synthesis(
             )
         return out
 
-    res, usage = await _run_agent_timed_with_retry(
+    res, usage = await run_agent_timed(
         agent,
         prompt,
         step_name="synthesize",
@@ -724,7 +683,7 @@ async def run_statement_claim_check(
             f"{task_note}\n\n"
             f"{body_prompt}"
         )
-        res, usage = await _run_agent_timed_with_retry(
+        res, usage = await run_agent_timed(
             agent,
             prompt,
             step_name=step_label,
@@ -810,7 +769,7 @@ async def run_distinctness_judge(
         f"  Viewer can predict: {t.viewer_can_predict}"
         for idx, t in enumerate(treatments)
     )
-    res, usage = await _run_agent_timed_with_retry(
+    res, usage = await run_agent_timed(
         agent,
         f"Judge these 4 treatments:\n\n{rendered}",
         step_name="distinctness_judge",
@@ -886,7 +845,7 @@ async def run_replace_treatment(
         f"Overlap reason: {reason}\n\n"
         f"Current treatments:\n{existing}"
     )
-    res, usage = await _run_agent_timed_with_retry(
+    res, usage = await run_agent_timed(
         agent,
         prompt,
         step_name="replace_treatment",
@@ -934,7 +893,7 @@ async def run_repair_grounding(
             raise ModelRetry("Remove meta-work/planning text: " + "; ".join(meta))
         return out
 
-    res, usage = await _run_agent_timed_with_retry(
+    res, usage = await run_agent_timed(
         agent,
         prompt,
         step_name="repair_grounding",
@@ -977,7 +936,7 @@ async def run_mental_object_reader_test(
         "Read ONLY this explanation and explain it back in your own words:\n\n"
         f"{_format_mental_object_text(mo)}"
     )
-    res, usage = await _run_agent_timed_with_retry(
+    res, usage = await run_agent_timed(
         agent,
         prompt_body,
         step_name="mo_reader",
@@ -1022,14 +981,35 @@ async def run_mental_object_grader(
         f"- Unseen example prediction: {comprehension.unseen_example_prediction}\n"
         f"- Unclear or unexplained terms: {comprehension.unclear_or_jargon}"
     )
-    res, usage = await _run_agent_timed_with_retry(
-        agent,
-        prompt,
-        step_name="mo_grader",
-        model_name=model_name,
-        repair_message="Could not grade mental-object comprehension.",
-        failure_ctx=failure_ctx,
-    )
+    try:
+        res, usage = await run_agent_timed(
+            agent,
+            prompt,
+            step_name="mo_grader",
+            model_name=model_name,
+            repair_message="Could not grade mental-object comprehension.",
+            failure_ctx=failure_ctx,
+        )
+    except Exception as exc:
+        # The grade only steers the rewrite loop; per ADR 0007 a judge finding warns
+        # and never rejects. A grader that cannot grade must not fail the whole
+        # research run: continue with the current mental object, marked ungraded.
+        logger.warning(
+            "mo_grader failed after retries (%s: %s); continuing with the mental object ungraded",
+            type(exc).__name__,
+            exc,
+        )
+        return (
+            MentalObjectGrade(
+                passed=True,
+                gaps=[],
+                feedback=(
+                    "Ungraded: the grader call failed after retries "
+                    f"({type(exc).__name__}); treated as advisory, no rewrite implied."
+                ),
+            ),
+            {},
+        )
     return res.output, usage
 
 
@@ -1074,7 +1054,7 @@ async def run_rewrite_mental_object(
         f"Grader feedback: {grade.feedback}\n\n"
         f"Evidence context:\n{evidence_context[:6000]}"
     )
-    res, usage = await _run_agent_timed_with_retry(
+    res, usage = await run_agent_timed(
         agent,
         prompt,
         step_name="mo_rewrite",

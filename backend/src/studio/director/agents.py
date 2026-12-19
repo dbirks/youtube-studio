@@ -7,17 +7,20 @@ import logging
 import re
 import time
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 import httpx
 from pydantic_ai import Agent, ModelRetry, RunContext, UnexpectedModelBehavior
 from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RunUsage
 
 from studio.director.config import (
     RuntimeModels,
     build_chat_model,
     build_model_settings,
+    min_timeout_for_budget,
+    run_with_model_resilience,
     structured_output,
 )
 from studio.director.db_work import record_model_failure
@@ -195,6 +198,34 @@ async def run_agent_execute(
     return await agent.run(prompt, usage=usage, **run_kwargs)
 
 
+def _model_settings_budget(agent: Agent[Any, Any]) -> int | None:
+    """The completion budget the agent's model settings carry, if any."""
+    settings = getattr(agent, "model_settings", None)
+    if isinstance(settings, dict):
+        value = settings.get("max_tokens")
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return None
+
+
+def _apply_model_budget(agent: Agent[Any, Any], budget: int) -> None:
+    """Point the agent's model settings at a new completion budget.
+
+    The timeout must cover writing the larger budget too, or a healthy answer is
+    cut off mid-write and the cut-off is paid for again on every retry.
+    """
+    current = agent.model_settings
+    settings: ModelSettings = (
+        cast(ModelSettings, dict(current)) if isinstance(current, dict) else {}
+    )
+    settings["max_tokens"] = budget
+    timeout = settings.get("timeout")
+    needed = min_timeout_for_budget(budget)
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout < needed:
+        settings["timeout"] = needed
+    agent.model_settings = settings
+
+
 async def run_agent_timed(
     agent: Agent[Any, Any],
     prompt: str,
@@ -206,11 +237,27 @@ async def run_agent_timed(
     last_refusal: list[GrantRefused] | None = None,
     **run_kwargs: Any,
 ) -> tuple[Any, dict[str, Any]]:
-    """Run *agent* with timing, RunUsage tracking, and failure/timeout logging to log and run."""
+    """Run *agent* with timing, RunUsage tracking, and failure/timeout logging to log and run.
+
+    The one place every director model call goes through, so the resilience lives
+    here and not per call site: a reasoning-starved answer (the whole budget spent
+    thinking, no output) is retried with double the budget (x2, x4, capped), and a
+    busy backend (429 "backend at capacity", 503/5xx) is waited out with exponential
+    backoff honouring Retry-After. A failure is logged and recorded only when both
+    defences give up, so a capacity wait is not counted as a model failure.
+    """
     run_usage = RunUsage()
     t0 = time.monotonic()
+
+    async def call(budget: int | None) -> Any:
+        if budget is not None and _model_settings_budget(agent) != budget:
+            _apply_model_budget(agent, budget)
+        return await run_agent_execute(agent, prompt, usage=run_usage, **run_kwargs)
+
     try:
-        res = await run_agent_execute(agent, prompt, usage=run_usage, **run_kwargs)
+        res = await run_with_model_resilience(
+            call, budget=_model_settings_budget(agent), step=step_name, logger=logger
+        )
     except asyncio.CancelledError:
         elapsed_s = time.monotonic() - t0
         logger.info(
