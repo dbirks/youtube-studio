@@ -13,8 +13,10 @@ function flatten(targets: FitTarget | FitTarget[], out: FitTarget[]): void {
   out.push(targets);
 }
 
-function objectOf(target: FitTarget): THREE.Object3D | null {
-  if ((target as THREE.Object3D).isObject3D) return target as THREE.Object3D;
+/** The Object3D a fit target or exit argument stands for: the object itself, or the
+ *  `object`/`mesh`/`group` of a handle that wraps one. */
+export function objectOf(target: FitTarget | unknown): THREE.Object3D | null {
+  if ((target as THREE.Object3D)?.isObject3D) return target as THREE.Object3D;
   const t = target as { object?: THREE.Object3D; mesh?: THREE.Object3D; group?: THREE.Object3D };
   return t.object ?? t.mesh ?? t.group ?? null;
 }

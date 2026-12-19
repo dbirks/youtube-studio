@@ -2,6 +2,7 @@
 
 usage: fake_renderer.py --spool DIR [--delay-ms N] [--hold-file F]
                         [--fail-code CODE] [--log FILE] [--poll-ms N]
+                        [--slow-frames K --slow-frame-ms N] [--stall] [--hold-activity]
 
 Polls ``<spool>/in`` like the real watcher, honours ``<spool>/cancel/<id>``
 before and during the (simulated) work, and writes ``result.json`` into
@@ -9,6 +10,16 @@ before and during the (simulated) work, and writes ``result.json`` into
 pauses processing while the file exists (drives restart-adoption tests);
 ``--fail-code`` makes every job fail with that error code; ``--log``
 appends one processed job id per line (the test asserts it once per job).
+
+Progress-aware wait tests (docs/contracts/renderer.md): the real renderer
+works inside ``<spool>/.work/<job>-*`` and stages output in
+``<spool>/out/.tmp-<job>-*`` for the whole sandbox run. ``--slow-frames``
+simulates that: the job is picked up (both directories created), K frames
+and a heartbeat file are written every ``--slow-frame-ms`` (observable
+progress), then the result is written. ``--stall`` picks the job up, writes
+one frame, then removes both directories and goes silent forever (the
+renderer vanished mid-job). ``--hold-activity`` keeps the directories and
+writes nothing more (a job held but never finished; the hard cap fires).
 
 The input hash record is computed exactly like the real renderer's
 ``computeInputSha`` so production's ``render()`` adopts results correctly.
@@ -57,7 +68,13 @@ def hashes_for(job_dir: Path) -> dict:
 
 
 def write_result(
-    spool: Path, job_id: str, mode: str, state: str, error: dict | None, hashes: dict
+    spool: Path,
+    job_id: str,
+    mode: str,
+    state: str,
+    error: dict | None,
+    hashes: dict,
+    staging: Path | None = None,
 ) -> None:
     out_dir = spool / "out" / job_id
     if (out_dir / "result.json").exists():
@@ -91,7 +108,8 @@ def write_result(
         "report": None,
         "outputs": {"video": None, "poster": None, "frames": []},
     }
-    staging = out_dir.parent / f".tmp-{job_id}-{uuid.uuid4().hex}"
+    if staging is None:
+        staging = out_dir.parent / f".tmp-{job_id}-{uuid.uuid4().hex}"
     staging.mkdir(parents=True, exist_ok=True)
     if state == "done":
         (staging / "video.mp4").write_bytes(b"fake-video-bytes")
@@ -103,6 +121,25 @@ def write_result(
         shutil.rmtree(staging, ignore_errors=True)
 
 
+FAKE_FRAME = b"\x89PNG\r\n\x1a\n fake frame bytes"
+
+
+def _activity_dirs(spool: Path, job_id: str) -> tuple[Path, Path]:
+    """The (.work, staging) directories the real renderer holds mid-run."""
+    work = spool / ".work" / f"{job_id}-fake"
+    staging = spool / "out" / f".tmp-{job_id}-fake"
+    return work, staging
+
+
+def _begin_activity(spool: Path, job_id: str) -> tuple[Path, Path]:
+    work, staging = _activity_dirs(spool, job_id)
+    work.mkdir(parents=True, exist_ok=True)
+    staging.mkdir(parents=True, exist_ok=True)
+    (work / "scene.js").write_text("// compiled scene\n", encoding="utf-8")
+    (staging / "frames").mkdir(exist_ok=True)
+    return work, staging
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--spool", required=True)
@@ -111,11 +148,17 @@ def main() -> None:
     parser.add_argument("--fail-code", default=None)
     parser.add_argument("--log", default=None)
     parser.add_argument("--poll-ms", type=int, default=50)
+    parser.add_argument("--slow-frames", type=int, default=0)
+    parser.add_argument("--slow-frame-ms", type=int, default=0)
+    parser.add_argument("--stall", action="store_true")
+    parser.add_argument("--stall-after-ms", type=int, default=1000)
+    parser.add_argument("--hold-activity", action="store_true")
     args = parser.parse_args()
     spool = Path(args.spool)
     hold = Path(args.hold_file) if args.hold_file else None
     for sub in ("in", "out", "cancel"):
         (spool / sub).mkdir(parents=True, exist_ok=True)
+    taken: set[str] = set()
     while True:
         in_dir = spool / "in"
         if in_dir.is_dir():
@@ -132,6 +175,20 @@ def main() -> None:
                     mode = json.loads((entry / "job.json").read_text()).get("mode")
                 except (OSError, ValueError):
                     mode = None
+                if args.stall or args.hold_activity:
+                    if job_id in taken:
+                        continue
+                    taken.add(job_id)
+                    work, staging = _begin_activity(spool, job_id)
+                    (staging / "frames" / "frame-0000.png").write_bytes(FAKE_FRAME)
+                    if args.stall:
+                        # The renderer vanishes mid-job: it keeps the job held
+                        # for a moment (the client observes the progress), then
+                        # the held directories go away and no result is written.
+                        time.sleep(args.stall_after_ms / 1000)
+                        shutil.rmtree(work, ignore_errors=True)
+                        shutil.rmtree(staging, ignore_errors=True)
+                    continue
                 if args.delay_ms:
                     time.sleep(args.delay_ms / 1000)
                 cancel = spool / "cancel" / job_id
@@ -154,6 +211,16 @@ def main() -> None:
                         {"code": args.fail_code, "message": f"fake {args.fail_code}"},
                         hashes,
                     )
+                elif args.slow_frames and args.slow_frame_ms:
+                    # Picked up: hold the job like the real renderer and make
+                    # observable progress (frames + heartbeat) every interval.
+                    work, staging = _begin_activity(spool, job_id)
+                    for index in range(args.slow_frames):
+                        (staging / "frames" / f"frame-{index:04d}.png").write_bytes(FAKE_FRAME)
+                        (work / "heartbeat").write_text(f"frame {index}\n", encoding="utf-8")
+                        time.sleep(args.slow_frame_ms / 1000)
+                    shutil.rmtree(work, ignore_errors=True)
+                    write_result(spool, job_id, mode or "", "done", None, hashes, staging=staging)
                 else:
                     write_result(spool, job_id, mode or "", "done", None, hashes)
                 if args.log:

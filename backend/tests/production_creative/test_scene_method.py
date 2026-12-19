@@ -416,6 +416,28 @@ def test_layout_facts_are_passed_in_correction_and_never_stop_video(
     assert layout_check["status"] == "warn"
 
 
+def test_cut_at_edge_finding_triggers_the_correction_before_the_final_render(
+    database_url, tmp_path, dbos_schema
+):
+    # The judge names no misses and nothing else is wrong: the measured cut at the picture edge
+    # is the only thing that sends the chosen version back to the correction.
+    row, _ids, artifacts, roles = _run_produce(
+        database_url, tmp_path, dbos_schema, "cut_correction"
+    )
+    assert row["state"] == "ready", row["error"]
+    edits = [entry for entry in roles if entry.get("role") == "creative_scene_edit"]
+    assert edits and edits[0]["has_cut_fact"]
+    manifest = artifacts["creative_manifest"][0]["content"]
+    assert manifest["rounds"] and manifest["rounds"][0]["cut_findings"] == 1
+    assert any(
+        problem.get("code") == "object_cut_at_edge" for problem in manifest["composition_problems"]
+    )
+    # The old version stands and its cut stays a warning on the finished video (ADR 0007).
+    assert manifest["rounds"][0]["kept"] == "old"
+    layout_check = next(item for item in row["checks"] if item["code"] == "layout")
+    assert layout_check["status"] == "warn"
+
+
 @pytest.mark.asyncio
 async def test_revision_writer_gets_remark_moment_and_frame(tmp_path: Path, monkeypatch):
     from studio.director.config import set_model_override

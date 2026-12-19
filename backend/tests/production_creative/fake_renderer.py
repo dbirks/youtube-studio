@@ -142,6 +142,16 @@ def layout_for(scene_text: str, frames_ms: list[int]) -> tuple[dict, list, dict]
                 "item": "label-1",
             }
         )
+    if "CUT_AT_EDGE" in scene_text:
+        problems.append(
+            {
+                "frame": first_index,
+                "code": "object_cut_at_edge",
+                "message": "box-2 (box) is cut at the left edge: 21 % outside",
+                "item": "box-2",
+                "edge": "left",
+            }
+        )
     report_frames = []
     for index, at_ms in enumerate(frames_ms):
         frame_index = int(round(at_ms * 30 / 1000))

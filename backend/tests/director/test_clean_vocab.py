@@ -98,7 +98,8 @@ async def test_clean_prompt_carries_vocabulary_and_pre_fixed_text(director_setti
     assert "Engram reads its memory" in prompt
     assert "in Graham" not in prompt
     # The glossary terms in force, with their heard_as lists, are in the prompt.
-    assert "- Engram (also heard as: n-gram, Ingram, in graham, n graham, engram)" in prompt
+    engram_line = "- Engram (also heard as: n-gram, Ingram, in graham, n graham, engram, E N gram)"
+    assert engram_line in prompt
     # The reviewed script rides along as context.
     assert "An n-gram table is a different thing" in prompt
 
@@ -289,7 +290,8 @@ async def test_note_with_no_projects_still_cleans(director_settings: Settings):
     out = json.loads(await step_clean_and_interpret(cap_id, mid, RAW_NOTE))
     prompt = seen[0]
     # Glossary still rides along; no project context exists to add.
-    assert "- Engram (also heard as: n-gram, Ingram, in graham, n graham, engram)" in prompt
+    engram_line = "- Engram (also heard as: n-gram, Ingram, in graham, n graham, engram, E N gram)"
+    assert engram_line in prompt
     assert "Projects in the studio" not in prompt
     assert out["cleaned_text"] == "When it says Engram reads its memory at one or two layers"
     with eng.connect() as conn:

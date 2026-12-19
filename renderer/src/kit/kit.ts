@@ -14,11 +14,13 @@ import {
 import type { Rect, Vec3 } from "../shared/types.js";
 import { buildArrow } from "./arrows.js";
 import { buildBox } from "./box.js";
-import { type CameraFitter, createCameraFitter } from "./camera.js";
+import { type CameraFitter, createCameraFitter, objectOf } from "./camera.js";
+import { installColorTokenSupport, setActiveColorTokens } from "./color-tokens.js";
 import type { ArrowEntry, GeometryEntry, KitContext } from "./context.js";
 import { resolveAnchor } from "./drawable.js";
 import { buildGround } from "./ground.js";
 import { buildCells } from "./instanced-cells.js";
+import { normalizeAdded } from "./normalize.js";
 import {
   cardPlateHalfPx,
   labelPlateHalfPx,
@@ -114,6 +116,17 @@ function makeContext(options: SceneKitOptions, basis?: () => ScreenBasis | null)
   const resources: Resources = createResources(options.palette.resolve("bg"));
   const scene = new THREE.Scene();
   scene.background = null;
+  // Scenes may add raw three.js objects through k.scene.add / k.add. Teach the shared three.js
+  // Color the palette tokens (an unknown name would otherwise silently render pure white) and
+  // shade + edge every plain-colour mesh a scene adds, so no accepted value renders as a flat
+  // unshaded blob. Kit-built objects are marked and skipped.
+  installColorTokenSupport();
+  setActiveColorTokens(options.palette);
+  const sceneAdd = scene.add.bind(scene) as (...objects: THREE.Object3D[]) => THREE.Scene;
+  scene.add = ((...objects: THREE.Object3D[]): THREE.Scene => {
+    for (const object of objects) normalizeAdded(ctx, object);
+    return sceneAdd(...objects);
+  }) as typeof scene.add;
   let idCounter = 0;
   const geometryEntries: GeometryEntry[] = [];
   const arrowEntries: ArrowEntry[] = [];
@@ -236,6 +249,48 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     return true;
   }
 
+  /** Objects the scene declared as leaving the frame (k.exit). The camera does not hold them
+   *  inside the safe area and the cut-at-edge check does not report them. */
+  const exiting = new Set<THREE.Object3D>();
+
+  function isExiting(object: THREE.Object3D): boolean {
+    let cur: THREE.Object3D | null = object;
+    while (cur) {
+      if (exiting.has(cur)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  /** Whether the object (or a parent) is shown right now. */
+  function treeVisible(object: THREE.Object3D): boolean {
+    let cur: THREE.Object3D | null = object;
+    while (cur) {
+      if (!cur.visible) return false;
+      cur = cur.parent;
+    }
+    return true;
+  }
+
+  /**
+   * Whether the object still renders at all: a thing faded to below GONE has every material
+   * hidden, and an invisible object the camera holds in the picture is a camera held on nothing.
+   */
+  function objectRendered(object: THREE.Object3D): boolean {
+    let seenMaterial = false;
+    let anyVisible = false;
+    object.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      const list = Array.isArray(material) ? material : material ? [material] : [];
+      for (const m of list) {
+        seenMaterial = true;
+        if (m.visible !== false) anyVisible = true;
+      }
+    });
+    return !seenMaterial || anyVisible;
+  }
+
   function projectGeometry(entries: GeometryEntry[]): GeometryBlock[] {
     camera.updateMatrixWorld(true);
     const blocks: GeometryBlock[] = [];
@@ -301,6 +356,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
         worldCenter: [center.x, center.y, center.z],
         worldSize: [size.x, size.y, size.z],
         baseColor: entry.baseColor?.(),
+        exitsFrame: isExiting(entry.object),
       });
     }
     return blocks;
@@ -358,6 +414,55 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       }
     }
     return best;
+  }
+
+  /**
+   * The world-space box the camera must keep inside the safe area at all times: every visible
+   * object the scene has not declared as leaving the frame, with its arrows. Labels are not
+   * world objects: the overlay draws them at a fixed pixel size and keeps them inside the
+   * picture by placement, so they follow their object without joining the camera's box.
+   * null when there is nothing to hold (every object hidden or declared leaving).
+   */
+  function containmentBounds(): THREE.Box3 | null {
+    const box = new THREE.Box3();
+    let has = false;
+    const grow = (tmp: THREE.Box3): void => {
+      if (tmp.isEmpty()) return;
+      if (has) box.union(tmp);
+      else box.copy(tmp);
+      has = true;
+    };
+    for (const entry of ctx.geometryEntries) {
+      if (!entryVisible(entry) || isExiting(entry.object)) continue;
+      if (!objectRendered(entry.object)) continue;
+      entry.object.updateMatrixWorld(true);
+      const mesh = entry.object as THREE.Mesh;
+      if (entry.bounds) {
+        grow(entry.bounds());
+      } else if (mesh.geometry) {
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        const bb = mesh.geometry.boundingBox;
+        if (bb && !bb.isEmpty()) grow(new THREE.Box3().copy(bb).applyMatrix4(mesh.matrixWorld));
+      } else {
+        const tmp = new THREE.Box3();
+        tmp.setFromObject(entry.object);
+        grow(tmp);
+      }
+    }
+    for (const entry of ctx.arrowEntries) {
+      if (isExiting(entry.object) || !treeVisible(entry.object)) continue;
+      if (!objectRendered(entry.object)) continue;
+      const tmp = new THREE.Box3();
+      let radius = 0;
+      for (const seg of entry.worldSegments()) {
+        tmp.expandByPoint(new THREE.Vector3(seg.from[0], seg.from[1], seg.from[2]));
+        tmp.expandByPoint(new THREE.Vector3(seg.to[0], seg.to[1], seg.to[2]));
+        radius = Math.max(radius, seg.radius);
+      }
+      if (radius > 0) tmp.expandByScalar(radius);
+      grow(tmp);
+    }
+    return has ? box : null;
   }
 
   function arrowObstacles(): ArrowObstacle[] {
@@ -424,7 +529,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
   }
 
   const fitCamera = (targets: ShotShow, opts: FitCameraOptions = {}): void => {
-    fitter.setTargets(fitTargetsOf(targets), opts);
+    fitter.setTargets([...fitTargetsOf(targets), containmentTarget], opts);
     fitAndHook();
     autoFitInstalled = true;
   };
@@ -513,6 +618,15 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     };
     push(targets);
     return out;
+  };
+
+  /**
+   * What the camera holds in frame besides the targets of the shot or fitCamera: everything
+   * visible that the scene has not declared as leaving (containmentBounds). An empty box when
+   * there is nothing to hold, which the fitter skips.
+   */
+  const containmentTarget: FitTarget = {
+    bounds: () => containmentBounds() ?? new THREE.Box3(),
   };
 
   const labelHintFor = (target: ShotTarget): LabelHint | null => {
@@ -620,10 +734,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
     }
     if (!autoFitInstalled) {
       autoFitInstalled = true;
-      fitter.setTargets(
-        ctx.geometryEntries.map((e) => e.object),
-        { dynamic: true },
-      );
+      fitter.setTargets(containmentTarget, { dynamic: true });
       fitAndHook();
       return;
     }
@@ -711,6 +822,24 @@ export function createKit(options: SceneKitOptions): CreatedKit {
       const untilMs = until ?? Number.POSITIVE_INFINITY;
       for (const thing of timed) lifetimes.push({ thing, from, until: untilMs });
     },
+    exit(...things: Timed[]): void {
+      const push = (item: Timed): void => {
+        if (Array.isArray(item)) {
+          for (const sub of item) push(sub);
+          return;
+        }
+        const object = objectOf(item);
+        if (!object) {
+          throw new Error(
+            "k.exit expects geometry handles (box, rows, table, cells, arrows) or three.js " +
+              "objects, or arrays of them; cards, words, labels and screen text are already " +
+              "kept inside the picture; write: k.exit(box)",
+          );
+        }
+        exiting.add(object);
+      };
+      for (const thing of things) push(thing);
+    },
     shots(shots: ShotOptions[]): void {
       director = createShots(
         shots,
@@ -723,6 +852,7 @@ export function createKit(options: SceneKitOptions): CreatedKit {
         labelHintsFor,
         labelHintFor,
         screenFixed,
+        containmentBounds,
       );
     },
     add(object: THREE.Object3D, addOptions?: { geometry?: boolean }): THREE.Object3D {

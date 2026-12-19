@@ -414,6 +414,16 @@ export interface SceneKit {
    * handle, any raw three.js object, and arrays of either, nested.
    */
   during(from: number, until: number | null, ...things: Timed[]): void;
+  /**
+   * These things are meant to leave the picture: fade them out or move them out, and the camera
+   * will not hold them inside the safe area and the cut-at-edge check will not report them.
+   * Without this, every visible object stays inside the picture at all times — a shot never
+   * crops one off. Accepts geometry handles (box, rows, table, cells, arrows) and raw three.js
+   * objects, nested. Cards, words, labels and screen text are already kept inside the picture
+   * and are not accepted here. The mark lasts for the whole scene: an object that comes back
+   * into view stays outside the camera's reach.
+   */
+  exit(...things: Timed[]): void;
   /** Camera moves: from each moment on, what fills the picture. Use this or fitCamera, not both. */
   shots(shots: ShotOptions[]): void;
 

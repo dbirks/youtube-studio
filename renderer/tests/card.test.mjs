@@ -52,10 +52,14 @@ test("a moving card in front of an object is drawn and is not a layout problem",
 });
 
 test("a close shot shows the card larger than the wide one, and both keep it in the picture", async () => {
+  // The far box is not there for the first shot (k.during): the camera may close on the card
+  // while it is. What is visible is never cropped: when the far box arrives the camera holds
+  // it inside the picture.
   const result = await render(
     "card-shots",
     `  const far = k.box({ at: [6, 0, -6], size: [2, 6, 2], color: "muted" });
   const card = k.card({ at: [0, 3, 0], text: "New York City", size: 44 });
+  k.during(900, null, far);
   k.shots([
     { at: 0, show: [box, card] },
     { at: 900, show: [box, far, card], move: 500 },

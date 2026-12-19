@@ -556,6 +556,135 @@ def final_mp4_sanity(video_path: str | Path, duration_ms: int) -> dict[str, Any]
     }
 
 
+#: A pixel counts as near-pure-white when every channel is at least this value. The palette's
+#: brightest text (#ede7fb) has its lowest channel at 231, so caption text and labels fall
+#: below the threshold; only blown-out highlights (flat white materials, over-bright colour)
+#: reach it.
+BLOWN_OUT_CHANNEL_MIN = 240
+#: Warn when one connected near-white region covers more than this fraction of the frame.
+BLOWN_OUT_MAX_FRACTION = 0.02
+#: Downscale factor for the region scan: 8x8 blocks become one cell.
+BLOWN_OUT_BLOCK = 8
+
+
+def _png_size(path: Path) -> tuple[int, int]:
+    with path.open("rb") as handle:
+        header = handle.read(24)
+    if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n":
+        raise RuntimeError(f"{path} is not a PNG")
+    return int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")
+
+
+def _decode_png_rgb(path: Path) -> tuple[int, int, bytes]:
+    """Decode a PNG to raw rgb24 bytes through ffmpeg (no image library dependency)."""
+    width, height = _png_size(path)
+    proc = subprocess.run(
+        [
+            _ffmpeg(),
+            "-nostdin",
+            "-v",
+            "error",
+            "-i",
+            str(path),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "pipe:1",
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=60,
+    )
+    expected = width * height * 3
+    if proc.returncode != 0 or len(proc.stdout) != expected:
+        raise RuntimeError(
+            f"could not decode {path}: " + proc.stderr.decode("utf-8", "replace")[:200]
+        )
+    return width, height, proc.stdout
+
+
+def _largest_white_region(fraction_mask: list[list[bool]], rows: int, cols: int) -> int:
+    """Size (in cells) of the largest 4-connected True region; iterative flood fill."""
+    seen = [[False] * cols for _ in range(rows)]
+    largest = 0
+    for start_row in range(rows):
+        row = fraction_mask[start_row]
+        for start_col in range(cols):
+            if not row[start_col] or seen[start_row][start_col]:
+                continue
+            seen[start_row][start_col] = True
+            stack = [(start_row, start_col)]
+            size = 0
+            while stack:
+                current_row, current_col = stack.pop()
+                size += 1
+                for next_row, next_col in (
+                    (current_row - 1, current_col),
+                    (current_row + 1, current_col),
+                    (current_row, current_col - 1),
+                    (current_row, current_col + 1),
+                ):
+                    if (
+                        0 <= next_row < rows
+                        and 0 <= next_col < cols
+                        and not seen[next_row][next_col]
+                        and fraction_mask[next_row][next_col]
+                    ):
+                        seen[next_row][next_col] = True
+                        stack.append((next_row, next_col))
+            largest = max(largest, size)
+    return largest
+
+
+def blown_out_region(path: str | Path) -> dict[str, Any] | None:
+    """One frame: the largest connected near-white region, when it is blown out.
+
+    Returns {"fraction": region area / frame area} or None. Text and labels are small and
+    below the near-white threshold, so only a large flat white blob (a blown-out material)
+    comes back.
+    """
+    import numpy as np
+
+    frame_path = Path(path)
+    width, height, raw = _decode_png_rgb(frame_path)
+    pixels = np.frombuffer(raw, dtype=np.uint8).reshape(height, width, 3)
+    mask = np.all(pixels >= BLOWN_OUT_CHANNEL_MIN, axis=2)
+    block = BLOWN_OUT_BLOCK
+    usable_rows = (height // block) * block
+    usable_cols = (width // block) * block
+    cells = mask[:usable_rows, :usable_cols].reshape(
+        usable_rows // block, block, usable_cols // block, block
+    )
+    # A cell is white when most of its block is: thin bright edges do not count, solid blobs do.
+    white = cells.mean(axis=(1, 3)) > 0.5
+    region_cells = _largest_white_region(white.tolist(), white.shape[0], white.shape[1])
+    frame_cells = (height // block) * (width // block)
+    fraction = region_cells / max(frame_cells, 1)
+    if fraction <= BLOWN_OUT_MAX_FRACTION:
+        return None
+    return {"fraction": round(fraction, 4)}
+
+
+def blown_out_frames(frames: list[str | Path], duration_ms: int) -> list[dict[str, Any]]:
+    """Scan sampled final frames; report each with a blown-out region, naming its time.
+
+    Frames are evenly spaced over the video, like extract_mp4_frames: frame i covers
+    (i + 0.5) / count of the duration.
+    """
+    count = max(len(frames), 1)
+    out: list[dict[str, Any]] = []
+    for index, frame in enumerate(frames):
+        try:
+            region = blown_out_region(frame)
+        except (RuntimeError, OSError, ValueError):
+            continue  # an undecodable frame is reported by other checks, not here
+        if region is not None:
+            time_ms = int(duration_ms * (index + 0.5) / count)
+            out.append({"frame": index, "time_ms": time_ms, **region})
+    return out
+
+
 def extract_frame_at(video_path: str | Path, at_ms: int, out_path: str | Path) -> Path:
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)

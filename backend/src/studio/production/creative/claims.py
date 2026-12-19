@@ -30,7 +30,6 @@ _RAW_NUMBER_RE = re.compile(r"(?<![\w-])(\d[\d,]*(?:\.\d+)?)")
 _MODEL_VERSION_RE = re.compile(
     r"\b(?:DeepSeek[-.][A-Za-z0-9.]+|Qwen\d[A-Za-z0-9.-]*|Gemma\s?\d|GPT-?\d)\b"
 )
-_NGRAM_RE = re.compile(r"\bn[ -]?grams?\b", re.I)
 _LAYER_ID_RE = re.compile(r"\bids?\b", re.I)
 _SCALE_WORD_RE = re.compile(r"\d\s*(?:billion|million|trillion|thousand)\b", re.I)
 _PERCENT_RE = re.compile(r"%|\bpercent\b|\bper cent\b", re.I)
@@ -124,12 +123,6 @@ def validate_screen_script(screen: ScreenScript, ledger: dict[str, dict]) -> lis
             errors.append(
                 f"{where}: '{version_match.group(0)}' is a long model-version string; use "
                 "the short name DeepSeek or Qwen so narration and word checks stay clear"
-            )
-        if _NGRAM_RE.search(line.text):
-            errors.append(
-                f"{where}: never write 'n-gram' or 'n-grams' in narration; the recogniser "
-                "hears 'engram'. Say 'token pairs', 'token windows', or 'a hashed lookup' "
-                "instead (facts can still cite n-gram claims)"
             )
         if _LAYER_ID_RE.search(line.text):
             errors.append(

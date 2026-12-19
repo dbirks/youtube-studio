@@ -54,10 +54,10 @@ from .prompts import (
     build_word_remark_prompt,
 )
 from .rules import (
-    as_heard,
     content_words,
     cut_to_lines,
     form_error_buckets,
+    homophone_pair_faults,
     speakability_faults,
     ungrounded_numbers,
     validate_quality,
@@ -210,25 +210,6 @@ async def _draft_once(
 
 def _faults_text(faults: list[CheckFault]) -> str:
     return "\n".join(f'{f.kind}. "{f.quote}" -> {f.correction}' for f in faults)
-
-
-def _sound_fault_sentences(text: str) -> list[CheckFault]:
-    """Sentences whose heard form collides with another name in the script."""
-    faults: list[CheckFault] = []
-    original_sentences = [part.strip() for part in text.split(".") if part.strip()]
-    for sentence in original_sentences:
-        if "engram" in as_heard(sentence).lower():
-            faults.append(
-                CheckFault(
-                    kind="A",
-                    quote=sentence,
-                    correction=(
-                        "speak a name that sounds like another word as an on-screen "
-                        "label only; say the plain description in the speech"
-                    ),
-                )
-            )
-    return faults
 
 
 def _clamp_scene_groups(groups: list[SceneGroup]) -> list[SceneGroup]:
@@ -505,6 +486,11 @@ async def _check_one_draft(
             all_facts=all_facts,
         )
         usages.append(usage.model_dump())
+        # The deterministic Engram/n-gram pair rule (2026-12-19) joins the
+        # truth faults, so the ONE rewrite repairs it before narration.
+        pair_faults = homophone_pair_faults(record.text)
+        if pair_faults:
+            check = check.model_copy(update={"faults": [*check.faults, *pair_faults]})
         if not check.faults:
             return FinishedDraft(
                 label=record.label,
@@ -774,11 +760,21 @@ async def write_script(
             warnings=warnings,
         )
     text, _ = apply_code_replacements(text)
+    # Post-pick sound warnings (2026-12-19): the near-homophone pair rule
+    # names a colliding sentence (the deterministic repair happened earlier,
+    # in the truth check); every other speakability fault is one "may
+    # mishear" warning. Both are stored warnings - the words stay (09:10).
     seen_quotes: set[str] = set()
-    for fault in _sound_fault_sentences(text) + speakability_faults(text):
-        if fault.quote not in seen_quotes:
-            seen_quotes.add(fault.quote)
-            warnings.append(f"the voice may mishear: {fault.quote.strip()[:60]}")
+    for fault in homophone_pair_faults(text):
+        quote = fault.quote.strip()
+        if quote not in seen_quotes:
+            seen_quotes.add(quote)
+            warnings.append(f"the near-homophone pair collides: {quote[:60]}")
+    for fault in speakability_faults(text):
+        quote = fault.quote.strip()
+        if quote not in seen_quotes:
+            seen_quotes.add(quote)
+            warnings.append(f"the voice may mishear: {quote[:60]}")
 
     # 5. Split attaches claims to lines; a line without a claim is normal
     # and is never removed or rewritten (orchestrator 12:52 step 5).

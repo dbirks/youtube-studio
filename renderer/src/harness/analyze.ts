@@ -347,10 +347,12 @@ export function analyzeFrame(input: AnalyzeInput): LayoutFrameReport {
 
   // Objects the picture cuts off: a shot framed something else and this object stands half
   // out of the picture. Parts of a registered group (rows slabs, table cells) are covered by
-  // their group's report and skipped.
+  // their group's report and skipped. Objects the scene declared as leaving the frame (k.exit)
+  // are meant to be outside: the camera no longer holds them and they are not a finding.
   for (const block of [...geometryBlocks, ...groupObjects]) {
+    if (block.exitsFrame) continue;
     const partOfGroup = groupObjects.some(
-      (group) => group !== block && rectInside(group.rect, block.rect, 0.5),
+      (group) => group !== block && !group.exitsFrame && rectInside(group.rect, block.rect, 0.5),
     );
     if (partOfGroup) continue;
     const cut = cutAtEdge(block.rect, input.width);

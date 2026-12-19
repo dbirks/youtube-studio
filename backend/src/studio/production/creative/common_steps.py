@@ -32,6 +32,7 @@ from studio.production.creative.db import (
     save_segment_artifacts,
 )
 from studio.production.creative.scene import (
+    blown_out_frames,
     extract_mp4_frames,
     final_mp4_sanity,
     make_phone_copies,
@@ -238,6 +239,10 @@ async def step_final_sanity(
     frames_dir = workdir / "final_frames"
     frames = await asyncio.to_thread(extract_mp4_frames, video_path, duration_ms, frames_dir)
     sanity = await asyncio.to_thread(final_mp4_sanity, video_path, duration_ms)
+    blown_out = await asyncio.to_thread(
+        blown_out_frames, [str(path) for path in frames], duration_ms
+    )
+    sanity["blown_out_regions"] = blown_out
     if sanity.get("black_hard_fail"):
         status = "fail"
         start_s = int(sanity.get("black_start_ms", 0))
@@ -246,6 +251,17 @@ async def step_final_sanity(
             f"starting at {start_s // 60000}:{(start_s // 1000) % 60:02d} "
             "(hard limit is 1.5 s)"
         )
+    elif blown_out:
+        # A large flat near-white region is a blown-out material or highlight, not a black-out;
+        # it warns instead of failing (ADR 0007: integrity checks name the defect, the owner
+        # decides). Text and labels stay small and below the near-white threshold.
+        status = "warn"
+        parts = [
+            f"{region['fraction'] * 100:.1f}% of the frame near-pure white at "
+            f"{_clock(int(region['time_ms']))}"
+            for region in blown_out
+        ]
+        detail = "large blown-out (near-pure white) region — " + "; ".join(parts)
     elif sanity.get("warning"):
         status = "warn"
         detail = str(sanity["warning"])
@@ -451,7 +467,8 @@ def _check_plain_failure(rows: list[CheckRow]) -> str:
 #: Text of a render failure that says the renderer itself was unreachable (no
 #: answer, refused connection, unwritable spool) - nothing about the video.
 _RENDERER_UNREACHABLE_MARKERS = (
-    "did not finish within",  # RenderDeadlineError: the renderer did not answer in time
+    "was not picked up",  # RenderDeadlineError: no renderer activity in the spool
+    "did not finish within",  # legacy RenderDeadlineError wording
     "connection refused",
     "connection reset",
     "network error",
@@ -461,6 +478,31 @@ _RENDERER_UNREACHABLE_MARKERS = (
     "read-only file system",
     "no renderer",
 )
+
+#: Text of a render failure that says the renderer took the job and then went
+#: slow/silent (RenderTooSlowError) - the renderer was reachable, the job was
+#: just slower than the wait allowed.
+_RENDERER_SLOW_MARKERS = ("was too slow",)
+
+
+def renderer_slow_summary(errors: list[str | None]) -> str | None:
+    """The plain reason when every render failure is a too-slow renderer.
+
+    A job the renderer picked up and then stopped making progress says the
+    renderer was reachable but slow: the owner should read "The renderer was
+    too slow (no progress for N min)", not "could not be reached" and not a
+    scene problem. Returns None when any failure looks like a real scene
+    problem (compile errors, layout, ...) or an unreachable renderer, so the
+    caller keeps its other reasons.
+    """
+    real = [str(error).strip() for error in errors if error and str(error).strip()]
+    if not real:
+        return None
+    for error in real:
+        lowered = error.lower()
+        if not any(marker in lowered for marker in _RENDERER_SLOW_MARKERS):
+            return None
+    return real[0][:300]
 
 
 def renderer_unreachable_summary(errors: list[str | None]) -> str | None:

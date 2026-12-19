@@ -1,6 +1,8 @@
 """render(): spool submission by atomic rename, result adoption, job ids from
-the input hash, cancel, deadline, failure codes, SIGKILL restart and two
-workers at once - all against the fake renderer's spool protocol."""
+the input hash, cancel, the progress-aware wait (slow progress completes,
+a stalled job fails as too slow, a missing renderer is unreachable), failure
+codes, SIGKILL restart and two workers at once - all against the fake
+renderer's spool protocol."""
 
 from __future__ import annotations
 
@@ -18,6 +20,7 @@ from studio.production.media.render import (
     RenderDeadlineError,
     RenderJob,
     RenderJobError,
+    RenderTooSlowError,
     canonical_job_bytes,
     compute_input_sha,
     render,
@@ -68,6 +71,11 @@ def start_fake_renderer(
     fail_code: str | None = None,
     hold_file: Path | None = None,
     log: Path | None = None,
+    slow_frames: int = 0,
+    slow_frame_ms: int = 0,
+    stall: bool = False,
+    stall_after_ms: int = 1000,
+    hold_activity: bool = False,
 ) -> subprocess.Popen:
     cmd = [
         "uv",
@@ -87,6 +95,12 @@ def start_fake_renderer(
         cmd += ["--hold-file", str(hold_file)]
     if log is not None:
         cmd += ["--log", str(log)]
+    if slow_frames:
+        cmd += ["--slow-frames", str(slow_frames), "--slow-frame-ms", str(slow_frame_ms)]
+    if stall:
+        cmd += ["--stall", "--stall-after-ms", str(stall_after_ms)]
+    if hold_activity:
+        cmd += ["--hold-activity"]
     return subprocess.Popen(
         cmd, cwd=BACKEND, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
     )
@@ -438,3 +452,173 @@ def test_invalid_jobs_are_plain_sentences():
     with pytest.raises(RenderJobError) as excinfo:
         validate_render_job(job, "final")
     assert any("0 <= start_ms < end_ms <= duration_ms" in m for m in excinfo.value.messages)
+
+
+# --- the progress-aware wait: a slow renderer is waited for, not reported ---
+#
+# Seen live on a loaded host: a healthy renderer failed a running job with
+# "did not finish within 180.0s". The tests below scale the production
+# budgets down (quiet 180 s, hard cap 45 min) so they run in seconds.
+
+
+async def test_slow_progress_extends_the_wait_and_completes(tmp_path):
+    """The fake makes progress for ~2 s - 4x the 0.5 s quiet budget and 6x
+    the legacy deadline_s - and still completes: progress extends the wait."""
+    inputs = write_inputs(tmp_path)
+    spool = tmp_path / "spool"
+    log = tmp_path / "renderer.log"
+    renderer = start_fake_renderer(spool, slow_frames=8, slow_frame_ms=250, log=log)
+    try:
+        outcome = await render(
+            inputs["job"],
+            "final",
+            scene_code=SCENE_CODE,
+            narration_path=inputs["narration_path"],
+            spool=spool,
+            deadline_s=0.3,
+            quiet_s=0.5,
+            hard_cap_s=30.0,
+            poll_interval_s=0.05,
+        )
+    finally:
+        renderer.terminate()
+        renderer.wait(timeout=10)
+    assert outcome.state == "done"
+    assert log.read_text().split() == [outcome.job_id]
+
+
+async def test_job_that_stops_progressing_fails_as_too_slow(tmp_path):
+    """Picked up, one frame written, then the renderer vanishes: the failure
+    says the renderer was too slow - never "could not be reached"."""
+    inputs = write_inputs(tmp_path)
+    spool = tmp_path / "spool"
+    renderer = start_fake_renderer(spool, stall=True, stall_after_ms=1000)
+    try:
+        with pytest.raises(RenderTooSlowError) as excinfo:
+            await render(
+                inputs["job"],
+                "final",
+                scene_code=SCENE_CODE,
+                narration_path=inputs["narration_path"],
+                spool=spool,
+                deadline_s=30.0,
+                quiet_s=0.5,
+                hard_cap_s=30.0,
+                poll_interval_s=0.05,
+            )
+    finally:
+        renderer.terminate()
+        renderer.wait(timeout=10)
+    text = str(excinfo.value)
+    assert text.startswith("The renderer was too slow (no progress for")
+    assert "could not be reached" not in text
+    from studio.production.creative.common_steps import (
+        renderer_slow_summary,
+        renderer_unreachable_summary,
+    )
+
+    assert renderer_slow_summary([text]) == text[:300]
+    assert renderer_unreachable_summary([text]) is None
+
+
+async def test_held_but_silent_job_hits_the_hard_cap(tmp_path):
+    """The renderer keeps the job held but never finishes: the absolute cap
+    ends the wait as too slow (it may still adopt the job later)."""
+    inputs = write_inputs(tmp_path)
+    spool = tmp_path / "spool"
+    renderer = start_fake_renderer(spool, hold_activity=True)
+    try:
+        with pytest.raises(RenderTooSlowError) as excinfo:
+            await render(
+                inputs["job"],
+                "final",
+                scene_code=SCENE_CODE,
+                narration_path=inputs["narration_path"],
+                spool=spool,
+                deadline_s=30.0,
+                quiet_s=0.2,
+                hard_cap_s=1.0,
+                poll_interval_s=0.05,
+            )
+    finally:
+        renderer.terminate()
+        renderer.wait(timeout=10)
+    assert "cap was reached" in str(excinfo.value)
+
+
+async def test_missing_renderer_says_unreachable(tmp_path):
+    """No renderer at all: the job is never picked up, and the failure is the
+    "could not be reached" one."""
+    inputs = write_inputs(tmp_path)
+    spool = tmp_path / "spool"
+    with pytest.raises(RenderDeadlineError) as excinfo:
+        await render(
+            inputs["job"],
+            "final",
+            scene_code=SCENE_CODE,
+            narration_path=inputs["narration_path"],
+            spool=spool,
+            deadline_s=30.0,
+            quiet_s=0.3,
+            poll_interval_s=0.05,
+        )
+    text = str(excinfo.value)
+    assert "was not picked up from the spool" in text
+    from studio.production.creative.common_steps import renderer_unreachable_summary
+
+    summary = renderer_unreachable_summary([text])
+    assert summary is not None and summary.startswith("The renderer could not be reached:")
+
+
+async def test_restart_mid_wait_adopts_the_same_job(tmp_path):
+    """A waiter killed mid-render does not start a second render: the restart
+    waits on the same job id and the renderer processes the job once."""
+    inputs = write_inputs(tmp_path)
+    spool = tmp_path / "spool"
+    log = tmp_path / "renderer.log"
+    renderer = start_fake_renderer(spool, slow_frames=8, slow_frame_ms=250, log=log)
+    try:
+        task = asyncio.create_task(
+            render(
+                inputs["job"],
+                "final",
+                scene_code=SCENE_CODE,
+                narration_path=inputs["narration_path"],
+                spool=spool,
+                deadline_s=30.0,
+                quiet_s=5.0,
+                hard_cap_s=30.0,
+                poll_interval_s=0.05,
+            )
+        )
+
+        # Wait until the renderer has picked the job up (staging appears).
+        def _wait_for_pickup() -> None:
+            deadline = time.time() + 10
+            while time.time() < deadline and not any((spool / "out").glob(".tmp-*")):
+                time.sleep(0.02)
+
+        await asyncio.to_thread(_wait_for_pickup)
+        assert any((spool / "out").glob(".tmp-*")), "the fake renderer never picked the job up"
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        outcome = await render(
+            inputs["job"],
+            "final",
+            scene_code=SCENE_CODE,
+            narration_path=inputs["narration_path"],
+            spool=spool,
+            deadline_s=30.0,
+            quiet_s=5.0,
+            hard_cap_s=30.0,
+            poll_interval_s=0.05,
+        )
+    finally:
+        renderer.terminate()
+        renderer.wait(timeout=10)
+    assert outcome.state == "done"
+    # One job, rendered once: the restart adopted the running job.
+    assert log.read_text().split() == [outcome.job_id]
+    in_dirs = [p for p in (spool / "in").iterdir() if not p.name.startswith(".")]
+    assert len(in_dirs) == 1

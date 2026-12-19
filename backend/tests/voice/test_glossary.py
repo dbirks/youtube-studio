@@ -200,14 +200,26 @@ def test_default_glossary_engram_heard_as_ngram_is_reviewed():
     glossary = load_default_glossary()
     entry = glossary.entry_for_written("Engram")
     assert entry is not None
-    assert entry.spoken == "En-gram"
+    # 2026-12-19 lab: "EN gram" measured 8/8 heard, no n-gram confusion
+    # (docs/research/2026-12-19-engram-vs-ngram-speech.md).
+    assert entry.spoken == "EN gram"
     assert "n-gram" in entry.heard_as
+    assert "E N gram" in entry.heard_as
+
+
+def test_default_glossary_ngram_keeps_the_spaced_form():
+    glossary = load_default_glossary()
+    entry = glossary.entry_for_written("n-gram")
+    assert entry is not None
+    assert entry.spoken == "n gram"
+    # The reverse confusion is reviewed too: the two terms must never swap.
+    assert "engram" in entry.heard_as
 
 
 def test_default_glossary_expansion_works():
     glossary = load_default_glossary()
     expansion = glossary.expand("The Engram and the KV cache and the PLE.")
-    assert "En-gram" in expansion.spoken_text
+    assert "EN gram" in expansion.spoken_text
     assert "K V" in expansion.spoken_text
     assert "P L E" in expansion.spoken_text
 
@@ -215,7 +227,7 @@ def test_default_glossary_expansion_works():
 def test_default_glossary_inflected_forms():
     glossary = load_default_glossary()
     expansion = glossary.expand("Qwen's Engram's DeepSeek's Qwens.")
-    assert expansion.spoken_text == "Q WEN's En-gram's DeepSeek's Q WENs."
+    assert expansion.spoken_text == "Q WEN's EN gram's DeepSeek's Q WENs."
     surfaces = {span.written_surface for span in expansion.spans}
     assert {"Qwen's", "Engram's", "DeepSeek's", "Qwens."} <= surfaces
     assert expansion.matched_written_indices == frozenset(range(4))

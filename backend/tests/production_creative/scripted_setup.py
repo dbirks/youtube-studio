@@ -510,6 +510,7 @@ def make_model_factory(scenario: str = "happy"):
                     entry["has_layout_fact"] = (
                         "label-1 label overlaps geometry box-2 by 120.0px^2" in prompt
                     )
+                    entry["has_cut_fact"] = "object_cut_at_edge" in prompt
                     entry["has_size_fact"] = "visible objects cover" in prompt
                     entry["has_plan"] = "The plan to build:" in prompt
                     entry["has_named_misses"] = (
@@ -601,6 +602,8 @@ def make_model_factory(scenario: str = "happy"):
                     code = "// BROKEN_SCENE_C1\n" + code
                 if scenario == "layout_facts":
                     code = "// LAYOUT_PROBLEMS\n" + code
+                if scenario == "cut_correction":
+                    code = "// CUT_AT_EDGE\n" + code
                 if scenario == "empty_frames":
                     code = "// EMPTY_FRAMES\n" + code
                 if scenario in ("screen_words_bad", "screen_words_warn"):

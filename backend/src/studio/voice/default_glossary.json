@@ -1,9 +1,9 @@
 {
- "version": 2,
- "updated": "2026-12-16",
- "note": "Default written -> spoken pronunciation overrides. Spellings chosen by the live glossary lab (3 sentences x 4 Kokoro voices, each candidate scored by qwen3-asr-1-7b and nemotron-3-5-asr-0-6b; full table in docs/research/2026-12-16-spike-d-voice.md, section 'Word check and caption timing'). heard_as lists reviewed spellings the recognisers write for this term: a difference matching one is a warning, never a silent pass (and never a failure unless fatal).",
+ "version": 3,
+ "updated": "2026-12-19",
+ "note": "Default written -> spoken pronunciation overrides. Spellings chosen by the live glossary lab (3 sentences x 4 Kokoro voices, each candidate scored by qwen3-asr-1-7b and nemotron-3-5-asr-0-6b; full table in docs/research/2026-12-16-spike-d-voice.md, section 'Word check and caption timing'). The Engram and n-gram entries were re-measured on 2026-12-19 after round-2 heard 'En-gram' as 'n-gram' (docs/research/2026-12-19-engram-vs-ngram-speech.md). heard_as lists reviewed spellings the recognisers write for this term: a difference matching one is a warning, never a silent pass (and never a failure unless fatal).",
  "entries": [
-  {"written": "Engram", "spoken": "En-gram", "note": "Avoids the ASR's 'Ingram' preference. Real case: qwen3-asr wrote 'in Graham' for 'Engram' and cleanup rewrote it to 'Qwen'. heard_as 'n-gram' is a warning because n-gram is a different term, never a silent replacement target.", "heard_as": ["n-gram", "Ingram", "in graham", "n graham", "engram"]},
+  {"written": "Engram", "spoken": "EN gram", "note": "Spaced as 'EN gram' by the 2026-12-19 engram/n-gram lab (kokoro-82m af_heart, 8 runs per candidate = 4 sentences x both recognisers): 'EN gram' 8/8 heard with no n-gram confusion; 'En-gram' 6/8; 'Engram' 4/8 (nemotron-0.6b prefers 'Ingram'); 'Enn-gram' 0/8; 'engram memory' 3/8. The Kokoro/misaki inline-phoneme syntax was probed and is read literally on this endpoint. Kept 'En-gram's heard_as spellings so the old confusions still warn. heard_as 'n-gram' is a warning because n-gram is a different term, never a silent replacement target.", "heard_as": ["n-gram", "Ingram", "in graham", "n graham", "engram", "E N gram"]},
   {"written": "PLE", "spoken": "P L E"},
   {"written": "KV", "spoken": "K V", "note": "Spelled out; both recognisers normalise back to 'kv', so no heard_as needed."},
   {"written": "FP8", "spoken": "F P eight", "note": "qwen3-asr perfect; nemotron-0.6b mishears ('FPH') - word check uses qwen3-asr."},
@@ -21,6 +21,6 @@
   {"written": "MB", "spoken": "M B", "note": "Measured 8/8 vs 4/8 for 'megabytes' on this endpoint."},
   {"written": "Qwen", "spoken": "Q WEN", "note": "No spelling was heard as 'qwen' by BOTH recognisers: 'Q WEN' is perfect on qwen3-asr; nemotron-0.6b writes 'QWN'. Reviewed heard_as below.", "heard_as": ["QN", "QWN", "Q Wen"]},
   {"written": "DeepSeek", "spoken": "DeepSeek", "note": "qwen3-asr perfect; nemotron-0.6b writes 'Deep Seek' (reviewed).", "heard_as": ["Deep Seek"]},
-  {"written": "n-gram", "spoken": "n gram", "note": "Spaced form measured 8/8 vs 4/8 for hyphenated on this endpoint."}
+  {"written": "n-gram", "spoken": "n gram", "note": "Spaced form measured 8/8 vs 4/8 for hyphenated on this endpoint; re-measured 2026-12-19: 8/8 heard as 'ngram' with no engram confusion ('N-gram' 4/8 with 3 engram confusions; 'en-gram' 3/8 and it normalises to the same canonical as Engram, so it is never the spoken form). heard_as 'engram' is a warning: the two terms must never swap.", "heard_as": ["engram"]}
  ]
 }

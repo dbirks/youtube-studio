@@ -265,3 +265,31 @@ Decisions made while building without David present, and what was observed. Newe
   siblings fall back to per-run handoffs - still never overwriting); near-duplicate titles are compared on case- and
   punctuation-folded words (a title reworded beyond that produces a second video). Tests: tests/director/
   test_round_two_candidates.py, tests/production_creative/test_round_two_titles.py.
+- 2026-12-19 11:40: the orchestrator's gates ran Playwright against an old `frontend/dist/` (`vite preview` serves dist,
+  `reuseExistingServer: true`, and the gate never rebuilt), so e2e results in gates since 2026-12-18 tested a stale
+  build. A fresh build shows 3 desktop failures from the screens change (publish caption check, review quote
+  punctuation, Restore on the newest version); briefed e2e-fresh, which also makes the e2e server build first. Gates
+  now `rm -rf dist && pnpm build` before e2e. Every e2e result counted toward the goal is rerun on a fresh build.
+- 2026-12-19 12:30, screen comparison pass 2 (work/ui-compare2, outside the repo): fixed since pass 1: titles on
+  review/narrate/publish, remark clusters, SAYING at 0:00, publish fold, Home id leak, silent timer, offline icon.
+  Briefed: review fit with 8 videos, script row collisions, 404 on every project route, offline /api/home storm,
+  waveform, silence wording, mic OK, search hits, teleprompter, compare one-liners + DIRECTOR card, versions note
+  quoting, publish plain word check + claims + playlists. Reversible choice: the design's live transcript while
+  recording ("TRANSCRIPT · LIVE", "Heard so far") needs streaming recognition and stays not built for now; the
+  transcript appears after Stop (noted in the product spec under Capture).
+- 2026-12-19 07:50: the host (15 GB RAM, 8 GB swap) ran out of memory: the kernel killed headless Chrome repeatedly,
+  a worker died silently and SIGKILL-recovery tests timed out at load 74 (they fail the same way on main under that
+  load and pass when the machine is quiet). Cut parallel Qwen workers from 4 to 2 and run gates one at a time while
+  videos render. Note for the owner: the full e2e + pytest suites and the renderer each want several GB.
+- 2026-12-19 07:50, engram-rules follow-up: the contradiction the 2026-12-19 voice lab left is resolved - the measured rule wins
+  (Engram spoken "EN gram" and n-gram spoken "n gram" are heard distinctly, 8/8 both recognisers). The blanket bans
+  are removed: `sound_rule_errors` and `_sound_fault_sentences` retired (the refusal gate is form and claims only;
+  `as_heard` keeps only the reviewed "ids"->"id" confusion), `speakability_faults` no longer bans n-gram, and the
+  claims module's narration n-gram ban is gone. `homophone_pair_faults` (prompt + deterministic check) is the
+  surviving rule: a sentence naming both terms must say "DeepSeek's Engram"/"the Engram module" and never a bare
+  n-gram; a bare pair is repaired by the one rewrite or stored as a warning, never refused. Reversible: re-adding a
+  ban is a small, contained change. Recorded in docs/research/2026-12-19-engram-vs-ngram-speech.md. Tests:
+  tests/production_creative/test_script_quality.py pins the new behaviour.
+- 2026-12-19 08:20: both retried round-2 videos failed again on 180 s render timeouts while the shared host swapped
+  (another project's workers also run here). Holding further retries until render-wait (wait while a render makes
+  progress) lands and the load drops.

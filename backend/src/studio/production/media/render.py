@@ -12,8 +12,22 @@ read from ``<spool>/out/<job_id>/result.json``.
 - ``cancel`` (an asyncio.Event) writes the ``<spool>/cancel/<job_id>``
   marker; the renderer SIGKILLs the sandbox and writes a ``cancelled``
   result, which render() returns.
-- ``deadline_s`` bounds the wait; when it passes, :class:`RenderDeadlineError`
-  is raised and the job keeps running - a later call adopts it.
+- The wait is progress-aware (seen live 2026-12: a healthy renderer on a
+  swapping host failed a running job with "did not finish within 180.0s"):
+  while the renderer reports the job as accepted/running - it works inside
+  ``<spool>/.work/<job_id>-*`` and stages output in
+  ``<spool>/out/.tmp-<job_id>-*`` for the whole sandbox run - or while the
+  spool shows progress (frames written, a heartbeat/progress file updated,
+  any file change inside those directories), render() keeps waiting. The
+  wait only ends in failure when the renderer really cannot be contacted:
+  nothing picked the job up within the quiet budget
+  (:class:`RenderDeadlineError`, "could not be reached"), the job made
+  progress and then went silent, or the absolute hard cap passed
+  (:class:`RenderTooSlowError`, "The renderer was too slow").
+- ``deadline_s`` bounds only the initial wait for the renderer to pick the
+  job up (together with ``quiet_s``); once the job is accepted/running or
+  shows progress it is never failed for slowness alone. A failed wait leaves
+  the job in the spool - a later call adopts it.
 - Two workers at once: both compute the same job id, one directory wins the
   atomic rename, both wait for the same result.
 """
@@ -119,16 +133,142 @@ class RenderOutcome:
 
 
 class RenderDeadlineError(Exception):
-    """The renderer did not answer within the deadline; the job keeps running."""
+    """The renderer could not be reached: it never picked the job up.
+
+    Raised only when nothing in the spool shows renderer activity (no
+    ``.work``/staging directory, no progress files) within the quiet budget.
+    The job stays in the spool; a later call adopts it if a renderer shows
+    up.
+    """
 
     def __init__(self, job_id: str, out_dir: Path, deadline_s: float) -> None:
         self.job_id = job_id
         self.out_dir = out_dir
         self.deadline_s = deadline_s
         super().__init__(
-            f"job {job_id} did not finish within {deadline_s}s; it may still be running "
-            "and can be adopted by calling render() again"
+            f"job {job_id} was not picked up from the spool within {deadline_s:g}s; "
+            "nothing in the spool shows renderer activity, so the renderer is "
+            "treated as unreachable; the job stays in the spool and a later "
+            "render() call can adopt it"
         )
+
+
+class RenderTooSlowError(Exception):
+    """A renderer job that was accepted/running but stopped making progress.
+
+    Never raised for a job that is still making progress: the spool shows
+    frames written / heartbeat updated while the job is held, and the wait
+    extends. Raised when the job went silent for the quiet budget, or when
+    the absolute hard cap passed. The job may still be running; a later call
+    adopts it.
+    """
+
+    def __init__(
+        self, job_id: str, out_dir: Path, quiet_s: float, cap_s: float | None = None
+    ) -> None:
+        self.job_id = job_id
+        self.out_dir = out_dir
+        self.quiet_s = quiet_s
+        self.cap_s = cap_s
+        label = _quiet_label(quiet_s)
+        if cap_s is not None:
+            tail = f"; the {_quiet_label(cap_s)} cap was reached"
+        else:
+            tail = ""
+        super().__init__(
+            f"The renderer was too slow (no progress for {label}{tail}); job {job_id} "
+            "may still be running and can be adopted by calling render() again"
+        )
+
+
+def _quiet_label(seconds: float) -> str:
+    """A quiet stretch in owner words: whole minutes once it reaches 90 s."""
+    if seconds >= 90:
+        return f"{seconds / 60:.0f} min"
+    return f"{seconds:.0f} s"
+
+
+#: No-progress budget before a job is called too slow / unreachable (env
+#: ``STUDIO_RENDERER_QUIET_S``). The renderer's own wall timeout bounds a
+#: held job; a job that is held keeps waiting regardless (see render()).
+DEFAULT_QUIET_S = 180.0
+#: Absolute cap for one wait: a final render may legitimately take many
+#: minutes on a loaded host (env ``STUDIO_RENDERER_HARD_CAP_S``).
+DEFAULT_HARD_CAP_S_FINAL = 2700.0  # 45 min
+DEFAULT_HARD_CAP_S_PREVIEW = 900.0  # 15 min
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def _dir_activity(dir_path: Path) -> list[tuple[str, int, int]]:
+    """(rel path, size, mtime_ns) of every file under *dir_path*, sorted.
+
+    Any change to this record (a frame written, a heartbeat file updated)
+    means the renderer is making progress on the job.
+    """
+    out: list[tuple[str, int, int]] = []
+    try:
+        for path in sorted(dir_path.rglob("*")):
+            try:
+                if path.is_file():
+                    stat = path.stat()
+                    out.append(
+                        (path.relative_to(dir_path).as_posix(), stat.st_size, stat.st_mtime_ns)
+                    )
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return out
+
+
+def _spool_activity(spool: Path, job_id: str) -> tuple[bool, tuple]:
+    """(held, fingerprint) of renderer activity for one job in the spool.
+
+    ``held`` is True while the renderer has the job: it works inside
+    ``<spool>/.work/<job_id>-*`` and stages output in
+    ``<spool>/out/.tmp-<job_id>-*`` for the whole sandbox run
+    (docs/contracts/renderer.md), so either existing means the job was
+    picked up and is accepted/running - however long that takes. The
+    fingerprint changes whenever any of those files (or a
+    ``progress.json`` heartbeat next to the job) is written or updated.
+    """
+    held = False
+    parts: list[tuple[str, int, int]] = []
+    try:
+        out_dir = spool / "out"
+        entries = sorted(out_dir.iterdir()) if out_dir.is_dir() else []
+    except OSError:
+        entries = []
+    for entry in entries:
+        if entry.is_dir() and entry.name.startswith(f".tmp-{job_id}-"):
+            held = True
+            parts.extend(_dir_activity(entry))
+    try:
+        work_dir = spool / ".work"
+        entries = sorted(work_dir.iterdir()) if work_dir.is_dir() else []
+    except OSError:
+        entries = []
+    for entry in entries:
+        if entry.is_dir() and entry.name.startswith(f"{job_id}-"):
+            held = True
+            parts.extend(_dir_activity(entry))
+    heartbeat = spool / "in" / job_id / "progress.json"
+    try:
+        stat = heartbeat.stat()
+        parts.append(("progress.json", stat.st_size, stat.st_mtime_ns))
+    except OSError:
+        pass
+    return held, tuple(parts)
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -256,8 +396,23 @@ async def render(
     deadline_s: float = 600.0,
     cancel: asyncio.Event | None = None,
     poll_interval_s: float = 0.2,
+    quiet_s: float | None = None,
+    hard_cap_s: float | None = None,
 ) -> RenderOutcome:
-    """Submit the job to the spool and wait for result.json (adopting reruns)."""
+    """Submit the job to the spool and wait for result.json (adopting reruns).
+
+    The wait is progress-aware: while the renderer holds the job (accepted/
+    running) or the spool shows progress for it, render() keeps waiting up
+    to *hard_cap_s* (default 45 min for final, 15 min for preview). *quiet_s*
+    (default 180 s, env ``STUDIO_RENDERER_QUIET_S``) is the no-progress budget
+    used once the job was picked up and then went silent, and together with
+    *deadline_s* it bounds the initial wait for the renderer to pick the job
+    up at all - only that first case fails as "could not be reached"
+    (:class:`RenderDeadlineError`). *hard_cap_s* (env
+    ``STUDIO_RENDERER_HARD_CAP_S``) is the absolute cap; passing it fails the
+    wait as :class:`RenderTooSlowError`. A job that is making progress is
+    never failed before then.
+    """
     validate_render_job(job, mode)
     narration_path = Path(narration_path)
     spool = Path(spool)
@@ -279,9 +434,24 @@ async def render(
     if stored is not None and stored.hashes.get("input_sha256") == input_sha:
         return RenderOutcome(job_id=job_id, input_sha256=input_sha, out_dir=out_dir, result=stored)
 
+    quiet = (
+        quiet_s if quiet_s is not None else _env_float("STUDIO_RENDERER_QUIET_S", DEFAULT_QUIET_S)
+    )
+    if hard_cap_s is None:
+        hard_cap_s = _env_float(
+            "STUDIO_RENDERER_HARD_CAP_S",
+            DEFAULT_HARD_CAP_S_FINAL if mode == "final" else DEFAULT_HARD_CAP_S_PREVIEW,
+        )
+    cap = hard_cap_s
+    # The legacy deadline bounds only the wait for the renderer to pick the
+    # job up; once it is accepted/running the progress-aware budget governs.
+    unreachable_after = min(deadline_s, quiet)
+    start = time_module.monotonic()
+    last_progress: float | None = None
+    last_fingerprint: tuple = ()
+    pickup_seen = False
     cancel_path = spool / "cancel" / job_id
     cancel_written = False
-    deadline = time_module.monotonic() + deadline_s
     while True:
         result = _read_result(result_path)
         if result is not None and result.hashes.get("input_sha256") == input_sha:
@@ -292,8 +462,29 @@ async def render(
             if not cancel_path.exists():
                 await asyncio.to_thread(cancel_path.write_bytes, b"")
             cancel_written = True
-        if time_module.monotonic() >= deadline:
-            raise RenderDeadlineError(job_id, out_dir, deadline_s)
+        now = time_module.monotonic()
+        held, fingerprint = await asyncio.to_thread(_spool_activity, spool, job_id)
+        if fingerprint and fingerprint != last_fingerprint:
+            last_fingerprint = fingerprint
+            last_progress = now
+        if held:
+            pickup_seen = True
+        elapsed = now - start
+        if elapsed > cap:
+            raise RenderTooSlowError(
+                job_id, out_dir, now - (last_progress if last_progress is not None else start), cap
+            )
+        quiet_elapsed = elapsed if last_progress is None else now - last_progress
+        if not held:
+            if last_progress is None and not pickup_seen:
+                # Nothing in the spool shows the renderer ever saw the job:
+                # the renderer really cannot be contacted.
+                if elapsed > unreachable_after:
+                    raise RenderDeadlineError(job_id, out_dir, unreachable_after)
+            elif quiet_elapsed > quiet:
+                # The job was picked up (or showed progress) and then went
+                # silent: a slow renderer, not an unreachable one.
+                raise RenderTooSlowError(job_id, out_dir, quiet_elapsed)
         await asyncio.sleep(poll_interval_s)
 
 

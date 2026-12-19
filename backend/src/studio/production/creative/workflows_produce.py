@@ -14,8 +14,11 @@ compile errors go back to their line at most ``SCENE_COMPILE_FIX_ATTEMPTS``
 times. Each candidate is compiled and preview-rendered into a contact sheet
 judged per sentence by a vision model; the best is picked, then at most one
 correction is made and judged against the old sheet (a worse correction is
-dropped, ``SCENE_EDIT_ROUNDS``). Style and layout findings become warnings
-on the revision, never a rejection (ADR 0019, ADR 0007).
+dropped, ``SCENE_EDIT_ROUNDS``). A measured finding that an object is cut off
+at the picture edge feeds this correction like the other findings, so the
+chosen version is corrected before the final render; what remains on the final
+render becomes a warning on the revision, never a rejection (ADR 0019,
+ADR 0007).
 """
 
 from __future__ import annotations
@@ -1614,9 +1617,16 @@ async def _build_scene_method(
             details = "; ".join(
                 f"line {item['candidate']}: {item.get('error')}" for item in attempts
             )
-            from studio.production.creative.common_steps import renderer_unreachable_summary
+            from studio.production.creative.common_steps import (
+                renderer_slow_summary,
+                renderer_unreachable_summary,
+            )
 
-            unreachable = renderer_unreachable_summary([item.get("error") for item in attempts])
+            attempt_errors = [item.get("error") for item in attempts]
+            slow = renderer_slow_summary(attempt_errors)
+            if slow is not None:
+                raise RuntimeError(slow)
+            unreachable = renderer_unreachable_summary(attempt_errors)
             if unreachable is not None:
                 raise RuntimeError(unreachable)
             raise RuntimeError(f"No scene line compiled: {details[:900]}")
@@ -1657,7 +1667,15 @@ async def _build_scene_method(
     word_facts = word_facts_of(best)
     silence_facts = list(best.get("silence_facts") or [])
     during = list(best.get("during_problems") or [])
-    if misses or word_facts or silence_facts or during:
+    # A measured finding that an object is cut off at the picture edge feeds the one correction
+    # like the other findings: the chosen version is corrected before the final render. If a cut
+    # remains on the final render it stays a warning on the revision (ADR 0007).
+    cut_findings = [
+        problem
+        for problem in best["layout_problems"]
+        if str(problem.get("code", "")) == "object_cut_at_edge"
+    ]
+    if misses or word_facts or silence_facts or during or cut_findings:
         await note("correction", "Correcting the chosen version", _SCENE_PROGRESS_CORRECTION)
         edited = await _scene_edit(
             workdir,
@@ -1690,6 +1708,7 @@ async def _build_scene_method(
                 {
                     "round": 1,
                     "kept": "old",
+                    "cut_findings": len(cut_findings),
                     "reason": compiled.get("error") or "the correction did not compile",
                 }
             )
@@ -1731,6 +1750,7 @@ async def _build_scene_method(
                     "round": 1,
                     "kept": kept,
                     "misses": len(compare.misses),
+                    "cut_findings": len(cut_findings),
                     "layout_problem_count": len(compiled["preview"].get("layout_problems") or []),
                 }
             )

@@ -328,12 +328,19 @@ async def test_f2_60min_recording_peak_extra_disk_under_60mb(client, app, tmp_pa
     mon = asyncio.create_task(monitor())
     try:
         fin = await finalize(client, cid, last_seq=len(list((cdir / "chunks").iterdir())) - 1)
+        assert fin.status_code == 200, fin.text
+        state = fin.json()["state"]
+        # Finalize answers "processing" after FINALIZE_WAIT_S and the client then polls. On a
+        # loaded host the hour-long join outlasts that wait, so poll (monitor still running).
+        deadline = asyncio.get_running_loop().time() + 600
+        while state == "processing" and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(1.0)
+            state = (await client.get(f"/api/captures/{cid}")).json()["state"]
     finally:
         stop_mon.set()
         await mon
 
-    assert fin.status_code == 200, fin.text
-    assert fin.json()["state"] == "finalized"
+    assert state == "finalized"
     assert not saw_pcm, "uncompressed .pcm files must never be written to disk"
     assert peak_extra < 60 * 1024 * 1024, f"peak extra disk {peak_extra} >= 60 MB"
 

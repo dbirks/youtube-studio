@@ -410,7 +410,9 @@ def test_run_glossary_merges_the_owner_entries_over_the_default():
     # A new term joins the shipped ones.
     assert glossary.entry_for_written("Zorium").spoken == "Zaw-ree-um"
     # A term the owner did not touch keeps its shipped entry.
-    assert glossary.entry_for_written("Engram").spoken == "En-gram"
+    assert (
+        glossary.entry_for_written("Engram").spoken == "EN gram"
+    )  # measured 2026-12-19 (docs/research/2026-12-19-engram-vs-ngram-speech.md)
     # No snapshot or no entries: the shipped glossary stays as it is.
     plain = run_glossary({})
     assert plain.entry_for_written("PLE").spoken == "P L E"

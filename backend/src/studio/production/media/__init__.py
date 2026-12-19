@@ -36,6 +36,7 @@ from studio.production.media.render import (
     RenderJobError,
     RenderOutcome,
     RenderResult,
+    RenderTooSlowError,
     render,
 )
 from studio.production.media.script import (
@@ -81,6 +82,7 @@ __all__ = [
     "RenderDeadlineError",
     "RenderJob",
     "RenderJobError",
+    "RenderTooSlowError",
     "RenderOutcome",
     "RenderResult",
     "RetakeAttempt",

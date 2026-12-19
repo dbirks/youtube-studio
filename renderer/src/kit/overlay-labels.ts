@@ -26,6 +26,9 @@ export interface GeometryBlock {
   worldCenter?: Vec3;
   worldSize?: Vec3;
   baseColor?: string;
+  /** The scene declared this object as leaving the frame (k.exit): the cut-at-edge check
+   *  skips it; every other check still measures against it. */
+  exitsFrame?: boolean;
 }
 
 export interface ArrowObstacleSegment {

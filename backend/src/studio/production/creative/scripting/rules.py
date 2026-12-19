@@ -3,8 +3,8 @@
 Gone with the old method: example-repetition, number-cue, gloss-cue and
 first/last-line-overlap rules, and the plan's length limits. What stays is
 what makes a script recordable and true: ``validate_screen_script`` (form and
-claims, from the shared creative package), the Engram/n-gram sound rule, the
-recogniser simulation ``as_heard``, word-preservation comparison for the
+claims, from the shared creative package), the qualified Engram/n-gram pair
+rule, the recogniser simulation ``as_heard``, word-preservation comparison for the
 split, and the distinctness check that keeps four treatments from being the
 same script in another order.
 """
@@ -17,7 +17,6 @@ from studio.production.creative.claims import (
     _LAYER_ID_RE,
     _MODEL_INJECT_RE,
     _MODEL_VERSION_RE,
-    _NGRAM_RE,
     _PERCENT_RE,
     _RAW_NUMBER_RE,
     _SCALE_WORD_RE,
@@ -30,14 +29,14 @@ from studio.production.media.script import words_of
 from .schemas import CheckFault, DistinctnessFinding
 
 #: Names that sound like another word in this script must stay on screen.
-#: The recogniser hears "n-gram" and "Engram" identically; saying either
-#: aloud is a collision. On-screen labels may carry the name.
-_HEARD_SUBSTITUTIONS = (
-    (re.compile(r"\bn[-\u2011 ]?grams?\b", re.I), "engram"),
-    (re.compile(r"\bengrams?\b", re.I), "engram"),
-    (re.compile(r"\bids\b", re.I), "id"),
-    (re.compile(r"\bn[- ]gram\b", re.I), "engram"),
-)
+#: The 2026-12-19 voice lab (docs/research/2026-12-19-engram-vs-ngram-speech.md)
+#: measured Engram spoken "EN gram" and n-gram spoken "n gram" as heard
+#: distinctly by both recognisers (8/8 runs each), so the old entries that
+#: folded both terms into one "engram" are retired: the glossary keeps the
+#: spoken forms apart and ``homophone_pair_faults`` keeps the written
+#: spellings apart. What stays is the reviewed confusion: the recogniser
+#: drops the plural of "ID".
+_HEARD_SUBSTITUTIONS = ((re.compile(r"\bids\b", re.I), "id"),)
 
 #: Words that appear in every script on this topic; they cannot carry a
 #: distinctness match on their own.
@@ -86,23 +85,90 @@ def spoken_numbers(screen: ScreenScript) -> list[str]:
     return numbers
 
 
-def sound_rule_errors(screen: ScreenScript) -> list[str]:
-    """Names that sound like another word in the script stay on screen."""
-    heard = as_heard(" ".join(line.text for line in screen.lines)).lower()
-    errors: list[str] = []
-    if "engram" in heard or "n gram" in heard:
-        errors.append(
-            "the script speaks a name that sounds like another word in it "
-            "('Engram' and 'n-gram' are both heard as 'engram'); keep the name "
-            "as an on-screen label and say 'DeepSeek's version' or 'the lookup "
-            "table' instead"
-        )
-    return errors
+#: The Engram/n-gram sound rule (voice lab 2026-12-19,
+#: docs/research/2026-12-19-engram-vs-ngram-speech.md): the two terms are
+#: near-homophones - round-2 qwen3-asr heard "En-gram" as "n-gram" twice -
+#: so a sentence that names both must tell them apart on the surface: Engram
+#: is always "DeepSeek's Engram" (or "the Engram module"), and n-gram never
+#: stands bare next to it ("n-gram lookup", "the n-gram table"). The
+#: glossary keeps the spoken forms apart ("EN gram" vs "n gram"); this check
+#: keeps the written sentence apart.
+_ENGRAM_MENTION_RE = re.compile(r"\ben[-\u2011 ]?grams?\b", re.I)
+_NGRAM_MENTION_RE = re.compile(r"\bn[-\u2011 ]?grams?\b", re.I)
+#: The possessive that qualifies an Engram mention ("DeepSeek's Engram").
+_ENGRAM_POSSESSIVE_RE = re.compile(r"deepseek['\u2019]s\s+$", re.I)
+#: "Engram module" (with or without "the") qualifies the term.
+_ENGRAM_MODULE_RE = re.compile(r"\s+module\b", re.I)
+#: n-gram is qualified when one of these head nouns follows it; the term
+#: then names a kind of lookup instead of standing for the thing itself.
+_NGRAM_QUALIFIER_RE = re.compile(
+    r"\s+(?:lookup|table|model|baseline|approach|scheme|window|count|counting)\b",
+    re.I,
+)
+
+
+def homophone_pair_faults(text: str) -> list[CheckFault]:
+    """Sentences that name Engram and n-gram without the qualifying forms.
+
+    A sentence that names both terms must say "DeepSeek's Engram" (or "the
+    Engram module") for Engram and never leave n-gram bare ("n-gram lookup",
+    "the n-gram table"). Sentences naming only one term are not this rule's
+    business: the glossary keeps the two spellings apart on their own. The
+    faults join the truth check's faults so the one rewrite repairs them
+    before narration (writer._check_one_draft).
+    """
+    faults: list[CheckFault] = []
+    for sentence in split_sentences(text):
+        ngram_spans = [m.span() for m in _NGRAM_MENTION_RE.finditer(sentence)]
+        engram_spans = [
+            m.span()
+            for m in _ENGRAM_MENTION_RE.finditer(sentence)
+            if not any(start < m.end() and m.start() < end for start, end in ngram_spans)
+        ]
+        if not ngram_spans or not engram_spans:
+            continue
+        lowered = sentence.lower()
+        problems: list[str] = []
+        for start, end in engram_spans:
+            if not (
+                _ENGRAM_POSSESSIVE_RE.search(lowered[:start])
+                or _ENGRAM_MODULE_RE.match(lowered[end:])
+            ):
+                problems.append("Engram stands bare")
+                break
+        for _start, end in ngram_spans:
+            if not _NGRAM_QUALIFIER_RE.match(lowered[end:]):
+                problems.append("n-gram stands bare")
+                break
+        if problems:
+            faults.append(
+                CheckFault(
+                    kind="A",
+                    quote=sentence,
+                    correction=(
+                        "the two near-homophones collide in this sentence "
+                        f'({", ".join(problems)}): say "DeepSeek\'s Engram" '
+                        '(or "the Engram module") for Engram and never leave '
+                        'n-gram bare; say "n-gram lookup" or "the n-gram '
+                        'table"'
+                    ),
+                )
+            )
+    return faults
 
 
 def validate_quality(screen: ScreenScript, ledger: dict[str, dict]) -> list[str]:
-    """The only refusal gate: form and claims, plus the sound rule."""
-    return validate_screen_script(screen, ledger) + sound_rule_errors(screen)
+    """The only refusal gate: form and claims.
+
+    The Engram/n-gram ban this gate used to add is retired (2026-12-19: the
+    voice lab measured the spoken forms "EN gram" and "n gram" as heard
+    distinctly by both recognisers, docs/research/2026-12-19-engram-vs-ngram-
+    speech.md). ``homophone_pair_faults`` is the surviving rule for the two
+    terms; it joins the truth check's faults so the one rewrite repairs a
+    bare pair before narration, and a pronunciation finding never refuses a
+    script (orchestrator 09:10).
+    """
+    return validate_screen_script(screen, ledger)
 
 
 #: Split only here (orchestrator 09:20): a terminal ``. ? !`` that is NOT
@@ -205,14 +271,12 @@ def speakability_faults(text: str) -> list[CheckFault]:
 
     These are the claim-module's spoken-form rules applied to the finished
     text before the split, so one targeted repair can fix them instead of the
-    form gate refusing the whole script.
+    form gate refusing the whole script. The n-gram ban is not among them:
+    the 2026-12-19 voice lab measured "n gram" as heard distinctly from
+    "EN gram" (docs/research/2026-12-19-engram-vs-ngram-speech.md), and
+    ``homophone_pair_faults`` is the surviving rule for the two terms.
     """
     checks = (
-        (
-            _NGRAM_RE,
-            "never write 'n-gram' in narration; the recogniser hears 'engram'. "
-            "Say 'token pairs', 'token windows', or 'a hashed lookup' instead",
-        ),
         (
             _LAYER_ID_RE,
             "avoid 'ID'/'IDs' in narration; the recogniser drops the plural. "
@@ -323,8 +387,7 @@ def classify_form_error(error: str) -> str:
     if "claim id" in lowered and "not in the claim ledger" in lowered:
         return "code_repair"
     if (
-        "n-gram" in lowered
-        or "'id'" in lowered
+        "'id'" in lowered
         or "percent" in lowered
         or "scale word" in lowered
         or "hard to speak and verify" in lowered

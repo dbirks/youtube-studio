@@ -6,7 +6,10 @@ drafts, one truth-only check per draft, one pick among the finished texts,
 and one replacement call for the sentences the pick still calls false.
 Everything else is generic: no topic lives in this module, the subject enters
 only through the owner's words, the claim facts and the angle that
-``writer.build_note`` assembles for the user message.
+``writer.build_note`` assembles for the user message. The one exception is
+the Engram/n-gram sound rule in SYS_PROMPT: the two terms are near-homophones
+and the 2026-12-19 voice lab (docs/research/2026-12-19-engram-vs-ngram-speech.md)
+pinned the spellings the whole pipeline must keep apart.
 """
 
 from __future__ import annotations
@@ -30,6 +33,11 @@ SYS_PROMPT = (
     "say the rarer one with a word that tells it apart every time (the writer "
     'Kafka and the Kafka queue become "the novelist Kafka" and "the Kafka '
     'queue").\n'
+    "This subject's two near-homophones: DeepSeek's Engram (the memory "
+    "module) and the n-gram (the word-count table). In one sentence that "
+    'names both, Engram is always "DeepSeek\'s Engram" (or "the Engram '
+    'module") and n-gram never stands bare: say '
+    '"n-gram lookup" or "the n-gram table".\n'
     "\n"
     "How a good explanation moves:\n"
     "1. A concrete thing the viewer can picture, with something odd or wasteful "

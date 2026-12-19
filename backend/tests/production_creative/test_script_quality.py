@@ -41,8 +41,8 @@ from studio.production.creative.scripting.rules import (
     cut_to_lines,
     distinctness_report,
     form_error_buckets,
+    homophone_pair_faults,
     marks_comparison,
-    sound_rule_errors,
     split_sentences,
     ungrounded_numbers,
     validate_quality,
@@ -307,17 +307,61 @@ def run_write(**overrides) -> dict:
 # ---------------------------------------------------------------- rule tests
 
 
-def test_as_heard_maps_ngram_and_engram_together():
-    assert as_heard("An n-gram lookup, Engram style") == "An engram lookup, engram style"
+def test_as_heard_keeps_engram_and_ngram_apart_and_still_drops_the_id_plural():
+    # 2026-12-19 voice lab: both recognisers hear "EN gram" and "n gram"
+    # distinctly (8/8 runs each), so the written terms no longer collapse
+    # into one "engram"; the reviewed confusion that stays is the dropped
+    # plural of "ID".
+    assert as_heard("An n-gram lookup, Engram style") == "An n-gram lookup, Engram style"
+    assert as_heard("The token ids hash to rows") == "The token id hash to rows"
 
 
-def test_sound_rule_flags_spoken_homophone():
+def test_a_spoken_engram_or_ngram_passes_the_gate():
+    # The ban was retired 2026-12-19 (docs/research/2026-12-19-engram-vs-
+    # ngram-speech.md): a script that speaks either term passes; the
+    # qualified-pair rule is the surviving check. Each line keeps 10+ words
+    # because the form gate also checks line length.
     screen = ScreenScript.model_validate(fixture_screen())
-    screen.lines[1].text = "The answer is Engram, a bank of rows read by tokens."
-    assert any("sounds like another word" in e for e in sound_rule_errors(screen))
+    qualified = "DeepSeek's Engram reads an n-gram table, a bank of rows read by tokens."
+    screen.lines[1].text = qualified
+    assert validate_quality(screen, LEDGER) == []
+    bare = ScreenScript.model_validate(fixture_screen())
+    bare.lines[1].text = "The answer is Engram, a bank of rows read by the last few tokens."
+    assert validate_quality(bare, LEDGER) == []
 
 
-def test_validate_quality_is_form_claims_plus_sound_only():
+# ------------------------------------------------------- homophone pair rule
+
+
+def test_homophone_pair_flags_a_sentence_naming_both_terms_bare():
+    sentence = "Both Engram and n-gram store patterns at every layer."
+    faults = homophone_pair_faults(sentence)
+    assert len(faults) == 1
+    assert sentence.startswith(faults[0].quote.strip())
+    assert "Engram stands bare" in faults[0].correction
+    assert "n-gram stands bare" in faults[0].correction
+    assert "DeepSeek's Engram" in faults[0].correction
+
+
+def test_homophone_pair_passes_the_qualified_forms():
+    # The task's passing sentence, plus the other qualified spellings.
+    assert homophone_pair_faults("DeepSeek's Engram uses an n-gram table.") == []
+    assert homophone_pair_faults("The Engram module and an n-gram lookup read rows.") == []
+    assert homophone_pair_faults("DeepSeek\u2019s Engram beats the n-gram baseline.") == []
+    assert homophone_pair_faults("The n-gram counting and the lookup differ.") == []
+
+
+def test_homophone_pair_leaves_single_term_sentences_alone():
+    # The rule is about a sentence naming BOTH terms; one term is the
+    # glossary's business.
+    assert homophone_pair_faults("The Engram stores patterns at every layer.") == []
+    assert homophone_pair_faults("A plain n-gram counts recent words.") == []
+    assert homophone_pair_faults("No terms at all here.") == []
+
+
+def test_validate_quality_is_form_and_claims_only():
+    # 2026-12-19: the sound-rule refusal is retired; the gate is form and
+    # claims (the pair rule repairs upstream in the truth check).
     screen = ScreenScript.model_validate(fixture_screen())
     assert validate_quality(screen, LEDGER) == []
 
@@ -493,7 +537,9 @@ def test_speakability_faults_name_the_unspeakable_words():
     assert any("384,006,168" in quote for quote in quotes)
     assert any("injects" in quote for quote in quotes)
     assert any("ids" in quote for quote in quotes)
-    assert any("n-gram" in quote for quote in quotes)
+    # 2026-12-19: the n-gram ban is retired - "n gram" is a measured spoken
+    # form the recognisers hear distinctly; it is no longer a fault.
+    assert not any("n-gram" in quote for quote in quotes)
 
 
 # ------------------------------------------------------- write_script tests
@@ -590,6 +636,42 @@ def test_no_faults_means_the_draft_stays_word_for_word(monkeypatch):
     assert harness.prompts_for("rewrite") == []
     spoken = " ".join(line["text"] for line in payload["screen"]["lines"])
     assert spoken == DRAFT_TEXTS[1]  # the pick chose draft 2
+
+
+def test_the_pair_rule_joins_the_check_so_the_rewrite_fixes_it(monkeypatch):
+    # 2026-12-19: a draft naming both terms bare gets the deterministic
+    # fault merged into the (clean) truth check, so the ONE rewrite repairs
+    # it before narration.
+    monkeypatch.setattr("random.shuffle", lambda items: None)
+    pair_draft = (
+        "Draft two speaks about the rows in its own second words. "
+        "Both Engram and n-gram store patterns at every layer."
+    )
+    harness = Harness(
+        {**BASE_RESPONDERS, "check": CHECK_CLEAN, "draft_draft-2": pair_draft, "rewrite": T1}
+    )
+    harness.install()
+    try:
+        payload = asyncio.run(
+            write_script(
+                title="t",
+                goal="g",
+                mental_object={},
+                treatment={"angle": "a"},
+                ledger=LEDGER,
+                models_cfg=models(),
+            )
+        )
+    finally:
+        harness.uninstall()
+    # Only the pair-violating draft rewrote, and the rewrite saw the rule.
+    rewrites = harness.prompts_for("rewrite")
+    assert len(rewrites) == 1
+    assert "Both Engram and n-gram" in rewrites[0]
+    assert "DeepSeek's Engram" in rewrites[0]
+    assert "n-gram table" in rewrites[0]
+    spoken = " ".join(line["text"] for line in payload["screen"]["lines"])
+    assert "Engram" not in spoken and "n-gram" not in spoken  # the rewrite's T1
 
 
 def test_the_check_asks_only_truth_questions_against_all_facts():
@@ -810,7 +892,10 @@ def test_a_line_without_a_claim_is_normal_and_never_removed():
 
 
 def test_sound_findings_are_warnings_and_never_repair_the_text():
-    engram_t1 = T1.replace("The answer is a lookup table", "The answer is Engram, a lookup table")
+    # 2026-12-19: the Engram/n-gram ban is retired - a script that speaks
+    # either term is not a sound finding at all and stays word for word; a
+    # speakability finding is still only a stored warning (12:52 step 4).
+    engram_t1 = T1.replace("The answer is a lookup table", "DeepSeek's Engram is a lookup table")
     harness = Harness({**BASE_RESPONDERS, "rewrite": engram_t1, "split": split_answer(9)})
     harness.install()
     try:
@@ -829,9 +914,50 @@ def test_sound_findings_are_warnings_and_never_repair_the_text():
     # The model repair for sound/speakability is gone (12:52 step 4): the
     # finding is stored as a warning and the words stay.
     assert not any("repair" in role for role, _ in harness.calls)
-    assert any("mishear" in warning for warning in payload["quality"]["warnings"])
     spoken = " ".join(line["text"] for line in payload["screen"]["lines"])
     assert "Engram" in spoken
+    assert not any(
+        "mishear" in warning or "collides" in warning for warning in payload["quality"]["warnings"]
+    )
+
+
+def test_a_bare_pair_that_survives_to_the_end_warns_but_stays_spoken(monkeypatch):
+    # 2026-12-19: the ban is gone; a bare pair the one rewrite did not fix
+    # is stored as a warning and never refuses or repairs the text
+    # (orchestrator 09:10: no pronunciation finding ends in "no script").
+    monkeypatch.setattr("random.shuffle", lambda items: None)
+    pair_text = (
+        "Draft two speaks about the rows in its own second words. "
+        "Both Engram and n-gram store patterns at every layer."
+    )
+    harness = Harness(
+        {
+            **BASE_RESPONDERS,
+            "check": CHECK_CLEAN,
+            "draft_draft-2": pair_text,
+            "rewrite": pair_text,
+        }
+    )
+    harness.install()
+    try:
+        payload = asyncio.run(
+            write_script(
+                title="t",
+                goal="g",
+                mental_object={},
+                treatment={"angle": "a"},
+                ledger=LEDGER,
+                models_cfg=models(),
+            )
+        )
+    finally:
+        harness.uninstall()
+    # The pair fault joined the clean check, so draft 2 rewrote once; the
+    # rewrite kept the bare pair, so it survives as a stored warning.
+    assert len(harness.prompts_for("rewrite")) == 1
+    spoken = " ".join(line["text"] for line in payload["screen"]["lines"])
+    assert "Both Engram and n-gram" in spoken
+    assert any("near-homophone pair collides" in w for w in payload["quality"]["warnings"])
 
 
 # ------------------------------------------- 11:52/12:52: commitment, divide
@@ -1865,10 +1991,6 @@ def test_every_form_message_is_a_repair_or_a_warning_never_a_refusal():
             + base["lines"][1:]
         },  # version
         {
-            "lines": [{**base["lines"][0], "text": base["lines"][0]["text"] + " An n-gram lookup."}]
-            + base["lines"][1:]
-        },  # n-gram
-        {
             "lines": [{**base["lines"][0], "text": base["lines"][0]["text"] + " The token ids."}]
             + base["lines"][1:]
         },  # IDs
@@ -1915,11 +2037,17 @@ def test_every_form_message_is_a_repair_or_a_warning_never_a_refusal():
             klass = classify_form_error(message)
             assert klass in ("code_repair", "model_repair", "warning"), message
             seen_classes.add(klass)
-    # The sound rule message too.
-    engram_screen = ScreenScript.model_validate(base)
-    engram_screen.lines[1].text = "The answer is Engram, a bank of rows."
-    for message in validate_quality(engram_screen, LEDGER):
-        assert classify_form_error(message) in ("code_repair", "model_repair", "warning")
-        seen_classes.add(classify_form_error(message))
+    # The retired sound rule too (2026-12-19): a screen that speaks Engram
+    # or n-gram - bare or qualified - produces no gate message any more;
+    # the pair rule repairs a bare pair upstream in the truth check and
+    # never refuses (orchestrator 09:10). Each line keeps 10+ words.
+    for text in (
+        "The answer is Engram, a bank of rows read by the last few tokens.",
+        "Both Engram and n-gram store patterns at every layer, one bank of rows each.",
+        "DeepSeek's Engram reads an n-gram table, a bank of rows read by tokens.",
+    ):
+        screen = ScreenScript.model_validate(base)
+        screen.lines[1].text = text
+        assert validate_quality(screen, LEDGER) == []
     assert seen_messages >= 15
     assert seen_classes == {"code_repair", "model_repair", "warning"}

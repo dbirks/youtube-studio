@@ -97,6 +97,8 @@ export function createShots(
   labelHintsFor?: (targets: FitTarget[]) => LabelHint[],
   labelHintFor?: (target: ShotTarget) => LabelHint | null,
   screenFixed?: (target: ShotTarget) => boolean,
+  /** The world box every visible object (with its labels) must stay inside, or null. */
+  containment?: () => THREE.Box3 | null,
 ): ShotDirector {
   if (shots.length === 0)
     throw new Error("k.shots needs at least one shot: k.shots([{ at: 0, show: [box] }])");
@@ -140,6 +142,17 @@ export function createShots(
       for (const x of [box.min.x, box.max.x])
         for (const y of [box.min.y, box.max.y])
           for (const z of [box.min.z, box.max.z]) {
+            p.set(x, y, z);
+            grow(things, p.dot(RIGHT), p.dot(UP), 0, 0);
+          }
+    }
+    // The shot frames its show-list, but the camera also keeps everything else visible in the
+    // picture: the containment box joins the extent, so no zoom crops a visible object off.
+    const held = containment?.();
+    if (held && !held.isEmpty()) {
+      for (const x of [held.min.x, held.max.x])
+        for (const y of [held.min.y, held.max.y])
+          for (const z of [held.min.z, held.max.z]) {
             p.set(x, y, z);
             grow(things, p.dot(RIGHT), p.dot(UP), 0, 0);
           }
@@ -237,8 +250,11 @@ export function createShots(
         cards: [] as MeasuredCard[],
         labels: [] as LabelHint[],
       };
+      // Sample the half-open window [from, until): the state at `until` belongs to the next
+      // shot — show lists switch exactly at `at`, so an object arriving there would otherwise
+      // join this shot's extent (and, through containment, pull its framing toward the next one).
       for (let s = 0; s < SAMPLES; s++) {
-        seek(from + ((until - from) * s) / (SAMPLES - 1));
+        seek(from + ((until - from) * s) / SAMPLES);
         const m = measure(shot);
         if (Number.isFinite(m.things.u1)) {
           grow(all.things, m.things.u1, m.things.v1, 0, 0);
@@ -300,15 +316,50 @@ export function createShots(
     apply(tMs: number): number {
       if (views === null) throw new Error("the camera shots were not planned");
       const view = viewAt(tMs, views);
-      const dx = ((FRAME.x1 + FRAME.x2) / 2 - width / 2) / view.scale;
-      const dy = ((FRAME.y1 + FRAME.y2) / 2 - height / 2) / view.scale;
-      const target = new THREE.Vector3()
-        .addScaledVector(RIGHT, view.u - dx)
-        .addScaledVector(UP, view.v + dy);
-      camera.left = -width / 2 / view.scale;
-      camera.right = width / 2 / view.scale;
-      camera.top = height / 2 / view.scale;
-      camera.bottom = -height / 2 / view.scale;
+      // Nothing a scene shows is cut off at the frame edge: whatever the planned view is, the
+      // camera never zooms past every visible object (containment) and never centres in a way
+      // that pushes one out of the picture.
+      let scale = view.scale;
+      let u = view.u;
+      let v = view.v;
+      const held = containment ? containment() : null;
+      if (held && !held.isEmpty()) {
+        let u1 = Infinity;
+        let u2 = -Infinity;
+        let v1 = Infinity;
+        let v2 = -Infinity;
+        const p = new THREE.Vector3();
+        for (const x of [held.min.x, held.max.x])
+          for (const y of [held.min.y, held.max.y])
+            for (const z of [held.min.z, held.max.z]) {
+              p.set(x, y, z);
+              const pu = p.dot(RIGHT);
+              const pv = p.dot(UP);
+              u1 = Math.min(u1, pu);
+              u2 = Math.max(u2, pu);
+              v1 = Math.min(v1, pv);
+              v2 = Math.max(v2, pv);
+            }
+        const frameW = FRAME.x2 - FRAME.x1;
+        const frameH = FRAME.y2 - FRAME.y1;
+        const needU = u2 - u1;
+        const needV = v2 - v1;
+        // A flat box (one zero dimension) still fits: its centre clamp is the only constraint.
+        const fitU = needU > 1e-9 ? frameW / needU : Number.POSITIVE_INFINITY;
+        const fitV = needV > 1e-9 ? frameH / needV : Number.POSITIVE_INFINITY;
+        scale = Math.min(scale, fitU, fitV);
+        const halfU = frameW / (2 * scale);
+        const halfV = frameH / (2 * scale);
+        u = clamp(u, u2 - halfU, u1 + halfU);
+        v = clamp(v, v2 - halfV, v1 + halfV);
+      }
+      const dx = ((FRAME.x1 + FRAME.x2) / 2 - width / 2) / scale;
+      const dy = ((FRAME.y1 + FRAME.y2) / 2 - height / 2) / scale;
+      const target = new THREE.Vector3().addScaledVector(RIGHT, u - dx).addScaledVector(UP, v + dy);
+      camera.left = -width / 2 / scale;
+      camera.right = width / 2 / scale;
+      camera.top = height / 2 / scale;
+      camera.bottom = -height / 2 / scale;
       camera.near = 0.1;
       camera.far = 300;
       camera.position.copy(target).addScaledVector(DIR, 120);
@@ -316,7 +367,7 @@ export function createShots(
       camera.lookAt(target);
       camera.updateProjectionMatrix();
       camera.updateMatrixWorld(true);
-      return clamp(view.scale / widest, 1, MAX_CARD_SCALE);
+      return clamp(scale / widest, 1, MAX_CARD_SCALE);
     },
     shotIndexAt(tMs: number): number {
       let index = 0;

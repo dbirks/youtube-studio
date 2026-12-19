@@ -4,6 +4,7 @@ import { bandsFor, createPalette } from "../shared/colors.js";
 import type { ColorInput, Palette, Vec3 } from "../shared/types.js";
 import type { KitContext, StackMeta } from "./context.js";
 import { GONE, resolvePosition, setMaterialOpacity } from "./drawable.js";
+import { markKitBuilt } from "./normalize.js";
 import type { BoxEdge, BoxHandle, BoxOptions } from "./types.js";
 
 export interface BoxHandleImpl extends BoxHandle {
@@ -77,6 +78,7 @@ export function buildBox(
   const mesh = new THREE.Mesh(ctx.resources.unitBox, materials);
   mesh.position.set(at[0], at[1], at[2]);
   mesh.scale.set(size[0], size[1], size[2]);
+  markKitBuilt(mesh);
   if (options.ink !== false) {
     const outline = new THREE.Mesh(ctx.resources.unitBox, outlineMaterial);
     outline.scale.setScalar(1.014);
