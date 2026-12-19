@@ -398,9 +398,11 @@ async def run_with_model_resilience(
                 current_budget = next_budget
                 continue
             if is_capacity_error(exc) and capacity_waits < len(capacity_delays):
-                wait_s = retry_after_seconds(exc)
-                if wait_s is None:
-                    wait_s = capacity_delays[capacity_waits] + random.uniform(0.0, BACKOFF_JITTER_S)
+                # The endpoint answers "backend at capacity" with Retry-After: 1, which
+                # would turn the ladder into five one-second retries; the hint can only
+                # lengthen the wait, never shorten it.
+                ladder_s = capacity_delays[capacity_waits] + random.uniform(0.0, BACKOFF_JITTER_S)
+                wait_s = max(retry_after_seconds(exc) or 0.0, ladder_s)
                 capacity_waits += 1
                 if logger is not None:
                     logger.warning(

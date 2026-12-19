@@ -218,6 +218,25 @@ async def test_retry_after_is_honoured(waits: list[float]):
     assert waits == [45.0]
 
 
+async def test_a_short_retry_after_never_shortens_the_ladder(waits: list[float]):
+    """Seen live: the endpoint sends Retry-After: 1 with "backend at capacity", which
+    turned the ladder into five one-second retries and failed the script check."""
+    attempts = {"n": 0}
+
+    async def factory(budget: int | None) -> str:
+        attempts["n"] += 1
+        if attempts["n"] <= 2:
+            error = _busy()
+            error.retry_after = 1.0
+            raise error
+        return "ok"
+
+    assert await run_with_model_resilience(factory, budget=1000, step="s") == "ok"
+    assert len(waits) == 2
+    assert waits[0] >= CAPACITY_BACKOFF_DELAYS_S[0]
+    assert waits[1] >= CAPACITY_BACKOFF_DELAYS_S[1]
+
+
 async def test_capacity_detection_covers_the_endpoint_wording():
     assert is_capacity_error(_busy())
     assert is_capacity_error(
@@ -451,7 +470,9 @@ async def test_a_real_429_with_retry_after_is_waited_out_then_retried(waits: lis
     )
     assert res.output == "hello"
     assert requests_seen["n"] == 2
-    assert waits == [7.0]  # the server's Retry-After, not the 10 s ladder rung
+    # A Retry-After shorter than the ladder rung does not shorten it (the endpoint
+    # sends Retry-After: 1 when at capacity); a longer one would lengthen it.
+    assert len(waits) == 1 and waits[0] >= CAPACITY_BACKOFF_DELAYS_S[0]
 
 
 # ---------------------------------------------------------------------------
