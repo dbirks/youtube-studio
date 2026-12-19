@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, func, select, update
+from sqlalchemy import CursorResult, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from studio.core import events
@@ -31,6 +31,7 @@ from studio.core.services.serializers import (
     revision_is_stuck_queued,
     revision_summary_dict,
 )
+from studio.director.db import det_uuid
 from studio.errors import ApiError
 
 #: Allowed state transitions for a revision. Ready is strictly terminal/immutable.
@@ -318,6 +319,64 @@ async def _cancel_pending_production_jobs(session: AsyncSession, revision_id: uu
     return int(cast(CursorResult[Any], result).rowcount or 0)
 
 
+async def _resume_revision_run(session: AsyncSession, revision_id: uuid.UUID) -> None:
+    """Mark the revision's run active again when its video is queued again.
+
+    A stopped video's run ended (cancelled) with the stop; Continue starts
+    the pipeline again and the worker marks the same run running from its
+    saved checkpoint (the retry mode carries the run id). Resetting the row
+    here - in the retry job's transaction - keeps it honest between the press
+    and the worker's start, instead of a stale finished_at on a run that is
+    being made again. A finished ('done') run is never reopened. The run is
+    found like in production.creative.db.settle_revision_runs (workflow id
+    patterns plus the deterministic never-started produce run id).
+    """
+    rid = str(revision_id)
+    runs = (
+        (
+            await session.execute(
+                select(Run)
+                .where(
+                    Run.state.in_(("queued", "running", "failed", "cancelled")),
+                    or_(
+                        Run.workflow_id.in_([f"produce-{rid}", f"revise-{rid}", f"retry-{rid}"]),
+                        Run.workflow_id.like(f"retry-{rid}-%"),
+                        Run.id == det_uuid(f"produce-run:{revision_id}"),
+                    ),
+                )
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    now = datetime.now(UTC)
+    for run in runs:
+        run.state = "queued"
+        run.started_at = None
+        run.finished_at = None
+        run.updated_at = now
+
+
+async def _project_producing_again(session: AsyncSession, project_id: uuid.UUID) -> None:
+    """A queued video makes a settled project 'producing' again.
+
+    Settling a project's state when its videos finished (see
+    refresh_project_status_line) must not hide a video being made again:
+    Continue on a stopped video moves a settled project back to 'producing'
+    with an empty status line, which the activity list reads as "Working".
+    """
+    proj = (
+        await session.execute(select(Project).where(Project.id == project_id).with_for_update())
+    ).scalar_one_or_none()
+    if proj is None or proj.state not in ("ready", "idle"):
+        return
+    proj.state = "producing"
+    proj.status_line = ""
+    proj.updated_at = datetime.now(UTC)
+    await events.append(session, "project.updated", project_id, project_id)
+
+
 async def retry_revision(
     session: AsyncSession, launcher: JobLauncher, revision_id: uuid.UUID
 ) -> dict:
@@ -326,11 +385,15 @@ async def retry_revision(
     A revision queued with no workflow progress for over ten minutes (its
     workflow was lost with a dead worker) gets the same Retry: pending start
     rows are pulled and a fresh retry job is queued. Its state stays "queued"
-    (queued -> queued is not a transition).
+    (queued -> queued is not a transition). Continuing a stopped video marks
+    its ended run queued again and moves a settled project back to
+    producing; the worker marks the run running when the retry starts.
     """
     rev = await session.get(Revision, revision_id)
     if rev is not None and rev.state == "queued" and revision_is_stuck_queued(rev):
         await _cancel_pending_production_jobs(session, revision_id)
+        await _resume_revision_run(session, revision_id)
+        await _project_producing_again(session, rev.project_id)
         await launcher.retry_revision(session, revision_id)
         return revision_summary_dict(rev)
     if rev is not None and rev.state != "failed":
@@ -340,6 +403,9 @@ async def retry_revision(
     summary = await transition_revision(
         session, revision_id, "queued", progress=0.0, detail="Queued to try again"
     )
+    if rev is not None:
+        await _resume_revision_run(session, revision_id)
+        await _project_producing_again(session, rev.project_id)
     await launcher.retry_revision(session, revision_id)
     return summary
 
@@ -358,8 +424,10 @@ async def stop_revision(
     The API process does not run workflows, so this writes a ``stop_revision``
     outbox job (the same way stopping a task does); the worker cancels the
     durable workflow within seconds, keeps the finished work and marks the
-    revision failed with a plain reason. Pressing twice writes no second job
-    while one is still pending.
+    revision failed with a plain reason - and in that same transaction ends
+    the revision's run (cancelled, finished_at set) and settles the project
+    when its last video settles. Pressing twice writes no second job while
+    one is still pending.
     """
     rev = (
         await session.execute(select(Revision).where(Revision.id == revision_id).with_for_update())

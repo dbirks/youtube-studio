@@ -59,6 +59,63 @@ IN_FLIGHT_REVISION_STATES = (
 )
 
 
+#: The error the owner's stop writes on the revision (the stop workflow
+#: passes it), so the revision's run ends as cancelled, not failed.
+STOPPED_REVISION_ERROR = "Stopped by owner"
+
+
+def settle_revision_runs(
+    conn: Connection,
+    revision_id: uuid.UUID,
+    *,
+    state: str,
+    error: str | None = None,
+) -> int:
+    """End every still-active run of one revision inside this transaction.
+
+    A run row says which pipeline is making a video. When the revision
+    settles - ready, failed, including the owner's stop - its run must end
+    with it, or the badge and Home keep counting a video that is finished
+    (seen live: stopped revisions' runs stayed 'running' forever). A run is
+    found by the workflow id of the pipeline that started it
+    (``produce-<revision>``, ``revise-<revision>``, ``retry-<revision>-…``
+    with the per-press outbox suffix, or a legacy bare ``retry-<revision>``);
+    a produce run that never started carries no workflow id, and its row id
+    is the deterministic ``produce-run:<revision>`` uuid the handoff wrote.
+    Only queued/running runs are touched, so calling it again - or after the
+    workflow already finished its run - changes nothing.
+    """
+    rid = str(revision_id)
+    result = conn.execute(
+        text(
+            """
+            UPDATE run
+            SET state = :state,
+                error = COALESCE(:error, error),
+                finished_at = COALESCE(finished_at, :now),
+                updated_at = :now
+            WHERE state IN ('queued', 'running')
+              AND (
+                  workflow_id IN (:produce_wfid, :revise_wfid, :retry_wfid)
+                  OR workflow_id LIKE :retry_prefix
+                  OR id = :produce_run_id
+              )
+            """
+        ),
+        {
+            "state": state,
+            "error": error,
+            "now": utcnow(),
+            "produce_wfid": f"produce-{rid}",
+            "revise_wfid": f"revise-{rid}",
+            "retry_wfid": f"retry-{rid}",
+            "retry_prefix": f"retry-{rid}-%",
+            "produce_run_id": det_uuid(f"produce-run:{revision_id}"),
+        },
+    )
+    return int(result.rowcount or 0)
+
+
 def _finished_videos_line(ready: int, failed: int) -> str:
     """The plain count line a finished project's status becomes."""
     videos = "video" if ready == 1 else "videos"
@@ -96,14 +153,29 @@ def refresh_project_status_line(database_url: str, project_id: uuid.UUID) -> Non
             failed = counts.get("failed", 0)
             if ready + failed == 0:
                 return
-            conn.execute(
-                text("UPDATE project SET status_line = :line, updated_at = :now WHERE id = :pid"),
-                {
-                    "line": _finished_videos_line(ready, failed),
-                    "now": utcnow(),
-                    "pid": project_id,
-                },
-            )
+            params: dict[str, Any] = {
+                "line": _finished_videos_line(ready, failed),
+                "now": utcnow(),
+                "pid": project_id,
+            }
+            # The project leaves 'producing' with its videos: the header
+            # badge and Home's WORKING NOW read the project state (the
+            # activity list), so a settled project must not stay "producing"
+            # forever (seen live: four finished videos, project still
+            # producing). A project with videos ready for review becomes
+            # 'ready'; one whose videos all failed becomes 'idle'. Only a
+            # 'producing' project settles - researching keeps its phase.
+            current = conn.execute(
+                text("SELECT state FROM project WHERE id = :pid"),
+                {"pid": project_id},
+            ).scalar_one_or_none()
+            sql = "UPDATE project SET status_line = :line, updated_at = :now"
+            if current == "producing":
+                sql += ", state = :state"
+                params["state"] = "ready" if ready else "idle"
+            conn.execute(text(sql), params)
+            if current == "producing":
+                append_event_sync(conn, "project.updated", project_id, project_id)
     except Exception as exc:  # noqa: BLE001 - the status line never breaks a workflow
         logger.warning("project status refresh failed for %s: %s", project_id, exc)
 
@@ -225,6 +297,10 @@ def fail_revision(
 ) -> None:
     eng = get_sync_engine(database_url)
     settled_project: uuid.UUID | None = None
+    # An owner stop cancels the run (it was stopped, not broken); any other
+    # failure fails it (the workflow's own abandon_run already ended it, so
+    # this is a no-op there).
+    run_state = "cancelled" if error == STOPPED_REVISION_ERROR else "failed"
     with eng.begin() as conn:
         row = (
             conn.execute(
@@ -242,6 +318,9 @@ def fail_revision(
                 text("UPDATE revision SET error = :err, detail = :d WHERE id = :id"),
                 {"err": error, "d": detail, "id": revision_id},
             )
+            # A repeated stop settle still ends a run left active on a
+            # revision that failed before this ended runs (seen live).
+            settle_revision_runs(conn, revision_id, state=run_state, error=error)
             return
         if "failed" not in REVISION_TRANSITIONS.get(current, frozenset()):
             return  # ready is terminal/immutable
@@ -252,6 +331,10 @@ def fail_revision(
             ),
             {"err": error, "d": detail, "now": utcnow(), "id": revision_id},
         )
+        # The revision's run ends in the same transaction: a stopped or
+        # failed video has no running pipeline to count (seen live: the run
+        # row of two stopped revisions stayed 'running' forever).
+        settle_revision_runs(conn, revision_id, state=run_state, error=error)
         append_event_sync(conn, "revision.updated", row["project_id"], revision_id)
         settled_project = row["project_id"]
     if settled_project is not None:
