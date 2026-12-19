@@ -11,6 +11,7 @@ same script in another order.
 
 from __future__ import annotations
 
+import difflib
 import re
 
 from studio.production.creative.claims import (
@@ -154,6 +155,58 @@ def homophone_pair_faults(text: str) -> list[CheckFault]:
                     ),
                 )
             )
+    return faults
+
+
+#: The shortest repeated clause the rule flags (seen live 2026-12-19: the
+#: round-2 script said "..., but they differ in how they gate." and then
+#: "But they differ in how they gate." - the same clause word for word, and
+#: the script checks missed it).
+_REPEATED_CLAUSE_MIN_WORDS = 5
+
+
+def _clause_words(sentence: str) -> list[str]:
+    """Normalised words: lowercased, punctuation dropped, order and stopwords kept."""
+    return re.findall(r"[a-z0-9]+", sentence.lower())
+
+
+def _longest_common_run(left: list[str], right: list[str]) -> list[str]:
+    """The longest contiguous word run the two lists share (difflib, no autojunk)."""
+    match = difflib.SequenceMatcher(None, left, right, autojunk=False).find_longest_match(
+        0, len(left), 0, len(right)
+    )
+    return left[match.a : match.a + match.size]
+
+
+def repeated_clause_faults(text: str) -> list[CheckFault]:
+    """A sentence that repeats a clause of the previous sentence (five words or more).
+
+    The normalised words of a sentence and of the one before it share at
+    least five words in a row: the narration says the same clause twice in a
+    row (seen live 2026-12-19: "..., but they differ in how they gate."
+    followed by "But they differ in how they gate."). The fault joins the
+    truth check's faults so the ONE rewrite repairs it before narration
+    (writer._check_one_draft), like ``homophone_pair_faults``.
+    """
+    faults: list[CheckFault] = []
+    previous: list[str] = []
+    for sentence in split_sentences(text):
+        words = _clause_words(sentence)
+        if previous and words:
+            run = _longest_common_run(previous, words)
+            if len(run) >= _REPEATED_CLAUSE_MIN_WORDS:
+                faults.append(
+                    CheckFault(
+                        kind="A",
+                        quote=sentence,
+                        correction=(
+                            "this sentence repeats a clause of the previous one "
+                            f'("{" ".join(run)}") word for word; say the new '
+                            "idea once instead of repeating the clause"
+                        ),
+                    )
+                )
+        previous = words
     return faults
 
 

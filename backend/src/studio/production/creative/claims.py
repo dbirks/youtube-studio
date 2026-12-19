@@ -4,7 +4,11 @@ A factual sentence must name claim ids from the project ledger (each script
 line requires ``claim_ids``); every numeric token in the sentence must occur
 in at least one of the claims it cites (compared as normalized digit strings,
 e.g. ``202,758,032,400`` and ``202758032400`` match, but a rounded or invented
-number does not). Errors are plain sentences the script model can repair.
+number does not). A sentence with a number whose claim records an exact
+subject must name that subject (or a listed alias), or carry it with a
+pronoun from the previous line: a number is never attached to the wrong
+model. Claims without a recorded subject read as "unscoped" and carry no
+such rule. Errors are plain sentences the script model can repair.
 """
 
 from __future__ import annotations
@@ -35,6 +39,18 @@ _SCALE_WORD_RE = re.compile(r"\d\s*(?:billion|million|trillion|thousand)\b", re.
 _PERCENT_RE = re.compile(r"%|\bpercent\b|\bper cent\b", re.I)
 _MODEL_INJECT_RE = re.compile(r"\b(?:DeepSeek|Qwen)\s+(?:injects?|inserts?)\b")
 _SENTENCE_END_RE = re.compile(r"[.!?](?=\s|$)")
+#: Claim-scope pre-check: a pronoun that can carry a subject named in the
+#: previous line, so the number's subject need not be repeated verbatim.
+_PRONOUN_RE = re.compile(r"\b(?:it|its|it's|they|them|their|this|that|these|those)\b", re.I)
+_SCOPE_PAREN_RE = re.compile(r"\([^)]*\)")
+#: Spoken numbers count as numbers for the scope pre-check too: the live
+#: fact-check2 errors were written as "six billion" and "fifty-one billion",
+#: not as digits.
+_NUMBER_WORD_RE = re.compile(
+    r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"hundred|thousand|million|billion|trillion)\b",
+    re.I,
+)
 _SURPRISE_CUES = (
     "only",
     "instead",
@@ -71,6 +87,66 @@ def numeric_tokens(text: str) -> list[str]:
     return values
 
 
+def _normalize_scope_text(text: str) -> str:
+    """Casefolded, hyphen/underscore-folded, whitespace-collapsed *text*."""
+    return re.sub(r"\s+", " ", re.sub(r"[-_]+", " ", text.casefold())).strip()
+
+
+def subject_aliases(subject: str) -> list[str]:
+    """The recorded subject and its listed aliases: the subject without its
+    parenthetical identifiers (an arXiv number, a config revision), so a line
+    may name 'Qwen3.8-Flash-Next' for 'Qwen3.8-Flash-Next (arXiv:2608.30320)'.
+    """
+    cleaned = subject.strip()
+    if not cleaned:
+        return []
+    aliases = [cleaned]
+    base = _SCOPE_PAREN_RE.sub(" ", cleaned).strip(" ,;:")
+    if base and base != cleaned:
+        aliases.append(base)
+    return aliases
+
+
+def text_mentions(text: str, needle: str) -> bool:
+    """True when *needle* occurs in *text* as a whole normalized span."""
+    norm_needle = _normalize_scope_text(needle)
+    return bool(norm_needle) and norm_needle in _normalize_scope_text(text)
+
+
+def has_number(text: str) -> bool:
+    """True when *text* carries a number: digit tokens or spoken numbers."""
+    return bool(numeric_tokens(text) or _NUMBER_WORD_RE.search(text))
+
+
+def _cited_subject_covers(claim_ids: Iterable[str], ledger: dict[str, dict], version: str) -> bool:
+    """True when *version* is part of a cited claim's recorded subject (or one
+    of its aliases): naming a claim's own subject in narration is allowed, a
+    version string of another model is not."""
+    for claim_id in claim_ids:
+        claim = ledger.get(claim_id)
+        if claim is None:
+            continue
+        for alias in subject_aliases(str(claim.get("subject") or "")):
+            if text_mentions(alias, version):
+                return True
+    return False
+
+
+def _scoped_claim_subjects(
+    claim_ids: Iterable[str], ledger: dict[str, dict]
+) -> list[tuple[str, str]]:
+    """The cited claims that record an exact subject, as (claim_id, subject)."""
+    out: list[tuple[str, str]] = []
+    for claim_id in claim_ids:
+        claim = ledger.get(claim_id)
+        if claim is None:
+            continue
+        subject = str(claim.get("subject") or "").strip()
+        if subject:
+            out.append((claim_id, subject))
+    return out
+
+
 def _claim_number_pool(claim_ids: Iterable[str], ledger: dict[str, dict]) -> set[str]:
     pool: set[str] = set()
     for claim_id in claim_ids:
@@ -89,7 +165,7 @@ def validate_screen_script(screen: ScreenScript, ledger: dict[str, dict]) -> lis
     known_lines = {line.id for line in screen.lines}
     known_claims = set(ledger)
 
-    for line in screen.lines:
+    for line_index, line in enumerate(screen.lines):
         where = f"line '{line.id}'"
         if line.scene_id not in known_scenes:
             errors.append(
@@ -102,12 +178,35 @@ def validate_screen_script(screen: ScreenScript, ledger: dict[str, dict]) -> lis
                     f"(valid ids: {', '.join(sorted(known_claims)[:40])})"
                 )
         pool = _claim_number_pool(line.claim_ids, ledger)
-        for number in numeric_tokens(line.text):
+        line_numbers = numeric_tokens(line.text)
+        for number in line_numbers:
             if number not in pool:
                 errors.append(
                     f"{where}: the number {number} does not occur in any claim it cites "
                     f"({', '.join(line.claim_ids)}); remove or round it, or cite a claim "
                     "whose text contains that number"
+                )
+        # Claim-scope pre-check: a sentence with a number whose claim records
+        # an exact subject must name that subject (or a listed alias), or
+        # carry it with a pronoun from the previous line, which names it. A
+        # scoped number is never attached to a broader or different subject.
+        scoped_subjects = _scoped_claim_subjects(line.claim_ids, ledger)
+        if has_number(line.text) and scoped_subjects:
+            prev_text = screen.lines[line_index - 1].text if line_index > 0 else ""
+            for _claim_id, subject in scoped_subjects:
+                if any(text_mentions(line.text, alias) for alias in subject_aliases(subject)):
+                    continue
+                prev_names = any(
+                    text_mentions(prev_text, alias) for alias in subject_aliases(subject)
+                )
+                if prev_names and _PRONOUN_RE.search(line.text):
+                    continue
+                errors.append(
+                    f"{where}: this line uses a number from a claim about "
+                    f"'{subject}' but never names that subject; name the subject in the "
+                    "sentence (a pronoun is allowed only when the line before names it), "
+                    "so the number is not attached to a broader or different model, "
+                    "paper or version"
                 )
         for raw_match in _RAW_NUMBER_RE.finditer(line.text):
             raw = raw_match.group(1).rstrip(".")
@@ -119,10 +218,13 @@ def validate_screen_script(screen: ScreenScript, ledger: dict[str, dict]) -> lis
                     "separators), or describe the relation without the number"
                 )
         version_match = _MODEL_VERSION_RE.search(line.text)
-        if version_match:
+        if version_match and not _cited_subject_covers(
+            line.claim_ids, ledger, version_match.group(0)
+        ):
             errors.append(
                 f"{where}: '{version_match.group(0)}' is a long model-version string; use "
-                "the short name DeepSeek or Qwen so narration and word checks stay clear"
+                "the short name DeepSeek or Qwen so narration and word checks stay clear "
+                "(naming the exact subject of a cited claim is allowed)"
             )
         if _LAYER_ID_RE.search(line.text):
             errors.append(
@@ -227,13 +329,29 @@ def script_text(screen: ScreenScript) -> str:
 
 
 def ledger_prompt(ledger: dict[str, dict]) -> str:
-    """Readable claim ledger block for the script model."""
+    """Readable claim ledger block for the script model.
+
+    A claim that records its exact subject and the unit of its numbers shows
+    them, so the writer can name the subject beside the number; an older
+    claim without one reads as "unscoped".
+    """
     lines: list[str] = []
     for claim_id, claim in ledger.items():
         status = claim.get("status", "assumed")
         text = str(claim.get("text", "")).strip()
         quote = str(claim.get("quote") or "").strip()
+        subject = str(claim.get("subject") or "").strip()
+        unit = str(claim.get("unit") or "").strip()
         lines.append(f"- id: {claim_id} [{status}] {text}")
+        if subject or unit:
+            scope_parts = []
+            if subject:
+                scope_parts.append(f"subject: {subject}")
+            if unit:
+                scope_parts.append(f"unit: {unit}")
+            lines.append("  " + "; ".join(scope_parts))
+        else:
+            lines.append("  subject: unscoped (no recorded subject or unit)")
         if quote:
             lines.append(f"  quote: {quote[:500]}")
     return "\n".join(lines)

@@ -364,6 +364,7 @@ def scripted_scene_judge(prompt: str, scenario: str, call: int) -> dict[str, Any
             "judge_auto_reject",
             "correction_reject",
             "screen_words_warn",
+            "screen_numbers_warn",
         )
         and len(ids) == 2
         and "old" in ids
@@ -376,6 +377,7 @@ def scripted_scene_judge(prompt: str, scenario: str, call: int) -> dict[str, Any
             "correction_accept",
             "judge_prefers_new",
             "screen_words_bad",
+            "screen_numbers_bad",
         )
         and len(ids) == 2
     ):
@@ -516,7 +518,9 @@ def make_model_factory(scenario: str = "happy"):
                     entry["has_named_misses"] = (
                         "Sentences the judge named that do not show" in prompt
                     )
-                    entry["has_word_facts"] = "Spoken words missing from screen:" in prompt
+                    entry["has_word_facts"] = (
+                        "On-screen words and numbers that are wrong or missing:" in prompt
+                    )
                     entry["has_silence_facts"] = "Empty moments found by the code check:" in prompt
                     entry["has_during_facts"] = (
                         "Object-table problems found by the code check:" in prompt
@@ -608,6 +612,8 @@ def make_model_factory(scenario: str = "happy"):
                     code = "// EMPTY_FRAMES\n" + code
                 if scenario in ("screen_words_bad", "screen_words_warn"):
                     code = "// SCREEN_WORDS_BAD\n" + code
+                if scenario in ("screen_numbers_bad", "screen_numbers_warn"):
+                    code = "// SCREEN_NUMBERS_BAD\n" + code
                 if scenario == "plan_first_code" and "PLAN REWRITTEN" not in prompt:
                     code = "// NO_PLAN\n" + code
                 if scenario != "missing_during":
@@ -646,6 +652,12 @@ def make_model_factory(scenario: str = "happy"):
                     code = "// FIXED_SPOKEN_WORDS\n" + code
                 if "the screen says" in prompt:
                     code = "// FIXED_SCREEN_WORDS\n" + code
+                if "a number that is in no spoken sentence" in prompt:
+                    # The deterministic screen-number check fed the correction.
+                    if scenario == "screen_numbers_warn":
+                        code = "// SCREEN_NUMBERS_BAD\n" + code
+                    else:
+                        code = "// FIXED_SCREEN_NUMBERS\n" + code
                 if scenario == "layout_facts":
                     code = "// LAYOUT_PROBLEMS\n" + code
                 code += (

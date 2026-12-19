@@ -22,7 +22,8 @@ read from ``<spool>/out/<job_id>/result.json``.
   wait only ends in failure when the renderer really cannot be contacted:
   nothing picked the job up within the quiet budget
   (:class:`RenderDeadlineError`, "could not be reached"), the job made
-  progress and then went silent, or the absolute hard cap passed
+  progress and then went silent, its heartbeat became older than
+  ``heartbeat_s`` (default 60 s), or the absolute hard cap passed
   (:class:`RenderTooSlowError`, "The renderer was too slow").
 - ``deadline_s`` bounds only the initial wait for the renderer to pick the
   job up (together with ``quiet_s``); once the job is accepted/running or
@@ -37,12 +38,14 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
 import time as time_module
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -160,23 +163,33 @@ class RenderTooSlowError(Exception):
     frames written / heartbeat updated while the job is held, and the wait
     extends. Raised when the job went silent for the quiet budget, or when
     the absolute hard cap passed. The job may still be running; a later call
-    adopts it.
+    adopts it. A stale ``progress.json`` heartbeat is also a silence signal,
+    even when the renderer left its ``.work`` directory behind.
     """
 
     def __init__(
-        self, job_id: str, out_dir: Path, quiet_s: float, cap_s: float | None = None
+        self,
+        job_id: str,
+        out_dir: Path,
+        quiet_s: float,
+        cap_s: float | None = None,
+        heartbeat_s: float | None = None,
     ) -> None:
         self.job_id = job_id
         self.out_dir = out_dir
         self.quiet_s = quiet_s
         self.cap_s = cap_s
-        label = _quiet_label(quiet_s)
+        self.heartbeat_s = heartbeat_s
+        if heartbeat_s is not None:
+            label = f"heartbeat older than {heartbeat_s:g} s"
+        else:
+            label = f"no progress for {_quiet_label(quiet_s)}"
         if cap_s is not None:
             tail = f"; the {_quiet_label(cap_s)} cap was reached"
         else:
             tail = ""
         super().__init__(
-            f"The renderer was too slow (no progress for {label}{tail}); job {job_id} "
+            f"The renderer was too slow ({label}{tail}); job {job_id} "
             "may still be running and can be adopted by calling render() again"
         )
 
@@ -188,6 +201,10 @@ def _quiet_label(seconds: float) -> str:
     return f"{seconds:.0f} s"
 
 
+#: A renderer heartbeat must be refreshed at least this often. The renderer
+#: writes every second; 60 s allows for a loaded host without waiting for the
+#: absolute render cap (env ``STUDIO_RENDERER_HEARTBEAT_S``).
+DEFAULT_HEARTBEAT_S = 60.0
 #: No-progress budget before a job is called too slow / unreachable (env
 #: ``STUDIO_RENDERER_QUIET_S``). The renderer's own wall timeout bounds a
 #: held job; a job that is held keeps waiting regardless (see render()).
@@ -229,6 +246,69 @@ def _dir_activity(dir_path: Path) -> list[tuple[str, int, int]]:
     except OSError:
         pass
     return out
+
+
+def _heartbeat_epoch(value: object) -> float | None:
+    """Read an ISO timestamp or a Unix seconds/milliseconds timestamp."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        timestamp = float(value)
+        if abs(timestamp) > 1e11:
+            timestamp /= 1000
+        return timestamp if math.isfinite(timestamp) else None
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    try:
+        timestamp = float(text)
+    except ValueError:
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed.timestamp()
+    if abs(timestamp) > 1e11:
+        timestamp /= 1000
+    return timestamp if math.isfinite(timestamp) else None
+
+
+def _heartbeat_file_age(path: Path, now: float) -> float | None:
+    """Age of one heartbeat, falling back to its mtime for old/invalid JSON."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = None
+    timestamp = _heartbeat_epoch(raw.get("timestamp")) if isinstance(raw, dict) else None
+    if timestamp is None:
+        timestamp = stat.st_mtime
+    return max(0.0, now - timestamp)
+
+
+def _heartbeat_age(spool: Path, job_id: str, now: float) -> float | None:
+    """Age of the freshest heartbeat for *job_id*, or None for legacy jobs."""
+    work_dir = spool / ".work"
+    try:
+        entries = sorted(work_dir.iterdir()) if work_dir.is_dir() else []
+    except OSError:
+        return None
+    ages: list[float] = []
+    for entry in entries:
+        if not entry.is_dir() or not entry.name.startswith(f"{job_id}-"):
+            continue
+        age = _heartbeat_file_age(entry / "progress.json", now)
+        if age is not None:
+            ages.append(age)
+    # A fresh workspace keeps a job alive even if an older workspace remains.
+    return min(ages) if ages else None
 
 
 def _spool_activity(spool: Path, job_id: str) -> tuple[bool, tuple]:
@@ -398,6 +478,7 @@ async def render(
     poll_interval_s: float = 0.2,
     quiet_s: float | None = None,
     hard_cap_s: float | None = None,
+    heartbeat_s: float | None = None,
 ) -> RenderOutcome:
     """Submit the job to the spool and wait for result.json (adopting reruns).
 
@@ -410,8 +491,10 @@ async def render(
     up at all - only that first case fails as "could not be reached"
     (:class:`RenderDeadlineError`). *hard_cap_s* (env
     ``STUDIO_RENDERER_HARD_CAP_S``) is the absolute cap; passing it fails the
-    wait as :class:`RenderTooSlowError`. A job that is making progress is
-    never failed before then.
+    wait as :class:`RenderTooSlowError`. *heartbeat_s* (default 60 s, env
+    ``STUDIO_RENDERER_HEARTBEAT_S``) independently bounds the age of the
+    renderer's ``.work/<job>-*/progress.json`` heartbeat. A job that is making
+    progress is never failed before then.
     """
     validate_render_job(job, mode)
     narration_path = Path(narration_path)
@@ -443,6 +526,11 @@ async def render(
             DEFAULT_HARD_CAP_S_FINAL if mode == "final" else DEFAULT_HARD_CAP_S_PREVIEW,
         )
     cap = hard_cap_s
+    heartbeat_timeout = (
+        heartbeat_s
+        if heartbeat_s is not None
+        else _env_float("STUDIO_RENDERER_HEARTBEAT_S", DEFAULT_HEARTBEAT_S)
+    )
     # The legacy deadline bounds only the wait for the renderer to pick the
     # job up; once it is accepted/running the progress-aware budget governs.
     unreachable_after = min(deadline_s, quiet)
@@ -463,9 +551,21 @@ async def render(
                 await asyncio.to_thread(cancel_path.write_bytes, b"")
             cancel_written = True
         now = time_module.monotonic()
+        wall_now = time_module.time()
         held, fingerprint = await asyncio.to_thread(_spool_activity, spool, job_id)
+        heartbeat_age = await asyncio.to_thread(_heartbeat_age, spool, job_id, wall_now)
         if fingerprint and fingerprint != last_fingerprint:
             last_fingerprint = fingerprint
+            last_progress = now
+        if heartbeat_age is not None:
+            if heartbeat_age > heartbeat_timeout:
+                raise RenderTooSlowError(
+                    job_id,
+                    out_dir,
+                    heartbeat_age,
+                    heartbeat_s=heartbeat_timeout,
+                )
+            # A fresh heartbeat is liveness even if its frame counts are unchanged.
             last_progress = now
         if held:
             pickup_seen = True

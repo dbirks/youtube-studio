@@ -55,6 +55,8 @@ export interface CaptureApi {
     seq: number,
     body: Blob,
     headers: ChunkHeaders,
+    /** Aborts the request when the owner discards the recording (walk item #1). */
+    signal?: AbortSignal,
   ): Promise<PutChunkResponse>;
   addEvents(
     captureId: string,
@@ -125,9 +127,10 @@ export function createCaptureApi(
       const response = await fetchFn(url(`/captures${suffix ? `?${suffix}` : ''}`));
       return json<{ captures: ServerCapture[] }>(response);
     },
-    async putChunk(captureId, seq, body, headers) {
+    async putChunk(captureId, seq, body, headers, signal) {
       const response = await fetchFn(url(`/captures/${captureId}/chunks/${seq}`), {
         method: 'PUT',
+        signal,
         headers: {
           'X-Chunk-Sha256': headers.sha256,
           'X-Chunk-Segment': String(headers.segment),

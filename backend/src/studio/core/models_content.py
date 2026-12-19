@@ -139,6 +139,12 @@ class Claim(Base):
     quote: Mapped[str | None] = mapped_column(Text, default=None)
     quote_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     locator: Mapped[str | None] = mapped_column(String(512), default=None)
+    #: The exact subject the claim is about (paper/model/version); NULL on
+    #: old rows reads as "unscoped".
+    subject: Mapped[str | None] = mapped_column(Text, default=None)
+    #: What the claim's numbers count (parameters, rows, layers, an index
+    #: basis); NULL when the claim records no unit.
+    unit: Mapped[str | None] = mapped_column(Text, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     search_tsv: Mapped[str] = mapped_column(
         TSVECTOR,

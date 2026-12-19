@@ -7,13 +7,13 @@
  * /projects/<id> with no page opens the page that fits the state.
  *
  * SAMPLE data throughout — the Markdown findings are shaped like the wall
- * the owner reported, not a real research result. Screenshots go to the
- * review scratchpad (full viewport, both sizes).
+ * the owner reported, not a real research result. Screenshots go to
+ * out/screens (full viewport, both sizes).
  */
 
 import { expect, type Page, test } from '@playwright/test';
 
-const SHOTS = '/home/david/.cache/claude-tmp/claude-1000/s/205408048386/scratchpad/use2/human';
+const SHOTS = 'out/screens';
 const PROJECT_ID = 'p1';
 const PROJECT = 'Qwen3 quant explainer';
 const NOW = '2026-12-17T09:00:00.000Z';
@@ -206,6 +206,18 @@ function projectFixture(state: string, suggestedRevisionId: string | null): unkn
 
 async function mockApi(page: Page, opts: { withOpenPoints?: boolean } = {}): Promise<void> {
   const withOpenPoints = opts.withOpenPoints ?? true;
+  /* Guard registered FIRST: Playwright checks the most recently registered
+     route first, so every handler below answers its route and anything
+     else fails the test loudly instead of reaching a backend that is not
+     running (GitHub CI: ECONNREFUSED 127.0.0.1:8000 via the preview
+     proxy). */
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    throw new Error(
+      `UNMOCKED API route in research-human.spec.ts: no handler for ` +
+        `${route.request().method()} ${path}.`,
+    );
+  });
   await page.route('**/api/shell', (route) =>
     route.fulfill({
       status: 200,
@@ -223,6 +235,17 @@ async function mockApi(page: Page, opts: { withOpenPoints?: boolean } = {}): Pro
       status: 200,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ messages: [], has_more: false }),
+    }),
+  );
+  /* The shell opens one EventSource against /api/events?after=seq; the
+     fixture answers it with a valid but immediately finished stream (the
+     same the shared fixture serves), so the page never reaches the
+     preview proxy's :8000 backend. */
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' },
+      body: ': ok\n\n',
     }),
   );
   await page.route(`**/api/projects/${PROJECT_ID}/research`, (route) =>

@@ -282,7 +282,7 @@ _BUSY_RE = re.compile(
     r"|\b(?:error|status|code|response|http)\D{0,10}(?:429|503)\b"
     r"|\b(?:429|503)\s*(?:too many|service|unavailable|error|status|rate)"
 )
-_TOKEN_LIMIT_RE = re.compile(r"(?i)outputtokenlimexceeded|output token limit|token limit")
+_TOKEN_LIMIT_RE = re.compile(r"(?i)outputtokenlimitexceeded|output token limit|token limit")
 _TIMEOUT_RE = re.compile(
     r"(?i)timed?\s*out|timeout|modeltimeouterror|modelrequesttimeout|deadline exceeded"
 )

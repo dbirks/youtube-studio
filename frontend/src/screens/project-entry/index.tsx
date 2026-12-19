@@ -10,8 +10,7 @@
 import { Link, Navigate, useParams } from 'react-router';
 import { ApiError, isNetworkFailure, isNotFound } from '../../api/client';
 import { useProject } from '../../api/queries';
-import { Button } from '../../ui';
-import { ProjectNotFound } from './ProjectNotFound';
+import { Button, ProjectNotFound } from '../../ui';
 
 /** The side menu's rule (SideMenu.projectHref via shell data): review when
  * there is something to review, research while there is not. */

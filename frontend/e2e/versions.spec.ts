@@ -174,6 +174,25 @@ test.describe('versions: failed and unfinished revisions', () => {
     await page.getByRole('button', { name: 'Sliding windows' }).click();
     const row = page.locator('[data-testid="versions-row"][data-revision-id="r-c5-1"]');
     await expect(row).toContainText('failed');
+    // A placeholder icon, not an empty dark box, and the plain failure line
+    // where the change summary would be (ui-compare-publish2 item 2).
+    await expect(row.locator('.versions__row-thumb-placeholder--failed')).toBeVisible();
+    await expect(row.locator('.versions__row-thumb-icon')).toBeVisible();
+    await expect(row).toContainText('The sandbox ran out of memory at scene 2.');
+    // The run note quotes the owner's words only, once — no "Change
+    // requests:" prefix, no unbalanced quotes, no director's comment.
+    await expect(row).toContainText(
+      "Your note: “Make the window slide instead of cut. I can't see the join.”",
+    );
+    await expect(row).not.toContainText('Change requests');
+    await expect(row).not.toContainText('whole video');
+    // Long notes are expandable to the full owner's words, quoted once.
+    const noteDetails = page.getByTestId('versions-note-details');
+    await expect(noteDetails).toBeVisible();
+    await noteDetails.locator('summary').click();
+    await expect(noteDetails).toContainText(
+      "Your note: “Make the window slide instead of cut. I can't see the join.”",
+    );
     await expect(page.getByTestId('versions-preview-failed')).toContainText(
       'the sandbox ran out of memory at scene 2.',
     );

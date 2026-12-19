@@ -33,9 +33,11 @@ Multi-stage:
 
 Probes: `GET /healthz` is the cheap liveness check (database `SELECT 1` + media-dir
 write probe); `GET /readyz` additionally requires the database to be migrated to the
-newest Alembic revision (`0008`, `backend/migrations/versions/0008_stop_revision_job.py`)
-and answers plain JSON (`{"status": "ready", "revision": "0008"}` or 503
-`{"status": "not_ready", "problems": [...]}`). The image HEALTHCHECK uses `/healthz`;
+newest Alembic revision (`0012`, `backend/migrations/versions/0012_round_two_candidate_repair.py`)
+and answers plain JSON (`{"status": "ready", "revision": "0012"}` or 503
+`{"status": "not_ready", "problems": [...]}`). The 0009–0012 additions are 0009
+(transcription failure), 0010 (settled stopped runs/projects), 0011 (plain research-stopped
+lines), and 0012 (round-two candidate repair). The image HEALTHCHECK uses `/healthz`;
 the compose `app` service uses `/readyz`. Default command serves API+frontend+worker
 per `STUDIO_ROLES`; the director runs the same image with `command: ["studio", "worker"]`.
 
@@ -77,7 +79,9 @@ and defaults in `renderer/config.json`).
 | `STUDIO_EXECUTOR_ID` | `director-<hostname>` (compose: `director`) | DBOS executor ID for startup workflow recovery; keep fixed across single-director restarts | `director` (worker) |
 | `STUDIO_RECOVER_OTHER_EXECUTORS` | `true` (disabled only by `0`/`false`/`no`/`off`) | Re-enqueue `PENDING` workflows of dead executors whose advisory liveness lock is gone | `director` (worker) |
 | `STUDIO_RENDER_SLOTS` | `1` (clamped 1–8) | Max concurrent videos in the scene and render stage (Postgres advisory lock per slot) | `director` (worker) |
-| `STUDIO_RENDERER_WAITING_AFTER_S` | `120.0` | Seconds a render job may wait unanswered before status reports "Waiting for the renderer" | `director` (worker) |
+| `STUDIO_RENDERER_WAITING_AFTER_S` | `120.0` | Seconds with no renderer activity before the status watcher reports "Waiting for the renderer"; it does not stop an active render | `director` (worker) |
+| `STUDIO_RENDERER_QUIET_S` | `180.0` | No-progress budget after a render is picked up or shows activity; a quiet job fails as too slow | `director` (worker) |
+| `STUDIO_RENDERER_HARD_CAP_S` | final `2700.0` (45 min), preview `900.0` (15 min) | Absolute cap for one render wait; progress can extend the wait only up to this cap | `director` (worker) |
 | `STUDIO_RENDERER_SPOOL` | `<repo>/renderer/out/spool` (compose: `/data/spool`) | Shared spool directory (`in/` and `out/`) exchanged with `renderer` | `director` (worker) |
 | `STUDIO_PRODUCTION_GATE_LOG` | Unset | Optional append-only audit log path for render-slot gate events | `director` (worker) |
 | `STUDIO_CREATIVE_RENDERER_CONTRACT` | `<repo>/docs/contracts/renderer.md` (image: `/opt/studio/reference/renderer.md`) | Renderer kit contract file read by scene-writing prompts | `director` (worker) |
@@ -87,8 +91,8 @@ and defaults in `renderer/config.json`).
 | `STUDIO_CREATIVE_SCRIPT_MODEL` | `qwen4-35b-a3b` | Model override for script writing and rewrites | `director` (worker) |
 | `STUDIO_CREATIVE_SCENE_MODEL` | `qwen4-35b-a3b` | Model override for scene planning and coding | `director` (worker) |
 | `STUDIO_CREATIVE_VISION_MODEL` | `qwen4-35b-a3b` | Model override for vision review steps (previews, judges, compare) | `director` (worker) |
-| `STUDIO_CREATIVE_PREVIEW_DEADLINE_S` | `180` | Timeout (seconds) waiting for a preview render job | `director` (worker) |
-| `STUDIO_CREATIVE_FINAL_DEADLINE_S` | `max(600, duration_s * 15)` | Timeout override (seconds) waiting for a final render job | `director` (worker) |
+| `STUDIO_CREATIVE_PREVIEW_DEADLINE_S` | `180` | Initial wait for the renderer to pick up a preview job (bounded by the quiet setting) | `director` (worker) |
+| `STUDIO_CREATIVE_FINAL_DEADLINE_S` | `max(600, duration_s * 15)` | Initial wait for the renderer to pick up a final job; progress-aware waiting then applies | `director` (worker) |
 | `STUDIO_CREATIVE_RENDER_POLL_S` | `0.5` | Spool polling interval (seconds) for creative render results | `director` (worker) |
 | `STUDIO_CREATIVE_LINE_GRACE_S` | `90` | Grace window (seconds) waiting for extra scene lines after 2 valid lines finish | `director` (worker) |
 | `STUDIO_CREATIVE_SCENE_EFFORT` | `none` | Reasoning effort setting for scene agents | `director` (worker) |
@@ -98,6 +102,10 @@ and defaults in `renderer/config.json`).
 Test-only backend hooks (unset in production): `STUDIO_DIRECTOR_TEST_SETUP`,
 `STUDIO_CREATIVE_TEST_SETUP`, `STUDIO_DIRECTOR_HOOK_DIR`, `STUDIO_DIRECTOR_PAUSE_STEP`,
 `STUDIO_CREATIVE_HOOK_DIR`, `STUDIO_CREATIVE_PAUSE_STEP`.
+
+Frontend e2e-only settings are `E2E_PORT` (use a specific preview port, or let Playwright
+choose a free one) and `E2E_DB_SUFFIX` (the per-run database suffix set by global setup).
+They are not application runtime settings.
 
 ### Renderer (`renderer/src/` and `docker/renderer-entrypoint.sh`)
 
@@ -137,7 +145,10 @@ Notes on shared spool and worker durability:
   in the scene and render stage at once via a Postgres advisory lock on the worker's
   connection (scripts and narration still run in parallel; waiting revisions show they
   wait for a render slot). `STUDIO_RENDERER_WAITING_AFTER_S` (default `120`) controls when
-  an unanswered render job reports "Waiting for the renderer".
+  an unanswered render job reports "Waiting for the renderer". Once a job is picked up,
+  spool activity and heartbeats extend the wait: `STUDIO_RENDERER_QUIET_S` (default `180`)
+  bounds a quiet stretch, while `STUDIO_RENDERER_HARD_CAP_S` is the absolute final/preview
+  cap (45/15 minutes by default).
 - **Executor recovery**: `STUDIO_EXECUTOR_ID` (default `director-<hostname>`; compose
   sets `director`) keeps DBOS startup recovery deterministic across restarts of a single
   director. As a backstop, `STUDIO_RECOVER_OTHER_EXECUTORS` (default `true`) re-enqueues
@@ -389,13 +400,16 @@ Jobs defined in `.github/workflows/ci.yml`:
 - **backend**: starts `postgres:18` on `127.0.0.1:55440` (reserving port `55440` via
   `sysctl`), installs `ffmpeg`, runs `uv sync --frozen`, migrates `studio_capture`,
   `studio_director`, and `studio_produce` via `alembic upgrade head`, then runs
-  `uv run ruff check .`, `uv run ruff format --check .`, and offline
-  `uv run pytest -q -m "not live"` (no `pyright`; live-inference tests never run).
+  `uv run ruff check .`, `uv run ruff format --check .`, `uv run pyright`, and offline
+  `uv run pytest -q -m "not live"` (live-inference tests never run).
 - **frontend**: starts `postgres:18` on `55440`, runs `pnpm install --frozen-lockfile`,
   `pnpm typecheck` (`tsc --noEmit`), `pnpm lint` (`biome check .`), `pnpm test`
   (`vitest run`), and `pnpm build`, then installs `ffmpeg` and `backend/` dependencies
-  (`uv sync --frozen`), creates `studio_e2e_capture`, installs Playwright Chromium, and
-  runs `pnpm exec playwright test` (mocked API and the real backend; no live endpoints).
+  (`uv sync --frozen`), creates the base `studio_e2e_capture` database, installs Playwright
+  Chromium, and runs `pnpm exec playwright test` (mocked API and the real backend; no live
+  endpoints). Playwright global setup creates and migrates run-suffixed database copies,
+  the run chooses an `E2E_PORT` or a free preview port, and teardown drops only that run's
+  databases; it does not reuse another run's server or schema.
 - **renderer**: installs `bubblewrap`, `util-linux`, `ffmpeg`, and `fonts-dejavu-core`,
   disables Ubuntu's unprivileged-userns AppArmor restriction and unloads `*bwrap*`
   AppArmor profiles, copies `node` to `/usr/bin/node`, runs `pnpm install --frozen-lockfile`,
@@ -421,7 +435,7 @@ Jobs defined in `.github/workflows/ci.yml`:
 - Both images build (`yts-app:dev`, `yts-renderer:dev`).
 - `yts-delivery` compose stack: `/healthz` → 200 `{"status":"ok"}`; frontend
   `index.html` and `/assets/*.js` served 200; alembic at `0003` at the time of that run
-  (current migration head is `0008`); director worker started (DBOS); renderer preflight OK.
+  (current migration head is `0012`); director worker started (DBOS); renderer preflight OK.
 - Renderer container rendered the `bars-units` demo job end-to-end inside its
   bubblewrap sandbox with Chromium's own sandbox on: `state=done`, 240 frames,
   77.7 ms/frame, 0 layout problems, motion ok; ffprobe: h264 High 1080×1920

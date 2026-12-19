@@ -117,7 +117,17 @@ export const candidates: Candidate[] = [
     id: 'c1',
     project_id: PROJECT_ID,
     title: 'Growing shelf',
-    idea: 'A shelf that only grows.',
+    // A full treatment idea: the mental-model paragraph is several
+    // sentences, so the Compare card shows its first line only and the
+    // rest stays behind hover/expand (ui-compare-publish2 item 1).
+    idea:
+      'Mental model: Picture a shelf where every spoken token adds one row, and the cost of recall is simply how long the shelf has grown. ' +
+      'The librarian walks the shelf once and finds the phrase, so lookup never becomes a search. ' +
+      'That is why the shelf only ever grows and never shrinks.\n' +
+      'Spatial representation: A long lit shelf beside the model, each slot a token.\n' +
+      'What moves and why: New tokens arrive at the end of the shelf.\n' +
+      'Where it breaks: Very long shelves slow the walk.\n' +
+      'Viewer can predict: More tokens, a longer shelf.',
     position: 1,
     latest_ready_revision_id: 'r3',
     revisions: [
@@ -191,6 +201,11 @@ export const candidates: Candidate[] = [
       summary('r-c5-1', 'c5', 1, '', {
         state: 'failed',
         error: 'Render failed: the sandbox ran out of memory at scene 2.',
+        // A run note as the director stores it: prefix, quoted remarks and
+        // a trailing comment. The Versions card quotes the owner's words
+        // only, once (ui-compare-publish2 item 2).
+        cause_quote:
+          "Change requests: 'Make the window slide instead of cut.'; 'I can't see the join.'. The owner is talking about the whole video, not one spot.",
         duration_ms: null,
         ready_at: null,
       }),

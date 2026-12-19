@@ -112,6 +112,15 @@ export async function findRecoverable(options: RecoveryOptions): Promise<Recover
     if (seen.has(meta.clientId)) continue;
     const lock = await isRecordingLockHeld(meta.clientId);
     if (lock.held) continue;
+    // A capture the server already discarded is gone for good: drop the
+    // local leftovers instead of offering "Send it" forever (walk item #1).
+    if (meta.serverId) {
+      const server = await api.getCapture(meta.serverId).catch(() => null);
+      if (server?.state === 'discarded') {
+        await store.deleteCapture(meta.clientId).catch(() => undefined);
+        continue;
+      }
+    }
     const localChunks = await store.listChunks(meta.clientId);
     if (localChunks.length === 0 && meta.serverId === null) continue; // nothing to save
     const localMs = localChunks.reduce((sum, chunk) => sum + chunk.durationMs, 0);

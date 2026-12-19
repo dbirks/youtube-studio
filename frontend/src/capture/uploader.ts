@@ -9,6 +9,11 @@
  * capture fault fired 194 requests in ~10 s while audio stayed local).
  *
  * A 409 chunk_conflict surfaces as an error and NEVER drops local data.
+ * A 410 (capture_discarded, audio_purged) is the opposite: the server no
+ * longer wants the capture, so the chunk is treated as done and the run
+ * ends quietly (walk item #1). Aborting the run signal ends it the same
+ * way — that is what Discard uses to cancel in-flight uploads.
+ *
  * crypto.subtle needs a secure context; we check up front and report a
  * clear message instead of failing obscurely later.
  */
@@ -200,13 +205,19 @@ export function createUploader(options: UploaderOptions): Uploader {
         }
         try {
           const sha256 = await sha256Hex(chunk.blob);
-          const response: PutChunkResponse = await api.putChunk(id, chunk.seq, chunk.blob, {
-            sha256,
-            segment: chunk.segment,
-            startMs: chunk.startMs,
-            durationMs: chunk.durationMs,
-            speechMs: chunk.speechMs,
-          });
+          const response: PutChunkResponse = await api.putChunk(
+            id,
+            chunk.seq,
+            chunk.blob,
+            {
+              sha256,
+              segment: chunk.segment,
+              startMs: chunk.startMs,
+              durationMs: chunk.durationMs,
+              speechMs: chunk.speechMs,
+            },
+            signal,
+          );
           // Ack (fresh or duplicate): the chunk is durable server-side.
           // While nothing has been heard yet, keep the local copy so Listen /
           // Send it anyway can still replay it; once speech arrives it drops.
@@ -216,10 +227,25 @@ export function createUploader(options: UploaderOptions): Uploader {
           attempt = 0;
           await emitProgress();
         } catch (error) {
+          if (signal?.aborted || stopped) {
+            // The owner discarded this recording (or stopped the uploader)
+            // while the PUT was in flight: the upload is done for good.
+            // Never surface the failure, never retry (walk item #1).
+            await emitProgress();
+            break;
+          }
           if (error instanceof CaptureApiError && error.code === 'chunk_conflict') {
             // Never drop data: keep the chunk, surface the conflict.
             await emitProgress();
             throw error;
+          }
+          if (error instanceof CaptureApiError && error.status === 410) {
+            // The server no longer wants this capture (capture_discarded,
+            // audio_purged): a late chunk is treated as done. Drop it and
+            // stop quietly instead of erroring on a discarded recording.
+            await store.deleteChunk(clientId, chunk.seq).catch(() => undefined);
+            await emitProgress();
+            break;
           }
           if (!isRetryable(error)) {
             await emitProgress();
@@ -249,6 +275,10 @@ export function createUploader(options: UploaderOptions): Uploader {
   /** Sleep that wakes early when we are back online, stopped, or aborted. */
   const sleepUntil = (ms: number, signal?: AbortSignal): Promise<void> => {
     return new Promise((resolve) => {
+      if (signal?.aborted) {
+        resolve();
+        return;
+      }
       let settled = false;
       const finish = () => {
         if (settled) return;

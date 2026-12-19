@@ -570,6 +570,44 @@ def test_wrong_screen_words_stay_a_warning_and_video_is_made(database_url, tmp_p
     assert "the screen says" in check["detail"]
 
 
+def test_a_fabricated_on_screen_number_goes_to_correction_and_disappears(
+    database_url, tmp_path, dbos_schema
+):
+    # The round-2 v4 fault: a card reading "18,165,452 rows" while the script
+    # states other numbers. The deterministic check flags it, the correction is
+    # fed the number, and the corrected scene passes.
+    row, _ids, artifacts, roles = _run_produce(
+        database_url, tmp_path, dbos_schema, "screen_numbers_bad"
+    )
+    assert row["state"] == "ready", row["error"]
+    edits = [entry for entry in roles if entry.get("role") == "creative_scene_edit"]
+    assert edits and edits[0]["has_word_facts"]
+    manifest = artifacts["creative_manifest"][0]["content"]
+    assert manifest["word_facts"] == []
+    assert "FIXED_SCREEN_NUMBERS" in manifest["scene_ts"]
+    check = next(item for item in row["checks"] if item["code"] == "scene_words")
+    assert check["status"] == "pass"
+
+
+def test_an_uncorrectable_on_screen_number_stays_a_visible_warning(
+    database_url, tmp_path, dbos_schema
+):
+    # A flagged on-screen number blocks the happy path until one correction;
+    # when the correction cannot fix it, it stays a visible warning (the video
+    # is still made, as it is for wrong words - ADR 0007).
+    row, _ids, artifacts, roles = _run_produce(
+        database_url, tmp_path, dbos_schema, "screen_numbers_warn"
+    )
+    assert row["state"] == "ready", row["error"]
+    edits = [entry for entry in roles if entry.get("role") == "creative_scene_edit"]
+    assert edits and edits[0]["has_word_facts"]
+    manifest = artifacts["creative_manifest"][0]["content"]
+    assert manifest["word_facts"]
+    check = next(item for item in row["checks"] if item["code"] == "scene_words")
+    assert check["status"] == "warn"
+    assert "18,165,452" in check["detail"]
+
+
 def test_an_object_is_found_under_the_name_the_code_gives_it():
     from studio.production.creative.scene import during_problems
 

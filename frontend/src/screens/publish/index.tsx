@@ -23,7 +23,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { ApiError, isNotFound } from '../../api/client';
 import { useProject } from '../../api/queries';
-import { ProjectNotFound } from '../project-entry/ProjectNotFound';
+import { Button, ProjectNotFound } from '../../ui';
 import { ApprovalCard, type SaveStatus } from './ApprovalCard';
 import { type FieldProblems, FieldsForm } from './FieldsForm';
 import { PreviewChecks } from './PreviewChecks';
@@ -222,6 +222,12 @@ export default function PublishScreen() {
     requestedDigestRef.current = page.intent_digest;
     if (fields !== null && fields.privacy === 'public' && !confirmingPublic) {
       setConfirmingPublic(true);
+      /* The question lives in the approval card; on the phone the sticky
+         bar hides while it is open, so bring the card into view (ui-walk
+         item 13: the action must stay reachable). */
+      if (window.matchMedia('(max-width: 699px)').matches) {
+        document.querySelector('.publish__approval')?.scrollIntoView({ block: 'start' });
+      }
       return;
     }
     sendApprove();
@@ -358,6 +364,37 @@ export default function PublishScreen() {
           resumePending={resumeMutation.isPending}
         />
       </div>
+
+      {/* Phone only (CSS): the primary action stays on screen however far
+          the owner has scrolled (ui-walk item 13). After approval the card
+          reports the operation, and the public question replaces the bar.
+          The same handlers and guards as the card's buttons: one approval,
+          one digest, nothing new. */}
+      {!approved && !(connected && confirmingPublic) ? (
+        <div className="publish__sticky" data-testid="publish-sticky">
+          {connected ? (
+            <Button
+              variant="primary"
+              size="lg"
+              onClick={requestApprove}
+              disabled={!canApprove || approveMutation.isPending}
+              data-testid="publish-sticky-approve"
+            >
+              {approveMutation.isPending ? 'Approving…' : 'Approve and upload'}
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              size="lg"
+              href={`/api/revisions/${page.revision.id}/export`}
+              download
+              data-testid="publish-sticky-download"
+            >
+              Download MP4 + SRT
+            </Button>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }

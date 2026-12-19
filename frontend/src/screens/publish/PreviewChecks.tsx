@@ -10,7 +10,14 @@
  */
 
 import type { RevisionCheck } from '../../api/types';
-import { CAPTION_CHECK_CODES, formatTimecode, revisionHeading, shortHash } from './format';
+import {
+  CAPTION_CHECK_CODES,
+  claimsSummary,
+  formatTimecode,
+  plainWordsSummary,
+  revisionHeading,
+  shortHash,
+} from './format';
 import type { PublishPage } from './types';
 
 function CheckDot({ status }: { status: RevisionCheck['status'] }) {
@@ -37,6 +44,8 @@ interface SummaryCheck {
   status: RevisionCheck['status'];
   label: string;
   detail: string;
+  /** The server's raw detail, shown behind "Details" when it differs. */
+  rawDetail?: string;
 }
 
 /**
@@ -68,7 +77,24 @@ function summaryChecks(checks: RevisionCheck[]): SummaryCheck[] {
       continue;
     }
     if (check.code === 'claims') {
-      rows.push({ code: 'claims', status: check.status, label: 'Claims', detail: check.detail });
+      rows.push({
+        code: 'claims',
+        status: check.status,
+        label: 'Claims',
+        detail: claimsSummary(check.detail),
+      });
+      continue;
+    }
+    if (check.code === 'words') {
+      // The raw token diff (expected 'grams,' (201), …) stays behind
+      // Details; the card shows one plain sentence (ui-compare-publish2).
+      rows.push({
+        code: 'words',
+        status: check.status,
+        label: check.label,
+        detail: plainWordsSummary(check.detail, check.status),
+        rawDetail: check.detail,
+      });
       continue;
     }
     if (check.code === 'disclosure') {
@@ -126,9 +152,15 @@ export function PreviewChecks({ page, videoTitle }: { page: PublishPage; videoTi
         {summaryChecks(checks).map((check, index) => (
           <div className="publish__check" key={`${check.code}:${String(index)}`}>
             <CheckDot status={check.status} />
-            <div className="publish__check-text">
+            <div className="publish__check-text" data-testid={`publish-check-${check.code}`}>
               <span>{check.label}</span>
               <span className="publish__check-detail">{check.detail}</span>
+              {check.rawDetail !== undefined && check.rawDetail !== check.detail ? (
+                <details className="publish__check-details" data-testid="publish-check-details">
+                  <summary>Details</summary>
+                  <span className="publish__check-raw">{check.rawDetail}</span>
+                </details>
+              ) : null}
             </div>
           </div>
         ))}

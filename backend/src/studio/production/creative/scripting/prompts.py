@@ -134,6 +134,25 @@ EXAMPLE_AS_CLAIM_INSTRUCTION = (
     "the facts do not support is a fault."
 )
 
+#: Claim scope: a number is never attached to the wrong model. A claim may
+#: record the exact subject it is about (a model, version or paper, as the
+#: fact-check2 report of 2026-12-19 found: Qwen3.8-Flash-Next's 6B/51B
+#: figures said of "Qwen" in general, 51B parameters said of rows) and the
+#: unit of its numbers; the writer names that subject whenever a sentence
+#: uses a scoped number or mechanism.
+CLAIM_SUBJECT_RULE = (
+    "A checked fact may record the exact subject it is about (a model, "
+    "version or paper) and the unit of its numbers. When a sentence uses a "
+    "scoped number or mechanism, name that subject in the sentence, exactly "
+    "as the fact records it ('Qwen3.8-Flash-Next activates about six billion "
+    "parameters per token', never 'Qwen activates six billion' when the fact "
+    "is about one Qwen release); never attach a scoped number to a broader "
+    "name or to a different model, and keep the recorded unit (parameters "
+    "are not rows, and layer numbers say whether they count from zero). A "
+    "fact marked 'unscoped' records no exact subject: tell it without giving "
+    "it to one specific model or version."
+)
+
 #: The division (orchestrator 13:42, measured): the owner's questions first,
 #: the facts divided so every fact goes to the one video it explains, and one
 #: plain title per video. Verbatim from the orchestrator's measured prompt.
@@ -228,6 +247,7 @@ def build_note(
             "The other videos of this project tell these ideas; do not tell "
             f"them here and do not mention them or the other videos:\n{sibling_lines}"
         )
+    parts.append(CLAIM_SUBJECT_RULE)
     parts.append(OPENING_LINE)
     parts.append(ONE_IDEA_INSTRUCTION)
     return "\n\n".join(parts)
@@ -276,6 +296,7 @@ def build_divided_note(
             "says so; the last question is one the listener can answer from "
             "what was just said."
         )
+    parts.append(CLAIM_SUBJECT_RULE)
     parts.append(OPENING_LINE)
     parts.append(ONE_IDEA_INSTRUCTION)
     return "\n\n".join(parts)

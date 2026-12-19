@@ -8,6 +8,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Browser, BrowserContext, Page } from "playwright";
 import type { LayoutFrameReport } from "./harness/analyze.js";
+import { WORKER_PROGRESS_FILE, writeProgressFile } from "./heartbeat.js";
 import { startStaticServer } from "./server.js";
 import {
   computeMotionReport,
@@ -296,6 +297,19 @@ async function main(): Promise<void> {
   const previewFrames = previewFrameList(job, FPS);
   const motionFrames = motionFrameList(job, FPS, 500);
   const motionSet = new Set(motionFrames);
+  const progressTotal = job.mode === "preview" ? previewFrames.length : frames;
+  let lastProgressWrite = -Infinity;
+  const reportProgress = (done: number, force = false): void => {
+    const now = hrtimeMs();
+    if (!force && now - lastProgressWrite < 250) return;
+    lastProgressWrite = now;
+    try {
+      writeProgressFile(path.join(outExport, WORKER_PROGRESS_FILE), done, progressTotal);
+    } catch {
+      // Progress is advisory; a transient write failure must not stop rendering.
+    }
+  };
+  reportProgress(0, true);
   const sampleReports = new Map<number, LayoutFrameReport>();
   const motionHashes = new Map<number, string>();
 
@@ -459,7 +473,9 @@ async function main(): Promise<void> {
         const fp = await fingerprintCurrent();
         recordMotion(frame, fp);
         framesRendered++;
+        reportProgress(framesRendered);
       }
+      reportProgress(framesRendered, true);
       for (const frame of motionFrames) {
         if (motionHashes.has(frame)) continue;
         const hash = await motionAt(frame);
@@ -562,12 +578,14 @@ async function main(): Promise<void> {
           if (frame === posterIdx) writeStaged("poster.png", buf);
           if (motionSet.has(frame)) recordMotion(frame, await fingerprintCurrent());
           framesRendered++;
+          reportProgress(framesRendered);
           const writeMark = hrtimeMs();
           if (!ff.stdin.write(buf)) {
             await new Promise<void>((resolve) => ff.stdin.once("drain", () => resolve()));
           }
           profStdinMs += hrtimeMs() - writeMark;
         }
+        reportProgress(framesRendered, true);
         ff.stdin.end();
         const ffResult = await ffDone;
         if (ffCpuTimer) {

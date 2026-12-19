@@ -6,7 +6,7 @@
  */
 
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { CaptureApi } from './api';
+import { type CaptureApi, CaptureApiError } from './api';
 import { CaptureController, describeServerStatus, STORAGE_FULL_MESSAGE } from './controller';
 import { memoryStore } from './store';
 import type { ChunkRecord, PutChunkResponse, ServerCapture } from './types';
@@ -196,6 +196,143 @@ describe('one owner of capture meta (fault 5)', () => {
     await waitFor(() => api.puts.length >= 2);
     const seqs = api.puts.map((put) => put.seq);
     expect(seqs).toEqual([0, 1]);
+    controller.destroy();
+  });
+});
+
+describe('discard cancels uploads and returns to idle (walk item #1)', () => {
+  it('aborts the in-flight chunk PUT, discards server-side, and shows idle with no error', async () => {
+    const store = memoryStore();
+    let markPutStarted: (() => void) | null = null;
+    const putStarted = new Promise<void>((resolve) => {
+      markPutStarted = resolve;
+    });
+    let aborted = false;
+    const discardedIds: string[] = [];
+    const purgedIds: string[] = [];
+    const api = fakeApi({
+      async putChunk(_id, _seq, _body, _headers, signal) {
+        markPutStarted?.();
+        await new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener(
+            'abort',
+            () => {
+              aborted = true;
+              reject(new DOMException('The user aborted a request.', 'AbortError'));
+            },
+            { once: true },
+          );
+        });
+        throw new DOMException('The user aborted a request.', 'AbortError');
+      },
+      async discard(captureId) {
+        discardedIds.push(captureId);
+        return serverCapture({ state: 'discarded', id: captureId });
+      },
+      async purgeAudio(captureId) {
+        purgedIds.push(captureId);
+      },
+    });
+    const controller = new CaptureController({ api, store, tickMs: 10_000 });
+    await controller.start();
+    FakeMediaRecorder.instances.at(-1)?.emit(new Blob(['chunk-0'], { type: 'audio/webm' }));
+    await putStarted;
+    const clientId = controller.currentClientId();
+    expect(clientId).toBeTruthy();
+    await controller.discard();
+    expect(aborted, 'the in-flight PUT was aborted').toBe(true);
+    expect(discardedIds).toHaveLength(1);
+    // "Discard for good" also drops the raw files from the server.
+    expect(purgedIds).toEqual(discardedIds);
+    const snapshot = controller.getSnapshot();
+    expect(snapshot.state).toBe('idle');
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.notice).toBeNull();
+    expect(await store.listChunks(clientId ?? '')).toHaveLength(0);
+    controller.destroy();
+  });
+
+  it('stays idle and silent when a late 409 races the discard teardown', async () => {
+    // The walk's race: the PUT was already on its way when the discard ran,
+    // so the server's 409 not_recording lands while (or just after) the
+    // discard tears the session down. It must never become an error banner
+    // ("capture is not recording" + "Try again") on a recording the owner
+    // threw away. The fake ignores the abort signal: the answer is already
+    // on the wire.
+    const store = memoryStore();
+    // A holder object: TS does not narrow assignments made inside callbacks.
+    const putControl: { settle: ((error: unknown) => void) | null } = { settle: null };
+    let markStarted: (() => void) | null = null;
+    const putStarted = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const api = fakeApi({
+      async putChunk(_id, _seq, _body, _headers, _signal) {
+        markStarted?.();
+        await new Promise<void>((_resolve, reject) => {
+          putControl.settle = (error) => reject(error);
+        });
+        throw new Error('unreachable');
+      },
+    });
+    const controller = new CaptureController({ api, store, tickMs: 10_000 });
+    await controller.start();
+    FakeMediaRecorder.instances.at(-1)?.emit(new Blob(['chunk-0'], { type: 'audio/webm' }));
+    await putStarted;
+    const discardPromise = controller.discard();
+    putControl.settle?.(
+      new CaptureApiError('not_recording', 'capture is not recording', 409, {
+        state: 'discarded',
+      }),
+    );
+    await discardPromise;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const snapshot = controller.getSnapshot();
+    expect(snapshot.state).toBe('idle');
+    expect(snapshot.error).toBeNull();
+    controller.destroy();
+  });
+
+  it('drops a recovery offer whose server capture is already discarded', async () => {
+    // The "Send it" banner must never survive an explicit discard: a local
+    // leftover whose server capture is discarded is deleted, not offered.
+    const store = memoryStore();
+    const clientId = '55555555-5555-4555-8555-555555555555';
+    await store.putMeta({
+      clientId,
+      serverId: SERVER,
+      kind: 'note',
+      mimeType: 'audio/webm;codecs=opus',
+      deviceLabel: null,
+      startedAt: '2026-12-16T10:00:00.000Z',
+      state: 'recording',
+      segment: 0,
+      nextLocalSeq: 2,
+      highestSeq: 1,
+      savedThroughMs: 0,
+      totalSpeechMs: 6000,
+      updatedAt: 0,
+    });
+    await store.putChunk({
+      key: `${clientId}:0`,
+      clientId,
+      seq: 0,
+      segment: 0,
+      startMs: 0,
+      durationMs: 6000,
+      speechMs: 6000,
+      blob: new Blob(['a'], { type: 'audio/webm' }),
+      createdAt: '2026-12-16T10:00:00.000Z',
+    });
+    const api = fakeApi({
+      async getCapture() {
+        return serverCapture({ client_id: clientId, state: 'discarded' });
+      },
+    });
+    const controller = new CaptureController({ api, store });
+    await controller.checkRecovery();
+    expect(controller.getSnapshot().recovery).toHaveLength(0);
+    expect(await store.listChunks(clientId)).toHaveLength(0);
     controller.destroy();
   });
 });

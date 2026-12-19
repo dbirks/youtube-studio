@@ -3,12 +3,13 @@
  * microphone — record a line, redo it, choose a take, leave the page and
  * come back: the choice is still there because the server is authoritative.
  *
- * Runs on the REAL server (no route mocking): database studio_narrate_phone_ui
- * on 127.0.0.1:55440 (its own database, so it never collides with
- * narrate-real.spec.ts when both run in one suite), migrated and seeded with
- * tests.core.seed, `studio serve` on a free port in 9000–9999, and a vite
- * dev server proxying /api to it. The microphone is the fake speech clip
- * (e2e/capture-audio.ts), given to this file's browser through file-level
+ * Runs on the REAL server (no route mocking): database studio_narrate_phone_ui_<run>
+ * on 127.0.0.1:55440 (a per-run database, see e2e/real-db.ts — so it never
+ * collides with narrate-real.spec.ts within a run, nor with another run),
+ * migrated and seeded with tests.core.seed, `studio serve` on a free port in
+ * 9000–9999, and a vite dev server proxying /api to it. The microphone is
+ * the fake speech clip (e2e/capture-audio.ts), given to this file's browser
+ * through file-level
  * launchOptions; the desktop project skips because its browser launches
  * without the fake-audio flag.
  */
@@ -21,12 +22,13 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { ensureCaptureAudio } from './capture-audio';
 import { PHONE_VIEWPORT } from './constants';
+import { runDbName, runDbUrlSqlAlchemy } from './real-db';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const FRONTEND_DIR = resolve(HERE, '..');
 const BACKEND_DIR = resolve(FRONTEND_DIR, '..', 'backend');
-const DB_NAME = 'studio_narrate_phone_ui';
-const DB_URL_SQLALCHEMY = `postgresql+psycopg://studio:studio@127.0.0.1:55440/${DB_NAME}`;
+const DB_NAME = runDbName('studio_narrate_phone_ui');
+const DB_URL_SQLALCHEMY = runDbUrlSqlAlchemy('studio_narrate_phone_ui');
 const MEDIA_DIR = resolve(FRONTEND_DIR, 'out', 'narrate-phone-media');
 const SCREENSHOT_DIR = resolve(FRONTEND_DIR, 'out', 'screens');
 

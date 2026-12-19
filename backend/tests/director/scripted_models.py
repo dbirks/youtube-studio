@@ -190,6 +190,23 @@ def _prompt_text(messages: list[ModelMessage]) -> str:
     return "\n".join(parts)
 
 
+_OWN_IDEA_RE = re.compile(r"This video's one idea: (.+)")
+_OTHER_IDEAS_HEADER = "The other videos already tell these ideas; do not tell them here:"
+
+
+def _own_idea_text(prompt: str) -> str:
+    match = _OWN_IDEA_RE.search(prompt)
+    return match.group(1).strip() if match else ""
+
+
+def _other_idea_texts(prompt: str) -> list[str]:
+    idx = prompt.find(_OTHER_IDEAS_HEADER)
+    if idx < 0:
+        return []
+    block = prompt[idx + len(_OTHER_IDEAS_HEADER) :].split("\n\n", 1)[0]
+    return [line[2:].strip() for line in block.splitlines() if line.startswith("- ")]
+
+
 def make_scripted_model_factory(scenario: str = "happy"):
     """Return a model factory(model_name, role_hint) -> FunctionModel."""
     state: dict[str, int] = {"judge_calls": 0, "triage_calls": 0, "plan_calls": 0}
@@ -885,8 +902,6 @@ def make_scripted_model_factory(scenario: str = "happy"):
                 )
 
             if role_hint == "explain_treatment":
-                state["treatment_calls"] = state.get("treatment_calls", 0) + 1
-                n = state["treatment_calls"]
                 # Four distinct treatments; no numbers or names beyond the
                 # claims and sources, so the grounding checks stay quiet.
                 variants = [
@@ -923,6 +938,23 @@ def make_scripted_model_factory(scenario: str = "happy"):
                         "viewer_can_predict": "When the layer waits for a row.",
                     },
                 ]
+                # The four treatments of one run are written at the same time
+                # (the explain step gathers them) and one worker may run two
+                # notes at once, so a shared call counter can hand two calls
+                # the same variant: seen 2026-12-19 on the 2-core CI runner,
+                # a run came back with two identical titles and its produce
+                # handoff queued 3 videos instead of 4. The prompt carries
+                # this idea and the other three, so the position of this idea
+                # in the sorted idea set picks the variant: stable per run,
+                # immune to concurrency and to model retries. The counter
+                # stays as the fallback when the prompt format changes.
+                own_idea = _own_idea_text(full_prompt)
+                if own_idea:
+                    ideas = sorted({own_idea, *_other_idea_texts(full_prompt)})
+                    n = ideas.index(own_idea) + 1
+                else:
+                    state["treatment_calls"] = state.get("treatment_calls", 0) + 1
+                    n = state["treatment_calls"]
                 return ModelResponse(
                     parts=[
                         ToolCallPart(

@@ -57,6 +57,22 @@ test.describe('publish: ready revision', () => {
     await expect(page.getByTestId('publish-preview')).toContainText(
       'Captions verified against the audio',
     );
+    // The spoken-words check shows one plain sentence; the raw token diff
+    // (token indices) stays behind Details (ui-compare-publish2 item 3).
+    const wordsCheck = page.getByTestId('publish-check-words');
+    await expect(wordsCheck).toContainText('Spoken words match the script');
+    await expect(wordsCheck.locator('.publish__check-detail')).toHaveText(
+      "2 small differences: 'grams,' was not heard; 'chews' was heard as 'chooses'",
+    );
+    const wordsDetails = wordsCheck.getByTestId('publish-check-details');
+    await expect(wordsDetails.locator('summary')).toHaveText('Details');
+    await expect(wordsDetails).not.toHaveAttribute('open');
+    await expect(wordsDetails).toContainText("expected 'grams,' (201)");
+    // Claims sits in the left checklist as in the design (N sourced · N assumed).
+    await expect(page.getByTestId('publish-check-claims')).toContainText('Claims');
+    await expect(page.getByTestId('publish-check-claims')).toContainText(
+      '2 sourced · 1 assumed (example model)',
+    );
     // The revision number appears once in the title, never twice.
     await expect(page.getByTestId('publish-preview-title')).toHaveText('Growing shelf · rev 3');
     // Never a hash longer than 12 characters, never an id, never JSON.
@@ -64,6 +80,8 @@ test.describe('publish: ready revision', () => {
     expect(body).not.toContain('7f3a9c2be41d');
     expect(body).toContain('7f3a…');
     expect(body).not.toContain('"intent_digest"');
+    // The sticky action bar is phone-only; desktop keeps the card's buttons.
+    await expect(page.getByTestId('publish-sticky')).toBeHidden();
     await page.screenshot({ path: `${SCREENSHOTS}/publish-ready-desktop.png`, fullPage: true });
   });
 
@@ -82,6 +100,23 @@ test.describe('publish: ready revision', () => {
       .getByTestId('publish-approve')
       .evaluate((element) => getComputedStyle(element).minHeight);
     expect(parseFloat(height)).toBeGreaterThanOrEqual(44);
+    // ui-walk item 13: the player fills the column (no dead gutter next to
+    // the wider checklist) and the primary action stays on screen.
+    const frame = await page
+      .getByTestId('publish-preview')
+      .locator('.publish__frame')
+      .boundingBox();
+    const checks = await page
+      .getByTestId('publish-preview')
+      .locator('.publish__checks')
+      .boundingBox();
+    expect(frame?.width ?? 0).toBeGreaterThan(300);
+    expect(Math.abs((frame?.width ?? 0) - (checks?.width ?? 0))).toBeLessThanOrEqual(1);
+    const sticky = page.getByTestId('publish-sticky-approve');
+    await expect(sticky).toBeVisible();
+    await expect(sticky).toBeEnabled();
+    const stickyBox = await sticky.boundingBox();
+    expect(stickyBox?.y ?? 0).toBeLessThan(PHONE.height);
     await page.screenshot({ path: `${SCREENSHOTS}/publish-ready-phone.png`, fullPage: true });
   });
 });
@@ -265,10 +300,32 @@ test.describe('publish: channel states', () => {
     await expect(page.getByTestId('publish-not-connected')).toContainText(
       'No YouTube channel is connected',
     );
+    // No channel, no playlists: a plain sentence, no chip and no
+    // "+ New playlist" (creating one is not in the publish contract).
+    await expect(page.getByTestId('publish-playlists-empty')).toHaveText(
+      'No playlists on this channel yet.',
+    );
+    await expect(page.getByTestId('publish-playlist-pl1')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '+ New playlist' })).toHaveCount(0);
     const download = page.getByRole('link', { name: 'Download MP4 + SRT' });
     await expect(download).toHaveAttribute('href', '/api/revisions/r3/export');
     await expect(page.getByTestId('publish-approve')).toHaveCount(0);
+    // The approval card agrees with the field column: no channel means
+    // "No channel connected", never a placeholder like "your channel"
+    // (ui-walk item 9).
+    await expect(page.getByTestId('publish-approval-channel')).toHaveText('No channel connected');
+    await expect(page.getByTestId('publish-approval-target')).not.toContainText('your channel');
     await page.screenshot({ path: `${SCREENSHOTS}/publish-not-connected.png`, fullPage: true });
+  });
+
+  test('phone: not connected keeps the download action on screen', async ({ page }) => {
+    // ui-walk item 13: above the fold on a screen titled "Publish" there
+    // was no primary action at all; the sticky bar carries the download.
+    await openPublish(page, PHONE, { publishState: 'not-connected' });
+    const sticky = page.getByTestId('publish-sticky-download');
+    await expect(sticky).toBeVisible();
+    await expect(sticky).toHaveAttribute('href', '/api/revisions/r3/export');
+    await expect(page.getByTestId('publish-approval-channel')).toHaveText('No channel connected');
   });
 
   test('earlier uploads warn before a second video', async ({ page }) => {

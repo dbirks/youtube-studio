@@ -2,10 +2,11 @@
  * Real-server e2e (task: "make the finished screens right on real server
  * data"). No route mocking anywhere in this file.
  *
- * Starts the real stack once: database studio_e2e_real on
- * 127.0.0.1:55440 (created if missing, migrated with alembic, seeded with
- * tests.core.seed), `uv run studio serve` on a free port, and a vite dev
- * server proxying /api to it. Then walks Home, Review, Compare, Versions
+ * Starts the real stack once: database studio_e2e_real_<run> on
+ * 127.0.0.1:55440 (a per-run database — created and migrated in the global
+ * setup, re-checked here, seeded with tests.core.seed), `uv run studio serve`
+ * on a free port, and a vite dev server proxying /api to it. Then walks
+ * Home, Review, Compare, Versions
  * and Library at 1440x900 and 390x844 checking no console errors, no
  * failed requests and no horizontal scroll; plays the video; answers a
  * question card; opens a script hit at its time; restores a revision and
@@ -24,6 +25,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
 import { runContractCheck } from './contractCheck';
+import { runDbName, runDbUrlSqlAlchemy } from './real-db';
 
 /* No @types/node in this tsconfig: the ambient declarations in
  * e2e/capture-node.d.ts and e2e/fixtures/node-globals.d.ts describe the
@@ -31,7 +33,8 @@ import { runContractCheck } from './contractCheck';
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const FRONTEND_DIR = resolve(HERE, '..');
 const BACKEND_DIR = resolve(FRONTEND_DIR, '..', 'backend');
-const DATABASE_URL = 'postgresql+psycopg://studio:studio@127.0.0.1:55440/studio_e2e_real';
+const DB_NAME = runDbName('studio_e2e_real');
+const DATABASE_URL = runDbUrlSqlAlchemy('studio_e2e_real');
 const MEDIA_DIR = resolve(FRONTEND_DIR, 'out', 'real-media');
 const SCREENSHOT_DIR = resolve(FRONTEND_DIR, 'out', 'screens', 'real');
 const DESKTOP = { width: 1440, height: 900 };
@@ -82,7 +85,7 @@ function prepareDatabase(): void {
     'import psycopg',
     'try:',
     "    conn = psycopg.connect('postgresql://studio:studio@127.0.0.1:55440/postgres', autocommit=True)",
-    "    conn.execute('CREATE DATABASE studio_e2e_real')",
+    `    conn.execute('CREATE DATABASE ${DB_NAME}')`,
     'except psycopg.errors.DuplicateDatabase:',
     '    pass',
   ].join('\n');

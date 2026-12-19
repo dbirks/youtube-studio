@@ -293,3 +293,35 @@ Decisions made while building without David present, and what was observed. Newe
 - 2026-12-19 08:20: both retried round-2 videos failed again on 180 s render timeouts while the shared host swapped
   (another project's workers also run here). Holding further retries until render-wait (wait while a render makes
   progress) lands and the load drops.
+- 2026-12-19 12:40: an independent primary-source fact check of the six ready videos (work/fact-check2, outside the repo)
+  found wrong facts the app's claims check had marked "sourced": numbers attached to the wrong model (Qwen3.8-Flash-Next
+  vs Qwen4 vs the N-gram PLE paper), parameters vs rows, "one address, one read" vs multi-head hashed rows, Engram's
+  context-dependent gate called a fixed knob. Briefed claim-scope (claims carry subject and unit; the support check
+  compares them). Until it lands, round-1 and round-2 videos carry these errors; none is approved for publishing.
+- 2026-12-19 12:45: independent review of the frontend changes (work/review-front) found no blocking bug. Fixed: the
+  Compare "expand mental model" button was a ~20 px tap target on phones (now 44 px). The frontend gate now fails if
+  e2e leaves databases behind (the review could not confirm teardown sees the run suffix). Left as small follow-ups:
+  Library search can highlight the first occurrence of a repeated word instead of the hit; the teleprompter does not
+  re-centre on resize; the mental-model line stops early at "e.g."; Capture can show "Saved through 0:00" for one tick.
+- 2026-12-19 13:00: owner-style click-through of the deployed app at desktop and phone (work/ui-walk, 41 screenshots).
+  The deployed build predates four uncommitted screen fixes, so some items may already be fixed. Briefed: discard really
+  discards (late chunk 409 left the screen stuck and a stale "Send it" banner); plain text for raw 429 / word-check
+  details on Home and Publish; the Publish channel row contradicting "No channel connected"; the Home "WORKING NOW · 0"
+  count; phone navigation dead ends in Library and Settings; unknown project id shown as a network error; Versions
+  thumbnails and note text. To re-check after the next deploy: Review fits 1440x900, the SCRIPT row fragments,
+  Compare clipping, teleprompter clipping, Library excerpts, the flat capture waveform.
+- 2026-12-19 13:05: David asked to make the repo public so GitHub Actions runs (private-repo minutes had run out; every
+  job failed with 0 steps). Before the switch: gitleaks over all 122 commits found no leaks; history has no Collective
+  host, tailnet names, email or recordings (only test IPs for the network check and the username in two scratch paths).
+  The repo is now public and CI jobs start again.
+- 2026-12-19 13:15: "Discard for good" on Capture now also deletes the recording's raw audio (the existing purge call)
+  after the server accepts the discard, and late chunk uploads get 410 instead of breaking the screen. Needs David:
+  confirm that a discarded recording should be gone for good (until now its audio stayed on disk).
+- 2026-12-19 15:10: the two round-2 videos that had failed on render timeouts are ready after render-wait (deploy
+  0c44809). Frame review: "Key From Recent Tokens" is coherent (one near-empty frame at 0:03, a still ending). "One
+  Citation, One Origin" shows invented row counts on screen (18,165,452 / 144,201 / 10,000,000 while the narration says
+  about 384 million), a fragment label "scalar recovers", the non-sentence "Double the table what slows down?", dim
+  unreadable tokens at 0:44, and the word check heard "EN gram" as "n-gram" once. Briefed screen-numbers (on-screen
+  numbers must match the script or claims, fragments flagged, language errors block ready) and engram-context (measure
+  the spoken form in real sentences). All four round-2 videos still need a revision before they meet the bar; none is
+  approved for publishing.

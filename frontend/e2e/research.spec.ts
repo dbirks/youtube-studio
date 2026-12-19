@@ -337,6 +337,17 @@ async function mockResearchApi(
       body: JSON.stringify({ messages: [], has_more: false }),
     }),
   );
+  /* The shell opens one EventSource against /api/events?after=seq; answer
+     it with a valid but immediately finished stream (the same the shared
+     fixture serves) so the page never reaches the preview proxy's :8000
+     backend (research-human.spec.ts does the same). */
+  await page.route('**/api/events**', (route) =>
+    route.fulfill({
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' },
+      body: ': ok\n\n',
+    }),
+  );
   await page.route(`**/api/projects/${PROJECT_ID}/research`, async (route) => {
     if (researchState === 'down') {
       await route.fulfill({

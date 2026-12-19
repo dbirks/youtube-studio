@@ -6,6 +6,80 @@
 /** The check codes that speak about captions (the contract's codes). */
 export const CAPTION_CHECK_CODES = ['captions', 'caption_text', 'caption_timing'];
 
+/**
+ * One plain sentence for the spoken-words check's raw token diff (the
+ * backend stores "omitted: expected 'grams,' (201), heard '-' (None);
+ * substituted: …; heard: '…'" with token indices). The card shows the plain
+ * line — "2 small differences: 'grams,' and '-' were not heard" — and the
+ * raw text stays behind Details (ui-compare-publish2 item 3). A detail
+ * that is not a token diff is returned unchanged.
+ */
+const WORD_DIFF_SEGMENT =
+  /(omitted|added|substituted): expected ((?:'(?:[^'\\]|\\.)*')|(?:"(?:[^"\\]|\\.)*")) \((?:\d+|None)\), heard ((?:'(?:[^'\\]|\\.)*')|(?:"(?:[^"\\]|\\.)*")) \((?:\d+|None)\)/g;
+
+/** Strip the Python repr quotes and unescape \' and \\ inside a token. */
+function unquoteToken(token: string): string {
+  return token.slice(1, -1).replace(/\\(.)/g, '$1');
+}
+
+/** "a, b and c" from up to a few quoted words; one word stays plain. */
+function quoteList(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? '';
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+export function plainWordsSummary(detail: string, status: 'pass' | 'warn' | 'fail'): string {
+  const omitted: string[] = [];
+  const added: string[] = [];
+  const substituted: [string, string][] = [];
+  for (const match of detail.matchAll(WORD_DIFF_SEGMENT)) {
+    const kind = match[1] ?? '';
+    const expected = unquoteToken(match[2] ?? '');
+    const heard = unquoteToken(match[3] ?? '');
+    if (kind === 'omitted' && expected !== '') omitted.push(expected);
+    else if (kind === 'added' && heard !== '') added.push(heard);
+    else if (kind === 'substituted' && expected !== '') substituted.push([expected, heard]);
+  }
+  const total = omitted.length + added.length + substituted.length;
+  if (total === 0) return detail;
+  const size = status === 'fail' ? ' ' : ' small ';
+  const count = `${String(total)}${size}difference${total === 1 ? '' : 's'}`;
+  // Only omissions read best as one grouped phrase: "'grams,' and 'the'
+  // were not heard"; at most three words stay on the line.
+  if (added.length === 0 && substituted.length === 0) {
+    const shown = omitted.slice(0, 3);
+    const rest = omitted.length - shown.length;
+    if (rest > 0) {
+      const words = shown.map((word) => `'${word}'`).join(', ');
+      return `${count}: ${words} and ${String(rest)} more were not heard`;
+    }
+    return `${count}: ${quoteList(omitted.map((word) => `'${word}'`))} ${total === 1 ? 'was' : 'were'} not heard`;
+  }
+  const phrases = [
+    ...omitted.map((word) => `'${word}' was not heard`),
+    ...added.map((word) => `'${word}' was heard but is not in the script`),
+    ...substituted.map(([expected, heard]) => `'${expected}' was heard as '${heard}'`),
+  ];
+  const shown = phrases.slice(0, 3);
+  const rest = phrases.length - shown.length;
+  return `${count}: ${shown.join('; ')}${rest > 0 ? `; and ${String(rest)} more` : ''}`;
+}
+
+/**
+ * The Claims check detail in the design's shape ("2 sourced · 1 assumed");
+ * the backend's "7 sourced, 0 assumed, 0 disputed, 0 measured" keeps only
+ * the categories that carry anything. An unparseable detail stays as it is.
+ */
+export function claimsSummary(detail: string): string {
+  const parts = detail
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+  if (parts.length < 2) return detail;
+  const kept = parts.filter((part) => !/^0\s+\S/.test(part));
+  return kept.length > 0 ? kept.join(' · ') : detail;
+}
+
 const LANGUAGE_NAMES: Record<string, string> = {
   en: 'English',
   es: 'Spanish',

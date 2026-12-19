@@ -388,7 +388,7 @@ def _load_claims(conn: Connection, project_id: uuid.UUID) -> dict[str, dict]:
         conn.execute(
             text(
                 """
-                SELECT c.id, c.text, c.status, c.quote, c.locator,
+                SELECT c.id, c.text, c.status, c.quote, c.locator, c.subject, c.unit,
                        s.title AS source_title, s.url AS source_url
                 FROM claim c
                 LEFT JOIN source s ON s.id = c.source_id
@@ -409,6 +409,8 @@ def _load_claims(conn: Connection, project_id: uuid.UUID) -> dict[str, dict]:
             "status": str(row["status"]),
             "quote": row["quote"],
             "locator": row["locator"],
+            "subject": row["subject"] or "",
+            "unit": row["unit"] or "",
             "source_title": row["source_title"],
             "source_url": row["source_url"],
         }
@@ -448,7 +450,10 @@ def load_production_input(
             ids = [uuid.UUID(str(cid)) for cid in rev["claim_ids"]]
             rows = (
                 conn.execute(
-                    text("SELECT id, text, status, quote FROM claim WHERE id = ANY(:ids)"),
+                    text(
+                        "SELECT id, text, status, quote, subject, unit "
+                        "FROM claim WHERE id = ANY(:ids)"
+                    ),
                     {"ids": ids},
                 )
                 .mappings()
@@ -460,6 +465,8 @@ def load_production_input(
                     "text": str(row["text"]),
                     "status": str(row["status"]),
                     "quote": row["quote"],
+                    "subject": row["subject"] or "",
+                    "unit": row["unit"] or "",
                 }
     position = int(cand["position"] or 0)
     treatment: dict[str, Any]

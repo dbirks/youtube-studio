@@ -76,6 +76,10 @@ def start_fake_renderer(
     stall: bool = False,
     stall_after_ms: int = 1000,
     hold_activity: bool = False,
+    heartbeat_stall: bool = False,
+    heartbeat_steady: bool = False,
+    heartbeat_ms: int = 50,
+    heartbeat_rounds: int = 8,
 ) -> subprocess.Popen:
     cmd = [
         "uv",
@@ -101,6 +105,17 @@ def start_fake_renderer(
         cmd += ["--stall", "--stall-after-ms", str(stall_after_ms)]
     if hold_activity:
         cmd += ["--hold-activity"]
+    if heartbeat_stall:
+        cmd += ["--heartbeat-stall"]
+    if heartbeat_steady:
+        cmd += ["--heartbeat-steady"]
+    if heartbeat_stall or heartbeat_steady:
+        cmd += [
+            "--heartbeat-ms",
+            str(heartbeat_ms),
+            "--heartbeat-rounds",
+            str(heartbeat_rounds),
+        ]
     return subprocess.Popen(
         cmd, cwd=BACKEND, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
     )
@@ -622,3 +637,64 @@ async def test_restart_mid_wait_adopts_the_same_job(tmp_path):
     assert log.read_text().split() == [outcome.job_id]
     in_dirs = [p for p in (spool / "in").iterdir() if not p.name.startswith(".")]
     assert len(in_dirs) == 1
+
+
+async def test_stopped_heartbeat_fails_while_the_work_dir_remains(tmp_path):
+    """A dead renderer is reported by heartbeat age, not the 45-minute cap."""
+    inputs = write_inputs(tmp_path)
+    spool = tmp_path / "spool"
+    renderer = start_fake_renderer(spool, heartbeat_stall=True)
+    started = time.monotonic()
+    try:
+        with pytest.raises(RenderTooSlowError) as excinfo:
+            await render(
+                inputs["job"],
+                "final",
+                scene_code=SCENE_CODE,
+                narration_path=inputs["narration_path"],
+                spool=spool,
+                deadline_s=30.0,
+                quiet_s=30.0,
+                hard_cap_s=30.0,
+                heartbeat_s=0.4,
+                poll_interval_s=0.05,
+            )
+    finally:
+        renderer.terminate()
+        renderer.wait(timeout=10)
+    elapsed = time.monotonic() - started
+    assert elapsed < 5.0
+    assert "heartbeat older than" in str(excinfo.value)
+    assert "can be adopted by calling render() again" in str(excinfo.value)
+    assert any((spool / ".work").iterdir()), "the fake left its stale workspace behind"
+
+
+async def test_steady_heartbeat_keeps_a_slow_render_waiting(tmp_path):
+    """Frequent fresh heartbeats outlast both short test budgets."""
+    inputs = write_inputs(tmp_path)
+    spool = tmp_path / "spool"
+    renderer = start_fake_renderer(
+        spool,
+        heartbeat_steady=True,
+        heartbeat_ms=50,
+        heartbeat_rounds=8,
+    )
+    # Let the fake interpreter start before the short pickup/quiet budgets begin.
+    await asyncio.sleep(0.4)
+    try:
+        outcome = await render(
+            inputs["job"],
+            "final",
+            scene_code=SCENE_CODE,
+            narration_path=inputs["narration_path"],
+            spool=spool,
+            deadline_s=5.0,
+            quiet_s=0.2,
+            hard_cap_s=30.0,
+            heartbeat_s=0.25,
+            poll_interval_s=0.05,
+        )
+    finally:
+        renderer.terminate()
+        renderer.wait(timeout=10)
+    assert outcome.state == "done"

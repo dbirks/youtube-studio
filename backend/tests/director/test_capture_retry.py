@@ -140,10 +140,14 @@ async def test_retry_of_failed_review_note_produces_remarks(
             ]
         assert wfids == [f"retry-{cap_id}-{outbox_id.hex[:12]}"]
 
-        # The row was dispatched and the failure marker is gone.
-        assert (
-            _scalar(eng, "SELECT state FROM job_outbox WHERE id = :id", id=outbox_id)
-            == "dispatched"
+        # The row was claimed for the retry and the failure marker is gone.
+        # 'dispatched' is the claim; 'done' is the workflow's last step, which
+        # can land before this poll on a slow runner (seen on the 2-core CI:
+        # the job is done before the outbox row is marked done, so both are
+        # legitimate end states of a successful retry).
+        assert _scalar(eng, "SELECT state FROM job_outbox WHERE id = :id", id=outbox_id) in (
+            "dispatched",
+            "done",
         )
         assert (
             _scalar(

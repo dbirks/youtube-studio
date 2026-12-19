@@ -24,8 +24,10 @@ import {
   Banner as WarnBanner,
 } from '../../ui';
 import { activityFor } from './activity';
+import { plainTechnicalFailure } from './failureText';
 import { formatClock, formatElapsed, formatSpoken } from './format';
 import { useNowTick } from './screenHooks';
+import { useMicStatus } from './useMicStatus';
 
 export interface HomeAsideProps {
   messages: Message[];
@@ -213,10 +215,14 @@ const FAILED_TASK_MAX_CHARS = 90;
 /**
  * A failed research question: one plain muted line (the first sentence of
  * the server error, capped), the full text behind "Show details" — the same
- * pattern as RevisionFailure — and the Retry that re-queues the task.
+ * pattern as RevisionFailure — and the Retry that re-queues the task. A raw
+ * technical dump (a 429 body, an exception line) gets the backend's own
+ * plain sentence first, with the dump behind "Show details" (ui-walk item 2).
  */
 function FailedTaskRow({ task }: { task: Task }) {
   const retry = useTaskRetry();
+  const raw = (task.error ?? '').trim();
+  const technical = plainTechnicalFailure(raw);
   return (
     <div className="working__row" data-testid="working-row">
       <div className="working__row-head">
@@ -230,8 +236,16 @@ function FailedTaskRow({ task }: { task: Task }) {
           Retry
         </button>
       </div>
-      {(task.error ?? '').trim() === '' ? (
+      {raw === '' ? (
         <span className="working__detail">The task failed.</span>
+      ) : technical !== null ? (
+        <span className="working__detail" data-testid="working-failure-technical">
+          <span className="revision-failure__summary">{technical}</span>
+          <details className="revision-failure__details">
+            <summary>Show details</summary>
+            <span className="revision-failure__full">{raw}</span>
+          </details>
+        </span>
       ) : (
         <RevisionFailure
           error={task.error}
@@ -253,9 +267,22 @@ export function HomeAside({
 }: HomeAsideProps) {
   const navigate = useNavigate();
   const now = useNowTick();
+  const micStatus = useMicStatus();
   const endpointBanner = banners.find((banner) => banner.code === 'model_endpoint_down');
   const items = activityFor(activity, tasks);
   const failed = tasks.filter((task) => task.state === 'failed');
+  /* The header count must match the rows listed below it (ui-walk item 11:
+     "WORKING NOW · 0" once sat above four failed rows). Running work keeps
+     the WORKING NOW count; failed rows are "need you" work, never counted
+     as running, and always say how many there are. */
+  const workingLabel =
+    items.length === 0
+      ? failed.length === 0
+        ? 'WORKING NOW · 0'
+        : `NOTHING RUNNING · ${String(failed.length)} NEED YOU`
+      : failed.length === 0
+        ? `WORKING NOW · ${String(items.length)}`
+        : `WORKING NOW · ${String(items.length)} · ${String(failed.length)} NEED YOU`;
 
   return (
     <div className="home-aside" data-testid="home-aside">
@@ -265,6 +292,11 @@ export function HomeAside({
           <div className="home-aside__mic-copy">
             <span className="home-aside__mic-title">New note</span>
             <span className="muted">Talk as long as you like. N to start.</span>
+            {micStatus === 'ok' ? (
+              <span className="home-aside__mic-ok" data-testid="home-mic-ok">
+                mic OK
+              </span>
+            ) : null}
           </div>
         </div>
       )}
@@ -298,7 +330,7 @@ export function HomeAside({
       </div>
 
       <div className="home-aside__label-row">
-        <SectionLabel>WORKING NOW · {items.length}</SectionLabel>
+        <SectionLabel>{workingLabel}</SectionLabel>
         <button
           type="button"
           className="home-aside__link"

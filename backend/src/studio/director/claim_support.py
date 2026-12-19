@@ -5,11 +5,13 @@ shows the claim. This module runs BEFORE the explanation and the treatments
 are written: every sourced claim gets one small support call (statement,
 the cited source's url/title/model, and the passage around its quote),
 which reports the parts the passage does not show and the statement reduced
-to what it does show. Missing parts are hunted once in the stored sources
-with ranked excerpts; a claim may then carry several quotes (evidence), one
-for each side of a comparison. What is still not shown reduces the claim to
-its proven part, or demotes it to assumed with a reason. Claims are never
-dropped silently; every change is logged.
+to what it does show. It is also asked about scope: does the statement's
+subject, unit and scope match what the cited source covers? A mismatch makes
+the claim disputed, never sourced, with the reason. Missing parts are hunted
+once in the stored sources with ranked excerpts; a claim may then carry
+several quotes (evidence), one for each side of a comparison. What is still
+not shown reduces the claim to its proven part, or demotes it to assumed
+with a reason. Claims are never dropped silently; every change is logged.
 """
 
 from __future__ import annotations
@@ -59,11 +61,21 @@ SUPPORT_SYSTEM_PROMPT = (
     "A statement that compares two subjects ('X does it this way, while Y does "
     "it that way', 'unlike', 'not') is shown only where the passage covers "
     "each side; a side the passage does not cover is missing.\n"
+    "Check the scope too: the statement records the exact subject it is about "
+    "(a model, version, paper or document, or 'unscoped' when none is "
+    "recorded) and the unit of its numbers. Does the statement attach every "
+    "fact to the subject the passage actually covers, in the unit the passage "
+    "actually uses? A passage about one specific release proves nothing about "
+    "the whole family the statement might name instead; rows are not "
+    "parameters, and a one-based layer number is not a zero-based one.\n"
     "missing: the parts that the passage does not show, each in a few words, "
     "naming the subject the part is about (empty if none).\n"
     "proven: the statement reduced to what the passage shows, in plain words, "
     "each subject kept with only what is shown for it; empty if nothing is "
-    "left."
+    "left.\n"
+    "scope_mismatch: a short reason when the statement's subject, unit or "
+    "scope does not match what the cited source covers (empty when they "
+    "match)."
 )
 
 EVIDENCE_SYSTEM_PROMPT = (
@@ -86,6 +98,10 @@ class SupportOut(BaseModel):
 
     missing: list[str] = Field(default_factory=list)
     proven: str = ""
+    #: Reason the statement's subject, unit or scope does not match what the
+    #: cited source covers; empty when they match. A non-empty value makes
+    #: the claim disputed, never sourced.
+    scope_mismatch: str = ""
 
 
 class EvidenceOut(BaseModel):
@@ -216,8 +232,11 @@ async def _ask_support(
     *,
     usages: list[dict[str, Any]],
     failure_ctx: dict[str, Any] | None,
-) -> tuple[list[str], str]:
-    """What the cited passages together do not show, and the statement reduced to what they show."""
+    subject: str = "",
+    unit: str = "",
+) -> tuple[list[str], str, str]:
+    """What the cited passages do not show, the statement reduced to what they
+    show, and the reason its subject/unit/scope does not match the source."""
     blocks: list[str] = []
     for item in evidence:
         url = str(item.get("source_url") or "")
@@ -234,7 +253,11 @@ async def _ask_support(
         agent_name="claim_support",
         role_hint="claim_support",
         system_prompt=SUPPORT_SYSTEM_PROMPT,
-        user_prompt=f"Statement:\n{statement}\n\n" + "\n\n".join(blocks),
+        user_prompt=(
+            f"Statement:\n{statement}\n"
+            f"Recorded subject: {subject or '(unscoped - the statement names no exact subject)'}\n"
+            f"Recorded unit: {unit or '(none recorded)'}\n\n" + "\n\n".join(blocks)
+        ),
         schema=SupportOut,
         effort="none",
         temperature=0.2,
@@ -243,7 +266,11 @@ async def _ask_support(
         failure_ctx=failure_ctx,
     )
     usages.append(usage)
-    return [m.strip() for m in out.missing if m.strip()][:4], out.proven.strip()
+    return (
+        [m.strip() for m in out.missing if m.strip()][:4],
+        out.proven.strip(),
+        out.scope_mismatch.strip(),
+    )
 
 
 async def _check_one_claim(
@@ -261,6 +288,8 @@ async def _check_one_claim(
     text_ = str(fact.get("text") or "")
     quote = str(fact.get("quote") or "")
     src_url = str(fact.get("source_url") or "")
+    subject = str(fact.get("subject") or "")
+    unit = str(fact.get("unit") or "")
     src = _find_source(sources, src_url)
     evidence: list[dict[str, Any]] = [
         {
@@ -283,11 +312,35 @@ async def _check_one_claim(
         log["seconds"] = round(time.monotonic() - t0, 1)
         return dict(fact), log
 
-    missing, proven = await _ask_support(
-        text_, evidence, sources, usages=usages, failure_ctx=failure_ctx
+    def disputed(reason: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The claim attaches a fact to the wrong subject, unit or scope: it
+        is disputed (never sourced) with the reason, and the repair fixes it.
+        The quote stays: it is real, the claim text is what misuses it."""
+        corrected = dict(fact)
+        corrected["status"] = "disputed"
+        corrected["support_reason"] = reason
+        corrected["evidence"] = evidence
+        log["after_text"] = text_
+        log["after_status"] = "disputed"
+        log["outcome"] = "disputed"
+        log["reason"] = reason
+        log["seconds"] = round(time.monotonic() - t0, 1)
+        return corrected, log
+
+    missing, proven, scope_mismatch = await _ask_support(
+        text_,
+        evidence,
+        sources,
+        usages=usages,
+        failure_ctx=failure_ctx,
+        subject=subject,
+        unit=unit,
     )
     log["missing"] = missing
     log["proven"] = proven
+    if scope_mismatch:
+        log["scope_mismatch"] = scope_mismatch
+        return disputed(scope_mismatch)
 
     if not missing:
         log["after_text"] = text_
@@ -309,11 +362,20 @@ async def _check_one_claim(
     # shows may stay in the claim even when another part was not found.
     evidence = _dedupe_evidence(evidence + found_quotes)
     if found_quotes:
-        missing, proven = await _ask_support(
-            text_, evidence, sources, usages=usages, failure_ctx=failure_ctx
+        missing, proven, scope_mismatch = await _ask_support(
+            text_,
+            evidence,
+            sources,
+            usages=usages,
+            failure_ctx=failure_ctx,
+            subject=subject,
+            unit=unit,
         )
         log["missing_after_hunt"] = missing
         log["proven"] = proven
+        if scope_mismatch:
+            log["scope_mismatch"] = scope_mismatch
+            return disputed(scope_mismatch)
         if not missing:
             corrected = dict(fact)
             corrected["evidence"] = evidence
@@ -414,9 +476,12 @@ _CLAIM_ID_RE = re.compile(r"C(\d+)")
 def apply_support_corrections(corrections: list[dict[str, Any]], proposals: list[Any]) -> None:
     """Apply ledger corrections (ids like 'C3') onto ClaimProposal objects.
 
-    The corrected text, the evidence list, and a demotion to assumed (which
-    clears the quote so stored verification agrees) land on the proposals, so
-    the stored claims and pages keep working with their present fields.
+    The corrected text, the evidence list, a demotion to assumed (which
+    clears the quote so stored verification agrees), and a scope dispute
+    (subject/unit/scope not matching the cited source, which lands as
+    ``scope_dispute`` so stored verification marks the claim disputed) land
+    on the proposals, so the stored claims and pages keep working with their
+    present fields.
     """
     from studio.director.schemas import ClaimProposal
 
@@ -440,6 +505,12 @@ def apply_support_corrections(corrections: list[dict[str, Any]], proposals: list
         if fact.get("status") == "assumed" and fact.get("support_reason"):
             prop.quote = None
             prop.source_url = None
+            prop.support_note = str(fact["support_reason"])
+        elif fact.get("status") == "disputed" and fact.get("support_reason"):
+            # A scope dispute keeps the quote and the source (both are real):
+            # the claim text is what attaches the fact to the wrong subject,
+            # unit or scope. Stored verification marks the claim disputed.
+            prop.scope_dispute = str(fact["support_reason"])
             prop.support_note = str(fact["support_reason"])
 
 

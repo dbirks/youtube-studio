@@ -85,7 +85,81 @@ export function breadcrumbsFor(pathname: string): Crumb[] {
 function crumbLabel(crumb: Crumb, data: ShellData): string {
   if (crumb.projectId === undefined) return crumb.label;
   const project = data.activeProjects.find((item) => item.id === crumb.projectId);
-  return project?.name ?? crumb.label;
+  // Never print the raw id (an unknown project id must not leak into the
+  // breadcrumb); fall back to the generic word.
+  return project?.name ?? 'Project';
+}
+
+/**
+ * Phone menu: the side menu is hidden below 700px, so this is the only
+ * way back to Home, Library, Settings and the current project. Every
+ * target is at least 44px tall. Closes on navigation and on Escape.
+ */
+function PhoneMenu({ data, pathname }: { data: ShellData; pathname: string }) {
+  const [open, setOpen] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: close on navigation; setOpen is stable
+  useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
+  const projectMatch = /^\/projects\/([^/]+)/.exec(pathname);
+  const currentProject = projectMatch
+    ? data.activeProjects.find((item) => item.id === projectMatch[1])
+    : undefined;
+  const items: { to: string; label: string }[] = [
+    { to: '/', label: 'Home' },
+    { to: '/library', label: 'Library' },
+    { to: '/settings', label: 'Settings' },
+  ];
+  if (projectMatch) {
+    items.push({
+      to: `/projects/${projectMatch[1]}/${currentProject?.hasVideo ? 'review' : 'research'}`,
+      label: currentProject?.name ?? 'Current project',
+    });
+  }
+  return (
+    <div className="phone-menu">
+      <button
+        type="button"
+        className="phone-menu__button"
+        aria-label="Menu"
+        aria-expanded={open}
+        aria-controls="phone-menu-panel"
+        data-testid="phone-menu-button"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="phone-menu__bars" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </span>
+      </button>
+      {open ? (
+        <nav
+          id="phone-menu-panel"
+          className="phone-menu__panel"
+          aria-label="Phone menu"
+          data-testid="phone-menu-panel"
+        >
+          {items.map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              className="phone-menu__link"
+              onClick={() => setOpen(false)}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+      ) : null}
+    </div>
+  );
 }
 
 export interface HeaderProps {
@@ -125,6 +199,7 @@ export function Header({ data, crumbs, onShowShortcuts }: HeaderProps) {
             {running} running
           </span>
         ) : null}
+        <PhoneMenu data={data} pathname={pathname} />
       </header>
     );
   }
@@ -134,12 +209,14 @@ export function Header({ data, crumbs, onShowShortcuts }: HeaderProps) {
   if (isPhone) {
     const current = crumbs[crumbs.length - 1];
     const previous = crumbs.length > 1 ? crumbs[crumbs.length - 2] : undefined;
+    // Top-level pages (Library, Settings, …) have no parent crumb: back
+    // goes Home, so the phone never dead-ends.
     const parentTo =
       previous === undefined
-        ? null
+        ? '/'
         : previous.projectId !== undefined
           ? `/projects/${previous.projectId}/review`
-          : (previous.to ?? null);
+          : (previous.to ?? '/');
     return (
       <header className="shell-header shell-header--phone" data-testid="shell-header">
         {parentTo !== null ? (
@@ -162,6 +239,7 @@ export function Header({ data, crumbs, onShowShortcuts }: HeaderProps) {
             {running} running
           </Link>
         ) : null}
+        <PhoneMenu data={data} pathname={pathname} />
       </header>
     );
   }

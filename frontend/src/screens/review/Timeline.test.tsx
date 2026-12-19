@@ -213,4 +213,27 @@ describe('the script track', () => {
     expect(screen.getByText("Engram's lookup reads 24 rows.")).toBeTruthy();
     expect(screen.queryByText("En-gram's lookup reads twenty-four rows.")).toBeNull();
   });
+
+  it('hides the label of a cue narrower than ~4 characters, keeping its box and tooltip', () => {
+    /* ui-review-fit2 item 2: short adjacent cues used to collapse into
+       colliding stray fragments ("I", "!", "E"). The box stays (geometry and
+       hover), the text goes; wide cues keep theirs. With the default 680 px
+       track the 40 ms cue is ~3 px wide. */
+    const shortLine = {
+      id: 'l4',
+      written: 'I',
+      spoken: 'I',
+      start_ms: 7960,
+      end_ms: 8000,
+      scene_id: 's2',
+      claim_ids: [],
+    };
+    renderTimeline({ revision: { ...revision, script: [...LINES, shortLine] } });
+    const box = document.querySelector('[data-testid="tl-line"][data-line-id="l4"]');
+    expect(box).toBeTruthy();
+    expect(box?.getAttribute('data-label-hidden')).toBe('true');
+    expect(box?.textContent).toBe('');
+    expect(box?.getAttribute('title')).toBe('I');
+    expect(screen.getByText('The second scene follows.')).toBeTruthy();
+  });
 });

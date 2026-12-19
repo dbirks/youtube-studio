@@ -717,6 +717,39 @@ async def test_discard_idempotent_and_state_rules(client):
     assert second.json()["state"] == "discarded"
 
 
+async def test_late_chunk_after_discard_gets_gone(client, tmp_path):
+    """Walk item #1: an upload in flight when the owner discards.
+
+    The discard itself answers 200; a chunk PUT that lands afterwards gets
+    410 capture_discarded (not 409), so the client can treat it as done.
+    The late chunk is never stored, and an identical duplicate of a chunk
+    stored before the discard is still acknowledged.
+    """
+    data = generate_segment(tmp_path / "seg.webm", seconds=1.0)
+    capture = await create_capture(client)
+    capture_id = capture["id"]
+    first = await put_chunk(client, capture_id, 0, data, duration_ms=1000, speech_ms=1000)
+    assert first.status_code == 200
+
+    discarded = await client.post(f"/api/captures/{capture_id}/discard")
+    assert discarded.status_code == 200
+    assert discarded.json()["state"] == "discarded"
+
+    late = await put_chunk(client, capture_id, 1, data, duration_ms=1000, speech_ms=1000)
+    assert late.status_code == 410, late.text
+    assert late.json()["error"]["code"] == "capture_discarded"
+
+    view = (await client.get(f"/api/captures/{capture_id}")).json()
+    assert view["state"] == "discarded"
+    assert view["next_seq"] == 1
+    assert not (tmp_path / "media" / "captures" / capture_id / "chunks" / "000001.webm").exists()
+
+    # The pre-discard chunk is untouched and still idempotent.
+    duplicate = await put_chunk(client, capture_id, 0, data, duration_ms=1000, speech_ms=1000)
+    assert duplicate.status_code == 200
+    assert duplicate.json()["duplicate"] is True
+
+
 async def test_concurrent_finalize_is_safe(client, app, tmp_path, database_url, monkeypatch):
     segment = generate_segment(tmp_path / "seg.webm", seconds=10.0)
     chunks = split_chunks(segment, 10)

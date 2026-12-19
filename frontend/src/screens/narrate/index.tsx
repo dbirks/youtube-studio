@@ -28,13 +28,13 @@ import {
 import type { NarrationSegment, RevisionSummary } from '../../api/types';
 import { CaptureLiveBanners, CaptureSessionBanners } from '../../capture/states';
 import type { CaptureKind } from '../../capture/types';
+import { ProjectNotFound } from '../../ui';
 import {
   formatClock,
   formatWallClock,
   useCaptureController,
 } from '../capture/useCaptureController';
 import { formatTimecode } from '../home/format';
-import { ProjectNotFound } from '../project-entry/ProjectNotFound';
 import { TakesColumn } from './takes';
 import { lineStatus } from './words';
 import './narrate.css';
@@ -141,6 +141,7 @@ export default function NarrateScreen() {
   const [videoCurrentMs, setVideoCurrentMs] = useState(0);
   const postedServerIds = useRef<Set<string>>(new Set());
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const prompterRef = useRef<HTMLDivElement | null>(null);
 
   /* The screen fills the page: the shell's empty right panel is hidden. */
   useEffect(() => {
@@ -182,6 +183,25 @@ export default function NarrateScreen() {
       : -1;
   const target = recordingIndex >= 0 ? recordingIndex : (targetIndex ?? derivedTarget);
   const targetSegment = lines[target] ?? null;
+
+  /* Keep the current line centred in the teleprompter window (handoff 05): a
+     long script must not pack every line and clip the bottom — the line being
+     recorded sits in the middle with its neighbours above and below. Runs on
+     mount (once the lines load) and whenever the target line changes. */
+  useEffect(() => {
+    const prompter = prompterRef.current;
+    if (prompter === null || lines.length === 0) return;
+    const current = prompter.querySelectorAll<HTMLElement>('[data-testid="narrate-line"]')[target];
+    if (current === undefined) return;
+    const prompterRect = prompter.getBoundingClientRect();
+    const currentRect = current.getBoundingClientRect();
+    const desired =
+      prompter.scrollTop +
+      (currentRect.top - prompterRect.top) -
+      (prompter.clientHeight / 2 - currentRect.height / 2);
+    const maxScroll = prompter.scrollHeight - prompter.clientHeight;
+    prompter.scrollTop = Math.max(0, Math.min(desired, maxScroll));
+  }, [target, lines.length]);
 
   /* A finished recording posts itself as the take for its line. The intent
      lives in sessionStorage, so a reload (or an offline stop whose upload
@@ -387,7 +407,7 @@ export default function NarrateScreen() {
 
         <div className="narrate__prompter-col">
           <span className="section-label">TELEPROMPTER</span>
-          <div className="narrate__prompter" data-testid="narrate-prompter">
+          <div className="narrate__prompter" data-testid="narrate-prompter" ref={prompterRef}>
             {lines.map((line, index) => {
               const isTarget = index === target;
               const spoken = line.chosen_take_id !== null || line.takes.length > 0;

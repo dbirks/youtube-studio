@@ -357,6 +357,7 @@ async def run_scene_edit(
     sentences: list[dict[str, Any]],
     layout_facts: list[str],
     size_facts: list[str],
+    static_facts: list[str] | None = None,
     speech: str,
     models_cfg: RuntimeModels,
 ) -> tuple[str, Usage]:
@@ -375,12 +376,18 @@ async def run_scene_edit(
         + object_table_text(plan)
         + "\n\nSentences the judge named that do not show what they say:\n"
         + ("\n".join(named) or "- none")
-        + "\n\nSpoken words missing from screen:\n"
+        + "\n\nOn-screen words and numbers that are wrong or missing:\n"
         + ("\n".join(word_facts) or "- none")
         + "\n\nEmpty moments found by the code check:\n"
         + ("\n".join(silence_facts) or "- none")
         + "\n\nObject-table problems found by the code check:\n"
         + ("\n".join(during_problems) or "- none")
+        + (
+            "\n\nPicture stretches that never changed while the narration moved on:\n"
+            + "\n".join(static_facts)
+            if static_facts
+            else ""
+        )
         + "\n\nCurrent scene.ts:\n"
         + scene_ts
         + "\n\nMeasured layout facts:\n"

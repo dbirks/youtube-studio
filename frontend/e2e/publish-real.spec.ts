@@ -1,8 +1,9 @@
 /**
  * Publish pages against the REAL server (no route mocking).
  *
- * The real backend (`studio serve`, database studio_publish_ui on
- * 127.0.0.1:55440, seeded with tests.core.seed: a ready revision with a
+ * The real backend (`studio serve`, database studio_publish_ui_<run> on
+ * 127.0.0.1:55440 — a per-run database, see e2e/real-db.ts — seeded with
+ * tests.core.seed: a ready revision with a
  * real 1080x1920 MP4, SRT/VTT captions and a poster) plus the fake YouTube
  * from backend/tests/publish/fake_youtube.py, started by this file as a
  * loopback subprocess. Absolute rule: nothing here contacts a real Google
@@ -29,13 +30,15 @@ import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
+import { runDbName, runDbUrl, runDbUrlSqlAlchemy } from './real-db';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const FRONTEND_DIR = resolve(HERE, '..');
 const BACKEND_DIR = resolve(FRONTEND_DIR, '..', 'backend');
 const FAKE_DIR = resolve(BACKEND_DIR, 'tests', 'publish');
-const DB_NAME = 'studio_publish_ui';
-const DB_URL_SQLALCHEMY = `postgresql+psycopg://studio:studio@127.0.0.1:55440/${DB_NAME}`;
+const DB_NAME = runDbName('studio_publish_ui');
+const DB_URL = runDbUrl('studio_publish_ui');
+const DB_URL_SQLALCHEMY = runDbUrlSqlAlchemy('studio_publish_ui');
 const MEDIA_DIR = resolve(FRONTEND_DIR, 'out', 'publish-media');
 const SCREENSHOT_DIR = resolve(FRONTEND_DIR, 'out', 'screens');
 /** The fake's token shape: fake-<channel>-<scopes>; the channel matches the seed. */
@@ -454,7 +457,7 @@ async function putChannel(token: string | null, data: Record<string, unknown>): 
 function clearRenderClaims(): void {
   const code = [
     'import psycopg',
-    "with psycopg.connect('postgresql://studio:studio@127.0.0.1:55440/studio_publish_ui') as conn:",
+    `with psycopg.connect('${DB_URL}') as conn:`,
     '    conn.execute("DELETE FROM publish_claim")',
     '    conn.commit()',
   ].join('\n');
@@ -1088,7 +1091,7 @@ test('a mid-run failure says Trying again at the server retry time, with no Resu
   // the same way the backend's own retry test simulates it.
   const crash = [
     'import json, sys, psycopg',
-    "with psycopg.connect('postgresql://studio:studio@127.0.0.1:55440/studio_publish_ui') as conn:",
+    `with psycopg.connect('${DB_URL}') as conn:`,
     '    conn.execute(',
     '        """UPDATE publish_operation SET state_doc = CAST(%s AS jsonb), attempts = 1,',
     "           not_before = now() + interval '300 seconds', lease_holder = NULL,",

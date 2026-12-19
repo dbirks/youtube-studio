@@ -8,6 +8,12 @@
 const RENDERER_UNREACHABLE =
   /renderer could not be reached|did not finish within|connection (refused|reset)|network (error|is unreachable)|permission denied|operation not permitted|read-only file system/i;
 
+/** The aligner's own IndexError when a written span names a spoken token
+ * the alignment does not have ("Written span references spoken tokens
+ * missing from the alignment (span 'up?' -> 225:226)"): internal jargon,
+ * never the owner's first line (ui-review-fit2 item 4). */
+const ALIGNMENT_MISMATCH = /written span references spoken tokens|missing from the alignment/i;
+
 /** "<label> failed: <detail>" is the check ring's own wording; the detail
  * after it is the plainer sentence ("the voice was unclear in 2 sentences"). */
 const FAILED_LABEL_PREFIX = /^[^:]{1,80} failed:\s*/;
@@ -39,6 +45,9 @@ export function plainFailureSummary(
   const text = (error ?? '').trim();
   if (text === '') return 'The render failed. Partial results are kept.';
   if (RENDERER_UNREACHABLE.test(text)) return 'The renderer could not be reached.';
+  if (ALIGNMENT_MISMATCH.test(text)) {
+    return "The words didn't line up with the audio; try again.";
+  }
   const body = text.replace(FAILED_LABEL_PREFIX, '');
   const sentence = body === '' ? text : firstSentence(body);
   const trimmed =

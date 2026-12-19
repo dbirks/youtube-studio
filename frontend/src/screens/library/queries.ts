@@ -11,6 +11,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { apiGet } from '../../api/client';
+import { offlineQueryOptions } from '../../api/queries';
 import type { LibraryFilter, LibraryResponse } from './types';
 
 export const queryKeys = {
@@ -22,6 +23,7 @@ export function useLibrary(q: string, filter: LibraryFilter) {
   const previousRef = useRef<{ q: string; filter: LibraryFilter } | null>(null);
 
   const query = useQuery({
+    ...offlineQueryOptions,
     queryKey: queryKeys.library(q, filter),
     queryFn: ({ signal }) => apiGet<LibraryResponse>('/library', { query: { q, filter }, signal }),
     // Keep the previous results while the new query loads: the search box

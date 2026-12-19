@@ -16,6 +16,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,11 +26,12 @@ import { ApiError, isNetworkFailure, isNotFound } from '../../api/client';
 import { useProject, useRevision, useRevisionRetry, useRevisionStop } from '../../api/queries';
 import type { Candidate, Revision, RevisionSummary } from '../../api/types';
 import { CaptureStateBanners, isLiveState } from '../../capture/states';
-import { Button, Card, ProgressBar, SectionLabel } from '../../ui';
+import { Button, Card, ProgressBar, ProjectNotFound, SectionLabel } from '../../ui';
 import { formatClock, useCaptureController } from '../capture/useCaptureController';
-import { ProjectNotFound } from '../project-entry/ProjectNotFound';
 import { MissingVideo } from '../review/MissingVideo';
 import { isStoppableRevision, isStoppedRevision, STOPPED_DETAIL } from '../review/stop';
+import { mentalModelOf } from './mental';
+import { fitPickerLabel } from './pickerLabel';
 import { useCombine } from './queries';
 import { useCompareSync } from './useCompareSync';
 import './compare.css';
@@ -67,29 +69,162 @@ function revLabel(revision: RevisionSummary, all: RevisionSummary[]): string {
   return `rev ${String(revision.number)}${String.fromCharCode(97 + Math.max(0, index))}`;
 }
 
+/* A select whose value is wider than the control is clipped mid-token by the
+   browser (ui-walk item 10: "Why a Lookup Beats a Calculation · r"). The
+   control's own width is measured and the title part gives way to an
+   ellipsis (pickerLabel.ts), so " · rev N" always stays whole; the full
+   label of the selected option rides on the control's title attribute. */
+const PICKER_ARROW_PX = 18;
+
+/** The candidate picker over every ready revision, fitted to its column. */
+function CandidatePicker({
+  side,
+  value,
+  readyRevisions,
+  allSummaries,
+  onChange,
+}: {
+  side: 'a' | 'b';
+  value: string;
+  readyRevisions: ReadyRevision[];
+  allSummaries: RevisionSummary[];
+  onChange: (id: string) => void;
+}) {
+  const selectRef = useRef<HTMLSelectElement>(null);
+  const [availablePx, setAvailablePx] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    const el = selectRef.current;
+    if (el === null) return;
+    const measure = (): void => {
+      const style = window.getComputedStyle(el);
+      const width =
+        el.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight) -
+        PICKER_ARROW_PX;
+      if (width > 0) setAvailablePx(width);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const labels = useMemo(
+    () =>
+      readyRevisions.map((item) => {
+        const rev = revLabel(item.revision, allSummaries);
+        return {
+          id: item.revision.id,
+          full: `${item.candidate.title} · ${rev}`,
+          text: fitPickerLabel(item.candidate.title, rev, availablePx),
+        };
+      }),
+    [readyRevisions, allSummaries, availablePx],
+  );
+  const selectedFull = labels.find((label) => label.id === value)?.full ?? '';
+
+  return (
+    <select
+      ref={selectRef}
+      id={side === 'a' ? 'compare-picker-a' : 'compare-picker-b'}
+      className="compare__picker"
+      data-testid={side === 'a' ? 'compare-picker-a' : 'compare-picker-b'}
+      value={value}
+      title={selectedFull}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      {labels.map((label) => (
+        <option key={label.id} value={label.id}>
+          {label.text}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 function isEndpointDown(error: unknown): boolean {
   return error instanceof ApiError && (isNetworkFailure(error) || error.status >= 500);
 }
 
 /**
- * The candidate's own one-line mental model (handoff 03): the treatment's
- * "Mental model:" paragraph. The revision's mental_object summary is the
- * shared research paragraph — the same text sits under every candidate of
- * one project — so it is only the last resort (ui-screens-fit item 2).
+ * The candidate's own one-line mental model (handoff 03, ui-compare-publish2
+ * item 1): the first sentence of the treatment's "Mental model:" paragraph,
+ * an ellipsis when more follows, the full paragraph on hover and click. The
+ * revision's mental_object summary is the shared research paragraph — the
+ * same text sits under every candidate of one project — so it is only the
+ * last resort (ui-screens-fit item 2).
  */
-function mentalModelLine(entry: ReadyRevision | null, loaded: Revision | null): string {
-  const idea = entry?.candidate.idea ?? '';
-  const marker = 'Mental model:';
-  const markerIndex = idea.indexOf(marker);
-  const afterMarker = markerIndex >= 0 ? idea.slice(markerIndex + marker.length) : idea;
-  const body = firstLine(afterMarker);
-  if (body !== '') return body;
-  return firstLine(loaded?.mental_object.summary ?? '');
+function mentalModelOfEntry(entry: ReadyRevision | null, loaded: Revision | null) {
+  return mentalModelOf(entry?.candidate.idea ?? '', loaded?.mental_object.summary ?? '');
 }
 
-/** The first line of a block of text, trimmed. */
-function firstLine(text: string): string {
-  return (text.split('\n')[0] ?? '').trim();
+/**
+ * The one-line mental model under a video: concise by default (first
+ * sentence, ellipsis when the paragraph continues), the full paragraph on
+ * hover (title) and on click (expand). A short model stays a plain line.
+ */
+function MentalLine({
+  side,
+  entry,
+  loaded,
+}: {
+  side: 'a' | 'b';
+  entry: ReadyRevision | null;
+  loaded: Revision | null;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const mental = mentalModelOfEntry(entry, loaded);
+  const testId = side === 'a' ? 'compare-mental-a' : 'compare-mental-b';
+  if (mental.full === '') {
+    return <p className="compare__mental" data-testid={testId} />;
+  }
+  if (!mental.expandable) {
+    return (
+      <p className="compare__mental" data-testid={testId}>
+        {mental.line}
+      </p>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="compare__mental compare__mental--expandable"
+      data-testid={testId}
+      aria-expanded={expanded}
+      title={expanded ? undefined : mental.full}
+      onClick={() => setExpanded((previous) => !previous)}
+    >
+      {expanded ? mental.full : mental.line}
+    </button>
+  );
+}
+
+/**
+ * Name the videos in the director's note (same rule as Home's ready card):
+ * older picks stored the revision id the pick-first model was told to name;
+ * the card reads the video's title instead. Matches the full uuid and its
+ * 8-character prefix against the project's revisions, longest first. Only
+ * prefixes of at least 8 characters are swapped: a shorter fragment would
+ * match inside ordinary words ("first", "word").
+ */
+function namedSuggestion(suggestion: string, candidates: Candidate[]): string {
+  const pairs: [string, string][] = [];
+  for (const candidate of candidates) {
+    for (const revision of candidate.revisions) {
+      pairs.push([revision.id, candidate.title]);
+      const short = revision.id.split('-')[0];
+      if (short !== undefined && short.length >= 8) pairs.push([short, candidate.title]);
+    }
+  }
+  pairs.sort((a, b) => b[0].length - a[0].length);
+  let text = suggestion;
+  for (const [token, title] of pairs) {
+    text = text.split(token).join(title);
+  }
+  return text;
 }
 
 /**
@@ -389,6 +524,16 @@ export default function CompareScreen() {
     return `Scene ${String(shown.length)} of ${String(revision.scenes.length)} · ${current.title}`;
   };
 
+  /* The director's comparison note: the pick-first sentence the API carries
+     on the project (Home's ready card shows the same one). With no note yet,
+     say so plainly instead of hiding the card (ui-compare-publish2). */
+  const candidates = projectQuery.data?.candidates ?? [];
+  const suggestion = projectQuery.data?.project.suggestion ?? '';
+  const directorNote =
+    suggestion === ''
+      ? 'The director has not written a comparison note for this project yet.'
+      : namedSuggestion(suggestion, candidates);
+
   const submitCombine = (): void => {
     if (aId === null || bId === null) return;
     const visuals = visualsId ?? aId;
@@ -411,20 +556,18 @@ export default function CompareScreen() {
     videoRef: typeof sync.aRef,
   ) => (
     <div className="compare__column">
-      <label className="compare__picker-label">
+      <label
+        className="compare__picker-label"
+        htmlFor={side === 'a' ? 'compare-picker-a' : 'compare-picker-b'}
+      >
         Candidate
-        <select
-          className="compare__picker"
-          data-testid={side === 'a' ? 'compare-picker-a' : 'compare-picker-b'}
+        <CandidatePicker
+          side={side}
           value={side === 'a' ? (aId ?? '') : (bId ?? '')}
-          onChange={(event) => setParam(side, event.target.value)}
-        >
-          {readyRevisions.map((item) => (
-            <option key={item.revision.id} value={item.revision.id}>
-              {item.candidate.title} · {revLabel(item.revision, allSummaries)}
-            </option>
-          ))}
-        </select>
+          readyRevisions={readyRevisions}
+          allSummaries={allSummaries}
+          onChange={(id) => setParam(side, id)}
+        />
       </label>
       <div className="compare__video-frame">
         {loaded === null ? (
@@ -457,12 +600,7 @@ export default function CompareScreen() {
       >
         {sync.sound === side ? 'Sound on' : 'Muted'}
       </button>
-      <p
-        className="compare__mental"
-        data-testid={side === 'a' ? 'compare-mental-a' : 'compare-mental-b'}
-      >
-        {mentalModelLine(entry, loaded)}
-      </p>
+      <MentalLine side={side} entry={entry} loaded={loaded} />
     </div>
   );
 
@@ -541,6 +679,15 @@ export default function CompareScreen() {
                 </Button>
               </div>
             ) : null}
+          </Card>
+          {/* The director's comparison note (handoff 03): the pick-first
+              sentence the API already carries on the project (the same one
+              Home's ready card shows as "Watch this first because …"). */}
+          <Card className="compare__director" data-testid="compare-director">
+            <SectionLabel>Director</SectionLabel>
+            <p className="compare__director-text" data-testid="compare-director-text">
+              {directorNote}
+            </p>
           </Card>
           {working !== null ? (
             <Card className="compare__working" data-testid="compare-combine-working">

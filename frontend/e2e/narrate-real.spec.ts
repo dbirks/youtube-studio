@@ -3,8 +3,9 @@
  * fake speech clip, the take appears, its word check finishes or says
  * plainly why not, the take can be chosen, and the choice survives a reload.
  *
- * Runs on the REAL server (no route mocking): database studio_narrate_ui on
- * 127.0.0.1:55440, migrated and seeded with tests.core.seed, `studio serve`
+ * Runs on the REAL server (no route mocking): database studio_narrate_ui_<run>
+ * on 127.0.0.1:55440 (a per-run database, see e2e/real-db.ts), migrated and
+ * seeded with tests.core.seed, `studio serve`
  * on a free port in 9000–9999, and a vite dev server proxying /api to it.
  * The microphone is the fake speech clip (e2e/capture-audio.ts), given to
  * this file's browser through file-level launchOptions; the desktop and
@@ -18,12 +19,13 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { ensureCaptureAudio } from './capture-audio';
+import { runDbName, runDbUrlSqlAlchemy } from './real-db';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const FRONTEND_DIR = resolve(HERE, '..');
 const BACKEND_DIR = resolve(FRONTEND_DIR, '..', 'backend');
-const DB_NAME = 'studio_narrate_ui';
-const DB_URL_SQLALCHEMY = `postgresql+psycopg://studio:studio@127.0.0.1:55440/${DB_NAME}`;
+const DB_NAME = runDbName('studio_narrate_ui');
+const DB_URL_SQLALCHEMY = runDbUrlSqlAlchemy('studio_narrate_ui');
 const MEDIA_DIR = resolve(FRONTEND_DIR, 'out', 'narrate-media');
 const SCREENSHOT_DIR = resolve(FRONTEND_DIR, 'out', 'screens');
 

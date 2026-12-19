@@ -9,6 +9,7 @@ export { IconButton, type IconButtonProps } from './IconButton';
 export { MicButton, type MicButtonProps, type MicSize } from './MicButton';
 export { Poster, type PosterProps } from './Poster';
 export { ProgressBar, type ProgressBarProps } from './ProgressBar';
+export { ProjectNotFound } from './ProjectNotFound';
 export {
   plainFailureSummary,
   RevisionFailure,

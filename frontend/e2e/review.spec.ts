@@ -85,6 +85,41 @@ test.describe('review: ready at desktop sizes', () => {
     await page.screenshot({ path: `${SCREENSHOTS}/review-ready-1280x800.png` });
   });
 
+  test('8 candidates keep the timeline and the dock inside the 1440x900 viewport', async ({
+    page,
+  }) => {
+    /* ui-review-fit2 item 1: with 8 candidates the list used to grow
+       <main> to 1045 px and push SCENES/SCRIPT/YOU and the feedback dock
+       below the fold. The list now scrolls inside its own area. */
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockApi(page, { state: 'ready', extraReadyCandidates: 3 });
+    await page.goto('/projects/p1/review');
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page.getByTestId('video')).toBeVisible();
+    await expect(page.getByTestId('candidate-row')).toHaveCount(8);
+
+    // The candidate list scrolls inside its own area; it never grows the page.
+    const listOverflows = await page
+      .getByTestId('candidate-list')
+      .evaluate((el) => el.scrollHeight > el.clientHeight + 1);
+    expect(listOverflows, 'candidate list scrolls internally').toBe(true);
+
+    // The timeline and the dock are within the viewport without scrolling.
+    const timelineBox = await page.getByTestId('timeline').boundingBox();
+    const dockBox = await page.getByTestId('feedback-dock').boundingBox();
+    expect(timelineBox).not.toBeNull();
+    expect(dockBox).not.toBeNull();
+    expect((timelineBox?.y ?? 0) + (timelineBox?.height ?? 0)).toBeLessThanOrEqual(900);
+    expect((dockBox?.y ?? 0) + (dockBox?.height ?? 0)).toBeLessThanOrEqual(900);
+
+    // Nothing is pushed below the fold: the main column does not scroll.
+    const mainOverflow = await page
+      .locator('.shell-main')
+      .evaluate((el) => el.scrollHeight - el.clientHeight);
+    expect(mainOverflow, 'main column fits the viewport').toBeLessThanOrEqual(1);
+    await page.screenshot({ path: `${SCREENSHOTS}/review-8-candidates-1440x900.png` });
+  });
+
   test('timeline geometry: scene edges and pins within 1px of time/duration*width', async ({
     page,
   }) => {

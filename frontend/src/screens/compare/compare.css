@@ -129,6 +129,33 @@
   font-size: 13px;
   color: var(--needs-you);
 }
+/* The director's comparison note card (handoff 03), below Combine. */
+.compare__director {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.compare__director-text {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+/* The mental-model line doubles as an expand button when it is shortened. */
+.compare__mental--expandable {
+  align-self: flex-start;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--text-2);
+  text-align: left;
+  cursor: pointer;
+}
+.compare__mental--expandable:hover {
+  color: var(--text);
+}
 .compare__working {
   padding: 14px 18px;
   display: flex;
@@ -245,6 +272,10 @@
   }
   .compare__mental {
     text-align: center;
+  }
+  .compare__mental--expandable {
+    align-self: stretch;
+    min-height: 44px;
   }
   .compare__side {
     padding-top: 0;

@@ -389,3 +389,17 @@ async def test_failed_research_question_summary_is_the_plain_sentence(
     outcome = json.loads(result)
     assert outcome["status"] == "failed"
     assert "429" in outcome["error"]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "OutputTokenLimitExceeded: Exceeded the output token limit",
+        "pydantic_ai.exceptions.OutputTokenLimitExceeded()",
+        "the output token limit was reached",
+    ],
+)
+def test_token_limit_failures_read_plainly(raw: str) -> None:
+    from studio.director.db_ops import failure_summary
+
+    assert failure_summary(raw) == "The model ran out of room to answer; try again."

@@ -5,9 +5,10 @@
  * checks every remark anchor.
  *
  * This runs on the REAL server (no route mocking): database
- * studio_e2e_review_voice on 127.0.0.1:55440, migrated and seeded with
- * tests.core.seed exactly like e2e/real.spec.ts does, `studio serve` on a
- * free port, and a vite dev server proxying /api to it. The microphone is
+ * studio_e2e_review_voice_<run> on 127.0.0.1:55440 (a per-run database, see
+ * e2e/real-db.ts), migrated and seeded with tests.core.seed exactly like
+ * e2e/real.spec.ts does, `studio serve` on a free port, and a vite dev
+ * server proxying /api to it. The microphone is
  * the fake speech clip the review-voice project gives Chromium
  * (playwright.config.ts -> --use-file-for-fake-audio-capture).
  *
@@ -22,13 +23,14 @@ import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
+import { runDbName, runDbUrl, runDbUrlSqlAlchemy } from './real-db';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const FRONTEND_DIR = resolve(HERE, '..');
 const BACKEND_DIR = resolve(FRONTEND_DIR, '..', 'backend');
-const DB_URL = 'postgresql://studio:studio@127.0.0.1:55440/studio_e2e_review_voice';
-const DB_URL_SQLALCHEMY =
-  'postgresql+psycopg://studio:studio@127.0.0.1:55440/studio_e2e_review_voice';
+const DB_NAME = runDbName('studio_e2e_review_voice');
+const DB_URL = runDbUrl('studio_e2e_review_voice');
+const DB_URL_SQLALCHEMY = runDbUrlSqlAlchemy('studio_e2e_review_voice');
 const MEDIA_DIR = resolve(FRONTEND_DIR, 'out', 'review-voice-media');
 const SCREENSHOT_DIR = resolve(FRONTEND_DIR, 'out', 'screens', 'review-voice');
 
@@ -81,7 +83,7 @@ function prepareDatabase(): void {
     'import psycopg',
     'try:',
     "    conn = psycopg.connect('postgresql://studio:studio@127.0.0.1:55440/postgres', autocommit=True)",
-    "    conn.execute('CREATE DATABASE studio_e2e_review_voice')",
+    `    conn.execute('CREATE DATABASE ${DB_NAME}')`,
     'except psycopg.errors.DuplicateDatabase:',
     '    pass',
   ].join('\n');

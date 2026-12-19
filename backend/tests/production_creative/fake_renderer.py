@@ -161,6 +161,10 @@ def layout_for(scene_text: str, frames_ms: list[int]) -> tuple[dict, list, dict]
             if "SCREEN_WORDS_BAD" in scene_text
             else []
         )
+        if "SCREEN_NUMBERS_BAD" in scene_text:
+            # The round-2 v4 fault: a card whose number is in no script line
+            # and no cited claim (the scripted narration states 24, 8, 264).
+            items = [*items, {"kind": "card", "text": "18,165,452 rows", "alpha": 1}]
         report_frames.append(
             {
                 "frame": frame_index,
@@ -209,8 +213,12 @@ def write_result(
                 data = solid_png(*size, (18, 10, 31))
             elif "SMALL_SUBJECT" in scene_text and "padding: 0.3" in scene_text:
                 data = box_png(64, 96, (18, 10, 31), (26, 20, 12, 12), (40, 120, 180))
-            else:
+            elif "STATIC_FRAMES" in scene_text:
                 data = solid_png(*size, (40, 120, 180))
+            else:
+                # Real previews move between sentence frames; identical fake frames would
+                # (rightly) trip the static-stretch check in every scripted test.
+                data = solid_png(*size, (40, 120, (180 + 53 * len(frames_rel)) % 256))
             (staging / "frames" / name).write_bytes(data)
             frames_rel.append(f"frames/{name}")
             frame_hashes[name] = _sha(data)

@@ -14,8 +14,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { type JSX, useCallback, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useParams } from 'react-router';
+import { isNotFound } from '../../api/client';
 import { isLiveState } from '../../capture/states';
-import { RevisionFailure } from '../../ui';
+import { ProjectNotFound, RevisionFailure } from '../../ui';
 import { useCaptureController } from '../capture/useCaptureController';
 import { formatAgo, formatTimecode } from '../home/format';
 import { useBodyScreen, useIsPhone, useShellPanelSlot } from '../home/screenHooks';
@@ -167,6 +168,16 @@ export default function ReviewScreen() {
   }
 
   if (model.projectQuery.isError) {
+    if (isNotFound(model.projectQuery.error)) {
+      /* The server answered 404: the project does not exist. Only network
+         failures (and server errors) say the server is unreachable
+         (ui-review-fit2 item 3). */
+      return (
+        <div className="review" data-testid="review-not-found">
+          <ProjectNotFound />
+        </div>
+      );
+    }
     return (
       <div className="review" data-testid="review-error">
         <h1>Review</h1>

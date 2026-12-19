@@ -58,6 +58,7 @@ from .rules import (
     cut_to_lines,
     form_error_buckets,
     homophone_pair_faults,
+    repeated_clause_faults,
     speakability_faults,
     ungrounded_numbers,
     validate_quality,
@@ -491,6 +492,12 @@ async def _check_one_draft(
         pair_faults = homophone_pair_faults(record.text)
         if pair_faults:
             check = check.model_copy(update={"faults": [*check.faults, *pair_faults]})
+        # The repeated-clause rule (2026-12-19) joins them too: a sentence that
+        # says the previous sentence's clause word for word is repaired by the
+        # SAME one rewrite before narration.
+        repeat_faults = repeated_clause_faults(record.text)
+        if repeat_faults:
+            check = check.model_copy(update={"faults": [*check.faults, *repeat_faults]})
         if not check.faults:
             return FinishedDraft(
                 label=record.label,

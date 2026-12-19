@@ -65,7 +65,7 @@ Not yet verified on a real phone or with a live ASR endpoint.
 Chunk headers: `X-Chunk-Sha256` (hex, required), `X-Chunk-Segment`, `X-Chunk-Start-Ms`, `X-Chunk-Duration-Ms`,
 `X-Chunk-Speech-Ms` (speech the client's level meter detected). Body hash mismatch: 422 `hash_mismatch`.
 Empty body: 422. Larger than `STUDIO_MAX_CHUNK_BYTES` (default 5 MiB): 413.
-A new chunk for a capture that is not `recording`: 409 `not_recording`; an identical duplicate still returns 200.
+A new chunk for a capture that is not `recording`: 409 `not_recording`; a new chunk for a `discarded` capture: 410 `capture_discarded` (an upload in flight when the owner discarded is treated as done, never as an error); an identical duplicate still returns 200.
 
 Errors are always `{"error": {"code": "snake_case", "message": "plain words", ...details}}`.
 

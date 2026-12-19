@@ -132,8 +132,11 @@ def test_a_line_that_builds_up_is_read_whole():
         (2000, ["I live in New York City", "0 layers"]),
         (3000, ["hash → address", "Diana, Princess of Wales"]),
     )
+    # Two-word lines reach the check too: "0 layers" is a count label the
+    # language model keeps, and "scalar recovers"-shaped fragments are caught.
     assert screen_lines(report) == [
         "I live in New York City",
+        "0 layers",
         "hash → address",
         "Diana, Princess of Wales",
     ]

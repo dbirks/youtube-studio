@@ -21,10 +21,10 @@ Records agreed product and architectural decisions. Accepted means the owner agr
 | [0015](0015-renderer-skips-unchanged-frames.md) | Renderer skips frames whose state did not change | Built + tested; acceptance proposed, David not confirmed |
 | [0016](0016-narration-in-owners-voice.md) | Narration in the owner's own voice, line by line | Built + tested (backend + frontend Narrate screen + offline tests); acceptance proposed, David not confirmed |
 | [0017](0017-model-split.md) | Which model does which step, with measured speeds | Built + tested; director/vision models superseded by [0021](0021-one-model-after-deepseek-left-the-endpoint.md); David not confirmed |
-| [0018](0018-claims-checked-against-their-quotes.md) | Every claim is checked against its quote before anything is built on it | Accepted by the orchestrator as a reversible choice; David has not confirmed |
-| [0019](0019-how-scripts-and-scenes-are-written.md) | Scripts and scenes are written from the owner's words, the checked facts and one example — not from pages of rules | Accepted by the orchestrator as a reversible choice; David has not confirmed |
-| [0020](0020-picture-remarks-rebuild-the-scene-with-the-scene-method.md) | A picture remark rebuilds the scene with the scene method; the quote names the sentence | Accepted by the orchestrator as a reversible choice from the owner's brief; David has not confirmed |
-| [0021](0021-one-model-after-deepseek-left-the-endpoint.md) | One model for every text and image step after DeepSeek left the endpoint | Accepted by the orchestrator as a reversible choice; David has not confirmed |
+| [0018](0018-claims-checked-against-their-quotes.md) | Every claim is checked against its quote before anything is built on it | Built + tested (offline claim-support tests recorded); acceptance proposed, David not confirmed |
+| [0019](0019-how-scripts-and-scenes-are-written.md) | Scripts and scenes are written from the owner's words, the checked facts and one example — not from pages of rules | Built + tested (offline script/scene gates recorded); acceptance proposed, David not confirmed |
+| [0020](0020-picture-remarks-rebuild-the-scene-with-the-scene-method.md) | A picture remark rebuilds the scene with the scene method; the quote names the sentence | Built + tested (offline revision/recovery tests recorded); acceptance proposed, David not confirmed |
+| [0021](0021-one-model-after-deepseek-left-the-endpoint.md) | One model for every text and image step after DeepSeek left the endpoint | Built + tested (model-default tests and live Qwen4 remark recorded); acceptance proposed, David not confirmed |
 
 Note (2026-12-18): ADR 0011 and ADR 0016 were updated from observed code and local verification
 (in-image attack suite in `docker/renderer.Dockerfile` and committed `frontend/src/screens/narrate/`),

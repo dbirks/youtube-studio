@@ -4,6 +4,7 @@ import type { ComponentProps } from 'react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { ActivityItem, Task } from '../../api/types';
+import { plainTechnicalFailure } from './failureText';
 import { formatClock } from './format';
 import { HomeAside } from './HomeAside';
 
@@ -86,6 +87,27 @@ describe('HomeAside', () => {
 });
 
 describe('HomeAside failed research questions', () => {
+  it('turns a raw 429 dump into one plain line, dump behind Details', () => {
+    /* ui-walk item 2: Home listed the server's technical body verbatim
+       ("status_code: 429, model_name: …, body: {'message': 'backend at
+       capacity', …}"). The row now says the busy server plainly, with the
+       dump behind "Show details" — the backend's own wording. */
+    const raw =
+      "status_code: 429, model_name: qwen4-35b-a3b, body: {'message': 'backend at capacity', 'type': 'collective_error'}";
+    asideWith({ tasks: [failedResearchTask({ error: raw })] });
+
+    const row = screen.getByTestId('working-failure-technical');
+    /* The first line read is the plain sentence, never the dump. */
+    expect(row.querySelector('.revision-failure__summary')?.textContent).toBe(
+      'The model server was busy; try again in a few minutes.',
+    );
+    const details = row.querySelector('.revision-failure__details');
+    expect(details).not.toBeNull();
+    expect((details as HTMLDetailsElement).open).toBe(false);
+    expect(row.querySelector('.revision-failure__full')?.textContent).toBe(raw);
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+
   it('shows one short muted line, the full failure behind Details, and Retry', () => {
     const long =
       'This fetch batch only reached two model pages, one file tree, and two raw config.json files. ' +
@@ -126,10 +148,11 @@ describe('HomeAside failed research questions', () => {
 });
 
 describe('HomeAside working now', () => {
-  it('counts the backend activity list, not projects or failed tasks', () => {
-    /* home-truth item 4: WORKING NOW relies on the running counts the
-       backend sends; it neither lists projects from task rows nor counts
-       failed questions as running work. */
+  it('counts the rows it lists: running work plus failed tasks as "need you"', () => {
+    /* ui-walk item 11: "WORKING NOW · 0" once sat above four failed rows.
+       The header count now matches the rows listed below it: running work
+       keeps the WORKING NOW count, failed rows are "need you" work and are
+       never counted as running — but are always said. */
     const activity: ActivityItem[] = [
       {
         kind: 'task',
@@ -157,7 +180,67 @@ describe('HomeAside working now', () => {
       },
     ];
     asideWith({ activity, tasks: [failedResearchTask({ error: 'Boom.' })] });
-    expect(screen.getByText(/WORKING NOW · 2/)).toBeTruthy();
+    expect(screen.getByText(/WORKING NOW · 2 · 1 NEED YOU/)).toBeTruthy();
     expect(screen.getAllByTestId('working-row')).toHaveLength(3);
+  });
+
+  it('says "Nothing running · N need you" when only failed tasks are listed', () => {
+    asideWith({
+      activity: [],
+      tasks: [
+        failedResearchTask({ id: 't1', error: 'Boom.' }),
+        failedResearchTask({ id: 't2', error: null }),
+      ],
+    });
+    expect(screen.getByText(/NOTHING RUNNING · 2 NEED YOU/)).toBeTruthy();
+    expect(screen.getAllByTestId('working-row')).toHaveLength(2);
+    expect(screen.queryByText('Nothing running.')).toBeNull();
+  });
+
+  it('keeps the plain count when nothing needs attention', () => {
+    asideWith({ activity: [], tasks: [] });
+    expect(screen.getByText(/WORKING NOW · 0/)).toBeTruthy();
+    expect(screen.getByText('Nothing running.')).toBeTruthy();
+  });
+});
+
+describe('plainTechnicalFailure', () => {
+  it('maps the live 429 body to the backend\u2019s plain sentence', () => {
+    expect(
+      plainTechnicalFailure(
+        "status_code: 429, model_name: qwen4-35b-a3b, body: {'message': 'backend at capacity', 'type': 'collective_error'}",
+      ),
+    ).toBe('The model server was busy; try again in a few minutes.');
+    expect(plainTechnicalFailure('Status_code: 503, body: {"error": "overloaded"}')).toBe(
+      'The model server was busy; try again in a few minutes.',
+    );
+  });
+
+  it('maps the other known technical failures', () => {
+    expect(plainTechnicalFailure('ModelRateLimitError: rate limit exceeded')).toBe(
+      'The model server was busy; try again in a few minutes.',
+    );
+    expect(plainTechnicalFailure('ModelTimeoutError: deadline exceeded')).toBe(
+      'The model took too long to answer.',
+    );
+    expect(plainTechnicalFailure('ModelConnectionError: connection refused')).toBe(
+      "Couldn't reach the model server.",
+    );
+    expect(plainTechnicalFailure('OutputTokenLimitExceeded at 8000')).toBe(
+      'The model ran out of room to answer; try again.',
+    );
+    expect(plainTechnicalFailure('Traceback (most recent call last): … status 400')).toBe(
+      'The model server had a problem; try again in a few minutes.',
+    );
+  });
+
+  it('leaves plain owner-facing sentences alone', () => {
+    /* The backend stores plain reasons for most failures; replacing them
+       with a generic line would lose the useful detail. */
+    expect(plainTechnicalFailure('Model endpoint timed out twice; partial notes kept.')).toBeNull();
+    expect(
+      plainTechnicalFailure('The literal row integers for a phrase are still not derivable.'),
+    ).toBeNull();
+    expect(plainTechnicalFailure('')).toBeNull();
   });
 });

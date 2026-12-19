@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import inspect
+import os
 import re
 import uuid
 from datetime import UTC, datetime
@@ -33,7 +34,8 @@ from studio.director.intake import DirectorWorker
 
 pytestmark = pytest.mark.live
 
-NOTE_WAV = Path("/home/david/.cache/claude-tmp/claude-1000/s/205408048386/scratchpad/use1/note.wav")
+# A recorded owner note for the live test; set STUDIO_LIVE_NOTE_WAV to its path (never committed).
+NOTE_WAV = Path(os.environ.get("STUDIO_LIVE_NOTE_WAV", "/nonexistent/note.wav"))
 NOTE_WAV_AVAILABLE = NOTE_WAV.is_file()
 
 OWNER_NAME_RE = re.compile(r"\bDavid\b")

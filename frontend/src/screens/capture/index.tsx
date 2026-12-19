@@ -158,13 +158,21 @@ export default function CaptureScreen() {
             >
               {formatClock(snapshot.elapsedMs)}
             </span>
-            <span className="capture__saved" data-testid="capture-saved-through">
-              <Icon name="check" size={14} strokeWidth={2.2} />
-              Saved on the server through {formatClock(snapshot.savedThroughMs)}
-              {snapshot.pendingMs > 0
-                ? ` · ${formatClock(snapshot.pendingMs)} waiting on this device`
-                : ''}
-            </span>
+            {snapshot.totalSpeechMs === 0 && !snapshot.micOk ? (
+              /* Design 12: nothing but silence was captured, and silence is
+                 never filed as a note — so do not claim saved audio. */
+              <span className="capture__saved" data-testid="capture-saved-through">
+                Silence isn't saved as a note.
+              </span>
+            ) : (
+              <span className="capture__saved" data-testid="capture-saved-through">
+                <Icon name="check" size={14} strokeWidth={2.2} />
+                Saved on the server through {formatClock(snapshot.savedThroughMs)}
+                {snapshot.pendingMs > 0
+                  ? ` · ${formatClock(snapshot.pendingMs)} waiting on this device`
+                  : ''}
+              </span>
+            )}
           </div>
 
           <Waveform

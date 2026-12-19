@@ -20,6 +20,16 @@ describe('plainFailureSummary', () => {
     );
   });
 
+  it('says the words did not line up for an alignment mismatch', () => {
+    // The live error from the aligner (ui-review-fit2 item 4): internal
+    // jargon with no sentence punctuation, so the fallback alone leaked it.
+    expect(
+      plainFailureSummary(
+        "Written span references spoken tokens missing from the alignment (span 'up?' -> 225:226)",
+      ),
+    ).toBe("The words didn't line up with the audio; try again.");
+  });
+
   it('keeps the plain sentence after the check ring label', () => {
     expect(plainFailureSummary('Words failed: the voice was unclear in 2 sentences.')).toBe(
       'The voice was unclear in 2 sentences.',

@@ -177,6 +177,15 @@
   flex: 1;
   min-width: 180px;
   max-width: 260px;
+  /* The list scrolls inside its own area and never grows the page: with 8
+     candidates the column used to push the timeline and the feedback dock
+     below the 900px fold (main scrollHeight 1045 > 844). The cap matches
+     the video stage column (frame 480 + gap 10 + controls 36 = 526 px),
+     so the stage row keeps its height at any candidate count
+     (ui-review-fit2 item 1). */
+  max-height: 526px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .candidate {
   display: flex;
@@ -188,6 +197,12 @@
   background: transparent;
   text-align: left;
   width: 100%;
+  /* No wrap here: with flex-wrap, a long title's flex base size (the full
+     nowrap line) exceeds the space beside the thumb, so the copy wraps
+     under the thumb instead of shrinking and ellipsizing. The static
+     card wraps instead (below) so its "Details" disclosure gets its own
+     line. */
+  flex-wrap: nowrap;
 }
 .candidate--selected {
   border-color: var(--text);
@@ -195,6 +210,7 @@
 }
 .candidate--static {
   border: 1px dashed var(--line-strong);
+  flex-wrap: wrap;
 }
 .candidate__select {
   display: flex;
@@ -240,10 +256,12 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 .candidate__name {
   font-size: 13px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -266,6 +284,22 @@
   border: 0;
   padding: 0;
   align-self: flex-start;
+}
+/* The raw server error behind "Details" on a failed candidate: the plain
+   summary stays the first line (ui-review-fit2 item 4). */
+.candidate__details {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.candidate__details summary {
+  cursor: pointer;
+}
+.candidate__details-text {
+  display: block;
+  color: var(--muted);
+  word-break: break-word;
+  padding-top: 2px;
 }
 /* Timeline strip: Scenes, Script and You on ONE time scale shared with the
    scrubber; the playhead runs through all three rows. */

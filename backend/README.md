@@ -43,6 +43,13 @@ else 503.
 
 The test suite needs the development database and ffmpeg; it generates its own webm/opus
 fixtures at test time. Tables are truncated between tests; media goes to `tmp_path`.
+On the shared development host `/tmp` is RAM-backed and quota-limited, so set `TMPDIR` to a
+disk-backed directory before pytest or browser tests (any writable disk directory works):
+
+```sh
+mkdir -p "$HOME/.cache/youtube-studio/tmp"
+export TMPDIR="$HOME/.cache/youtube-studio/tmp"
+```
 
 ```sh
 cd backend
@@ -77,12 +84,21 @@ their waits patient:
 The test Postgres must therefore run with `max_connections` well above the default
 100: the development container (yts-pg, 127.0.0.1:55440) was raised to 300 on
 2026-12-19 after two gates and several workers hit "sorry, too many clients
-already", and CI starts `postgres:18 -c max_connections=300`. With the caps above,
-three concurrent full-suite runs fit inside 300 connections with headroom (each suite
-peaks well under 100: pools are lazy, and sequential test code holds one to a few
-connections at a time). If a session is killed before its fixture teardown, its
-per-session database survives; drop leftovers with
+already", and CI starts `postgres:18 -c max_connections=300`. Keep concurrent runs
+bounded: the recorded two-suite run peaked at 73 connections. Pools are lazy and
+sequential test code holds one to a few connections at a time, but 300 is a budget,
+not a promise that any number of suites fits. If a session is killed before its
+fixture teardown, its per-session database survives; drop leftovers with
 `DROP DATABASE studio_<suite>_t… WITH (FORCE)`.
+
+### Browser/e2e isolation
+
+Playwright uses `E2E_PORT` when supplied, otherwise it picks a free preview port per run
+and exports it to the workers. It builds before previewing and never reuses an existing server. Global setup creates and migrates run-suffixed databases (for example
+`studio_e2e_real_<run>` and `studio_e2e_capture_<run>`) serially; global teardown drops only
+databases with that run's `E2E_DB_SUFFIX`. Capture helpers also choose free backend and
+frontend ports and a temporary media directory. Use the disk-backed `TMPDIR` above for the
+browser run's temporary files too.
 
 ## Layout
 
@@ -94,7 +110,7 @@ per-session database survives; drop leftovers with
 - `src/studio/capture/speech.py` — speech-level check on decoded PCM (`SPEECH_RMS_THRESHOLD`).
 - `src/studio/capture/service.py` — all state logic; `routes.py` — HTTP only.
 - `src/studio/app.py` — `create_app(settings)` factory, error envelope, origin check, `/healthz`.
-- `migrations/` — Alembic (async env), `0001` initial schema.
+- `migrations/` — Alembic (async env), revisions `0001`–`0012` (head `0012`).
 
 ## Durability notes
 

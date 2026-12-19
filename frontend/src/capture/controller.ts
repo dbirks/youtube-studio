@@ -255,6 +255,10 @@ export class CaptureController {
   private pendingWrites = new Set<Promise<void>>();
   private pumpPromise: Promise<void> | null = null;
   private stopping = false;
+  /** Cancels in-flight chunk uploads when the owner discards (walk item #1). */
+  private uploadAbort: AbortController | null = null;
+  /** True from the start of discard() until the session resets. */
+  private discardRequested = false;
   private memoryChunks = new Map<string, ChunkRecord>();
   private captureTask: { clientId: string; promise: Promise<void> } | null = null;
   private sentServerId: string | null = null;
@@ -351,6 +355,8 @@ export class CaptureController {
     }
     this.stopServerWatch();
     this.sentServerId = null;
+    this.discardRequested = false;
+    this.uploadAbort = new AbortController();
     this.set({
       state: 'requesting',
       kind,
@@ -576,23 +582,46 @@ export class CaptureController {
       this.meter?.stop();
     }
     this.stopping = true;
+    this.discardRequested = true;
     this.stopTick();
     this.detachSessionListeners();
     await this.settleWrites();
     const clientId = this.clientId;
     const meta = this.meta;
+    // Cancel in-flight chunk uploads first (walk item #1): a late server
+    // answer — 409 for a race, 410 after the discard — must never surface
+    // as an error on a recording the owner just threw away. The pump
+    // settles quietly; the uploader's abort/410 branches cover whatever
+    // still reaches the network.
+    this.uploadAbort?.abort();
+    this.uploader?.stop();
+    await this.pumpPromise?.catch(() => undefined);
+    this.uploader = null;
     if (meta?.serverId) {
-      await this.api.discard(meta.serverId).catch(() => undefined);
+      const discarded = await this.api
+        .discard(meta.serverId)
+        .then(() => true)
+        .catch(() => false);
+      if (discarded) {
+        // "Discard for good": the raw files go with the state, not just the
+        // flag. A failed discard keeps them; the recovery offer still works.
+        await this.api.purgeAudio(meta.serverId).catch(() => undefined);
+      }
     }
     if (clientId) {
       await this.deleteLocalCapture(clientId).catch(() => undefined);
     }
     this.stopping = false;
     this.resetSession();
+    // Keep the aborted controller around: it stays aborted, so a pump loop
+    // that outlives this call sees the signal and stays quiet.
+    this.discardRequested = false;
     this.set({
       ...INITIAL_SNAPSHOT,
       offline: this.snapshot.offline,
       devices: this.snapshot.devices,
+      // Offers for OTHER interrupted recordings survive the discard reset.
+      recovery: this.snapshot.recovery,
     });
   }
 
@@ -889,9 +918,14 @@ export class CaptureController {
       const uploader = this.ensureUploader();
       if (!uploader) return;
       try {
-        const progress = await uploader.run();
+        const progress = await uploader.run(this.uploadAbort?.signal);
         if (this.clientId) this.applyProgress(this.clientId, progress);
       } catch (error) {
+        if (this.discardRequested || this.uploadAbort?.signal.aborted) {
+          // The recording was discarded while this upload was in flight:
+          // the failure belongs to a capture the owner threw away.
+          return;
+        }
         if (this.isRetryable(error)) {
           await this.ensureServerCapture();
           if (!this.meta) return;
@@ -900,7 +934,7 @@ export class CaptureController {
           // resetting and waking on `online`), so this branch is rare. It
           // must never spin — the offline fault fired 194 requests in ~10 s
           // from an immediate `continue` here.
-          await this.waitOnlineOrTimeout();
+          await this.waitOnlineOrTimeout(this.uploadAbort?.signal);
           continue;
         }
         this.set({ error: describeUploadError(error) });
@@ -918,20 +952,27 @@ export class CaptureController {
     return error.status === 0 || error.status >= 500;
   }
 
-  private waitOnlineOrTimeout(): Promise<void> {
+  private waitOnlineOrTimeout(signal?: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
-      if (typeof navigator === 'undefined' || navigator.onLine) {
-        setTimeout(resolve, 5_000);
+      if (signal?.aborted) {
+        resolve();
         return;
       }
       let timer: ReturnType<typeof setTimeout> | null = null;
       const done = () => {
         if (timer !== null) clearTimeout(timer);
         window.removeEventListener('online', done);
+        signal?.removeEventListener('abort', onAbort);
         resolve();
       };
-      timer = setTimeout(done, 30_000);
-      window.addEventListener('online', done);
+      const onAbort = () => done();
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        timer = setTimeout(done, 5_000);
+      } else {
+        timer = setTimeout(done, 30_000);
+        window.addEventListener('online', done);
+      }
+      signal?.addEventListener('abort', onAbort);
     });
   }
 
@@ -970,13 +1011,14 @@ export class CaptureController {
         this.updateMeta({ serverId: capture.id });
         return;
       } catch (error) {
+        if (this.discardRequested || this.uploadAbort?.signal.aborted) return;
         if (error instanceof CaptureApiError && error.status >= 400 && error.status < 500) {
           this.set({
             error: describeStartError(error),
           });
           return;
         }
-        await this.waitOnlineOrTimeout();
+        await this.waitOnlineOrTimeout(this.uploadAbort?.signal);
       }
     }
   }
@@ -1226,6 +1268,18 @@ export class CaptureController {
         });
         return;
       }
+      // The server may already have discarded this capture (another tab, or
+      // a discard that raced a crash): drop the offer instead of offering
+      // "Send it" for a recording that is gone for good (walk item #1).
+      const current = await this.api.getCapture(serverId).catch(() => null);
+      if (current?.state === 'discarded') {
+        await this.deleteLocalCapture(offer.clientId).catch(() => undefined);
+        this.set({
+          busy: false,
+          recovery: this.snapshot.recovery.filter((item) => item.clientId !== offer.clientId),
+        });
+        return;
+      }
       // Upload whatever local chunks remain before finalizing.
       const uploader = createUploader({
         api: this.api,
@@ -1264,6 +1318,15 @@ export class CaptureController {
       // Server-side chunks we never knew about locally count toward last_seq.
       const server = await this.api.getCapture(serverId).catch(() => null);
       if (server) {
+        if (server.state === 'discarded') {
+          // Discarded between the upload and this check: the offer is gone.
+          await this.deleteLocalCapture(offer.clientId).catch(() => undefined);
+          this.set({
+            busy: false,
+            recovery: this.snapshot.recovery.filter((item) => item.clientId !== offer.clientId),
+          });
+          return;
+        }
         const refreshed = await this.store.getMeta(offer.clientId);
         if (refreshed) {
           const serverLast = server.next_seq > 0 ? server.next_seq - 1 : -1;
@@ -1602,6 +1665,8 @@ export class CaptureController {
     this.offlineHandler = null;
     this.stopServerWatch();
     this.sentServerId = null;
+    this.uploadAbort?.abort();
+    this.uploader?.stop();
     this.resetSession();
   }
 }

@@ -78,6 +78,22 @@ describe('CandidateList', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
+  it('keeps a raw internal error behind Details, plain summary first', () => {
+    /* ui-review-fit2 item 4: the live alignment error used to surface as the
+       row's only line; the plain summary replaces it and the raw text moves
+       behind "Details". */
+    const raw =
+      "Written span references spoken tokens missing from the alignment (span 'up?' -> 225:226)";
+    renderList([candidate([summary({ state: 'failed', error: raw })])]);
+    expect(screen.getByText("The words didn't line up with the audio; try again.")).toBeTruthy();
+    const details = document.querySelector(
+      'details.candidate__details',
+    ) as HTMLDetailsElement | null;
+    expect(details).toBeTruthy();
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).toContain(raw);
+  });
+
   it('leaves a ready revision with no Retry or Stop', () => {
     const ready = summary({ state: 'ready', detail: 'Ready' });
     renderList([

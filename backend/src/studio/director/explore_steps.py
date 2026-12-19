@@ -852,7 +852,7 @@ def _precheck_claims_in_memory(
                     )
                     quote = loc.quote
                     locator = _format_locator(loc)
-                    if ok_model:
+                    if ok_model and not prop.scope_dispute:
                         status = "sourced"
                         sourced_pool.append(
                             {
@@ -886,6 +886,19 @@ def _precheck_claims_in_memory(
         if ok and _input_numbers_in_sourced_claims(prop.calculation, sourced_pool):
             checked[idx]["status"] = "derived"
             checked[idx]["locator"] = "calculation"
+    # The recorded subject and unit ride along in the ledger (the support
+    # check asks whether the statement's scope matches its source), and a
+    # scope dispute recorded by an earlier support check keeps the claim
+    # disputed - never sourced - until the repair fixes it.
+    for prop, entry in zip(claims, checked, strict=True):
+        entry["subject"] = prop.subject
+        entry["unit"] = prop.unit
+        if prop.scope_dispute:
+            entry["status"] = "disputed"
+            reason = f"scope dispute: {prop.scope_dispute}"
+            entry["mismatch_reason"] = (
+                f"{entry['mismatch_reason']}; {reason}" if entry.get("mismatch_reason") else reason
+            )
     return checked
 
 
@@ -1845,8 +1858,8 @@ async def step_synthesize_and_judge(
             + ("\n".join(unbacked_desc) or "(none)")
             + "\n\n"
             f"Invalid/nonexistent claim IDs cited: {stmt_validation['invalid_ids']}\n"
-            f"Heading/filename model-version mismatches in claims (add 'described for X' or drop): "
-            f"{code_chk['mismatches']}\n"
+            f"Claim subject, scope or model-version mismatches (name the exact subject the claim "
+            f"is about, or drop it): {code_chk['mismatches']}\n"
             f"Numbering convention issues: {code_chk['indexing']}\n"
             f"Excess background claims (keep background <= 1/3 and rank direct answers first): "
             f"{bg_assessed if excess_bg else []}\n"

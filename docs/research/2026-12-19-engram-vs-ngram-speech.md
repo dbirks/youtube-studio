@@ -1,10 +1,12 @@
 # Engram vs n-gram: spoken forms a listener can tell apart
 
 Status: executed live on 2026-12-19 against the self-hosted inference
-endpoint; the chosen spellings are in the default glossary (version 3), the
+endpoint; the chosen spellings are in the default glossary (version 4), the
 script rule is in the writer prompt, and the deterministic check is
-`homophone_pair_faults` (scripting rules). Offline tests pin all three.
-Naturalness was still not judged by anyone — the measurements are ASR
+`homophone_pair_faults` (scripting rules). A same-day round-2 real-script
+follow-up below adds context measurements; it retains the qualified-pair rule
+and does not add a sentence-position ban. Offline tests pin the deterministic
+pieces. Naturalness was still not judged by anyone — the measurements are ASR
 legibility, not listening.
 
 ## The problem (seen live)
@@ -72,7 +74,8 @@ it was dropped before the full runs.
 
 ## What changed
 
-- `src/studio/voice/default_glossary.json` (version 3): Engram spoken
+- `src/studio/voice/default_glossary.json` (version 3 at the time; now version
+  4 after the follow-up below): Engram spoken
   "EN gram" with heard_as `["n-gram", "Ingram", "in graham", "n graham",
   "engram", "E N gram"]`; n-gram keeps "n gram" and gains heard_as
   `["engram"]` (the reverse confusion is a warning, never a silent pass).
@@ -118,3 +121,122 @@ it was dropped before the full runs.
   ranking (the 2026-12-16 lab found voice-dependent differences).
 - The word check uses qwen3-asr; qwen wrote "E N gram" once in 4 — reviewed
   in heard_as, so it warns instead of failing.
+
+## Round-2 real-script follow-up (2026-12-19)
+
+### Cut-audio confirmation
+
+I cut l12 from `~/.cache/pi-orch/youtube-studio/work/r2/v4.mp4` using its
+script/cue boundaries (44.44–52.00 s; the final cue ends at 52.00 s). The
+revision's `spoken` field says `The En-gram module ...`, not `EN gram`.
+Fresh ASR of that cut gave:
+
+- qwen3-asr-1-7b: `The engram module from DeepSeek gates the retrieved vector
+  with a single scalar, one number that says how much to add.`
+- nemotron-3-5-asr-0-6b: `The Ngram module from Deep Seak gates the retrieved
+  vector with a single scalar one number that says how much to add.`
+
+Thus Nemotron reproduced the n-gram confusion on this cut; Qwen did not. The
+cut and transcripts are in the worker cache under `work/r2/engram-context/`.
+This is a recogniser-dependent observation, not proof that both recognisers
+heard n-gram.
+
+### Inputs and method
+
+On 2026-12-19 I fetched every `latest_ready_revision_id` for project
+`b5325dd2-2df7-5ccb-8f33-e3abe51e9e9a` from the local revision API. Eight
+latest ready revisions were fetched; seven contain Engram, comprising 11
+script lines. The titles are "One Layer or Two for Lookup", "Where The Table
+Lives", "Why a Lookup Beats a Calculation", "Engram: A Modernized N-Gram
+Lookup", "One Citation, One Origin", "Three Keys, One Joined Answer", and
+"Key From Recent Tokens". "Why the Biggest Tables Live Off-Chip" was the
+latest ready revision with no Engram line.
+
+The lab used each line's API `spoken` field, so PLE, n-gram, Qwen, and other
+glossary expansions match production; only the old `En-gram` target was
+replaced. `EN gram`, `En gram`, `Enn gram`, `en-gram`, and `Engram` were each
+tested in all 11 lines. `the Engram module` was also tested in all 11; two
+possessive sentences rewrote the whole `DeepSeek's Engram` phrase to avoid
+ungrammatical `DeepSeek's the Engram module`. A separate
+`DeepSeek's Engram module` probe covered the two possessive lines. Positions
+included sentence-initial, middle, after `DeepSeek's`, and before a comma.
+
+Voice was Kokoro `af_heart`; every synthesis was fresh and sequential. Both
+`qwen3-asr-1-7b` and `nemotron-3-5-asr-0-6b` transcribed every WAV. The three
+leading forms were synthesized in a second fresh pass. Some repeated WAVs and
+transcripts were identical, so these are run counts, not independent listening
+samples. Raw snapshots, WAVs, and JSON are outside the source tree in
+`~/.cache/pi-orch/youtube-studio/work/r2/engram-context/`.
+
+A run is **correct** when the target mention is heard as `engram` (including
+inflections) or as adjacent `en` + `gram`; **n-gram confusion** means the
+target is heard as `ngram`/`n gram`. Other ASR errors are separate. Scoring
+uses the target mention, not a later legitimate n-gram in the same sentence.
+
+### Measurements
+
+Pass 1 covered every candidate. Each main candidate has 11 sentences × 2 ASRs
+= 22 runs; the separate possessive probe has 4 runs.
+
+| Spoken candidate | Correct | Target n-gram | Other | Total |
+|---|---:|---:|---:|---:|
+| `EN gram` | 14 | 1 | 7 | 22 |
+| `En gram` | 0 | 16 | 6 | 22 |
+| `Enn gram` | 0 | 2 | 20 | 22 |
+| `en-gram` | 10 | 7 | 5 | 22 |
+| `Engram` | 4 | 0 | 18 | 22 |
+| `the Engram module` | 13 | 0 | 9 | 22 |
+| `DeepSeek's Engram module` | 0 | 0 | 4 | 4 |
+
+The three leading forms were repeated. The combined columns count both fresh
+passes (44 runs per main candidate), with the caveat above about repeated
+audio/transcripts.
+
+| Spoken candidate | Pass 1 correct / n-gram / other | Pass 2 correct / n-gram / other | Combined correct / n-gram / other |
+|---|---:|---:|---:|
+| `EN gram` | 14 / 1 / 7 | 15 / 0 / 7 | **29 / 1 / 14** |
+| `the Engram module` | 13 / 0 / 9 | 13 / 0 / 9 | **26 / 0 / 18** |
+| `en-gram` | 10 / 7 / 5 | 10 / 7 / 5 | **20 / 14 / 10** |
+
+For the combined leading-form runs, by recogniser:
+
+| Spoken candidate | qwen correct / n-gram | nemotron correct / n-gram |
+|---|---:|---:|
+| `EN gram` | 19/22 / 1 | 10/22 / 0 |
+| `the Engram module` | 20/22 / 0 | 6/22 / 0 |
+| `en-gram` | 16/22 / 6 | 4/22 / 8 |
+
+Position counts below use mutually exclusive categories (a line with both a
+comma and another positional tag is counted once). Correct / target-n-gram
+counts are shown; the two possessive phrase rewrites remain in the original
+`after DeepSeek's` category, so this is not a controlled causal comparison.
+
+| Spoken candidate | Sentence-initial | After `DeepSeek's` | Before comma | Middle |
+|---|---:|---:|---:|---:|
+| `EN gram` | 6/12 / 0 | 6/8 / 0 | 7/8 / 1 | 10/16 / 0 |
+| `the Engram module` | 6/12 / 0 | 2/8 / 0 | 6/8 / 0 | 12/16 / 0 |
+| `en-gram` | 8/12 / 0 | 2/8 / 4 | 2/8 / 4 | 8/16 / 6 |
+
+### Decision and remaining uncertainty
+
+- Keep Engram -> `EN gram`: it has the highest combined target-correct rate
+  (29/44), ahead of `the Engram module` (26/44) and `en-gram` (20/44). It is
+  not a guarantee: one target n-gram confusion remains, in the sentence that
+  also names n-gram. The new reviewed `heard_as` warnings are `En Grams`,
+  `Ian Graham`, and `En Graham`; the existing `n-gram` warning remains.
+- Do not adopt `the Engram module` as a blanket glossary expansion. It had no
+  target n-gram confusions in these runs, but it changes wording and caption
+  mapping, has a lower correct rate, and its pair-sentence Qwen transcript
+  also heard the later n-gram lookup as `engram` (a reverse confusion). In
+  that one pair sentence, `EN gram` had 1/4 forward n-gram confusions and
+  0/4 reverse confusions; the phrase had 0/4 forward but 2/4 reverse (the
+  repeated pass was identical), so it does not solve the pair problem.
+- Retain the existing qualified-pair script rule and writer prompt. The one
+  `EN gram` n-gram confusion occurred in that pair context, so the rule is
+  still relevant. The measurements do not support a new blanket
+  `never sentence-initial` rule or a mandatory `DeepSeek's Engram` rule:
+  sentence-initial `EN gram` runs had zero n-gram confusions but six other
+  errors, and the position results are confounded by different sentences.
+- Not verified: natural listening, other Kokoro voices, or a full production
+  re-render. The old isolated 8/8 result did not generalize to every real
+  sentence; the table above is the current context measurement.

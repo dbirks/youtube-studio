@@ -13,7 +13,7 @@ Media lives under `STUDIO_MEDIA_DIR`; Postgres stores metadata and paths, never 
 3. **Explore** a project: the director invents tasks (goal, instructions, capabilities, expected artifact), runs them, reads the results, may run one more
    round, then writes the claim ledger, the mental-object brief and 4 treatments that explain the idea in really different ways.
 4. **Produce** each treatment as a candidate revision: script, narration, word check, alignment, scene code, sandboxed render, visual review with fixes, checks, ready.
-5. **Revise** (kind `review`): remarks are resolved to a revision and time from the context events, then become revision requests. New revision; nothing is overwritten.
+5. **Revise** (kind `review`): remarks are classified as words or picture before scripting. Words-only remarks edit the words; picture remarks rebuild the scene with the scene method. `remark_targets` records quote-named lines (time is the fallback, `whole` is the video, and words-only has an empty target), and before/after checks use those named lines. New revision; nothing is overwritten.
 6. **Publish** only from an approval bound to the exact files and fields.
 
 ## Capabilities (server registry; a child may only get a subset of its parent's)
@@ -31,13 +31,16 @@ type MentalObject = { summary: string; mechanism: string; picture: string; maps_
 type Candidate = { id; project_id; title: string; idea: string; position: number; latest_ready_revision_id: string|null; revisions: RevisionSummary[] }
 type RevisionSummary = { id; candidate_id; number: number; parent_ids: string[]; branch: boolean;
   state: "queued"|"scripting"|"voicing"|"animating"|"rendering"|"checking"|"ready"|"failed"; progress: number|null; detail: string; error: string|null;
-  duration_ms: number|null; poster_url: string|null; ready_at; change_summary: string; cause_quote: string|null; approved_at: string|null }
+  duration_ms: number|null; poster_url: string|null; ready_at; change_summary: string; cause_quote: string|null; approved_at: string|null;
+  stuck_queued: boolean /* queued with updated_at more than 10 minutes old; Retry is offered */ }
 type Revision = RevisionSummary & { title: string; mental_object: MentalObject; video_url; poster_url; srt_url; vtt_url;
   script: { id: string; written: string; spoken: string; start_ms; end_ms; scene_id: string; claim_ids: string[] }[];
   scenes: { id: string; title: string; start_ms; end_ms; showing: string; simplifies: string }[];
-  cues: { start_ms; end_ms; text: string }[]; claims: Claim[]; remarks: Remark[]; voice: { model: string; voice: string };
+  cues: { start_ms; end_ms; text: string }[]; claims: Claim[]; remarks: Remark[]; remark_targets: RemarkTarget[]; voice: { model: string; voice: string };
   checks: { code: string; label: string; status: "pass"|"warn"|"fail"; detail: string }[]; render_sha256: string|null }
 type Remark = { id; revision_id; at_ms: number; text: string; short: string /* at most 4 words */; panel: string|null; capture_id: string }
+type RemarkTarget = { id; at_ms: number; quote: string; short: string; panel: string|null; kind: string;
+  line_ids: string[]; target: "quote"|"time"|"whole"|"" /* quote names lines; time uses the pin; whole is the video; empty is words-only */ }
 type Message = { id; role: "owner"|"director"; project_id: string|null; text: string; capture_id: string|null; spoken_ms: number|null;
   transcription: { state: "pending"|"running"|"done"|"failed"; progress: number|null; failure: string|null /* one-line reason when the capture's job failed, null otherwise */ } | null; cards: Card[]; created_at }
   /* For a voice note the state is derived from the capture's transcription job (docs/contracts/capture-api.md):
@@ -91,7 +94,8 @@ type Guidance = { current: GuidanceVersion|null; versions: GuidanceVersion[]; pr
 | `GET /api/projects/{id}/research` | ResearchPage; a part the director never wrote is `null` (or an empty list), never invented. 404 for an unknown project |
 | `GET /api/revisions/{id}` | Revision |
 | `POST /api/revisions/{id}/restore` `{ as: "revision"\|"branch" }` | 201 RevisionSummary, a new revision sharing the same files |
-| `POST /api/revisions/{id}/retry` | 202 RevisionSummary; only for a `failed` revision, continues from its saved work |
+| `POST /api/captures/{id}/retry` | 202 capture; only when its transcription job is `failed`. The job returns to `queued`, its failure clears, and a fresh `start_transcription` outbox row is queued (see [capture-api.md](capture-api.md)) |
+| `POST /api/revisions/{id}/retry` | 202 RevisionSummary; for a `failed` revision or a queued revision with `stuck_queued: true`, continues from saved work; other states get 409 |
 | `POST /api/revisions/{id}/stop` | 202 Revision; allowed while the revision is queued or in progress, 409 with a plain reason when it is ready or failed, and pressing twice writes no second job. The API writes a stop job for the worker (it does not run workflows); the worker cancels within 10 s: a queued video that has not started never starts, finished work is kept, and the revision becomes failed with the detail "Stopped. What was finished is kept; you can continue it."; retry continues from the saved steps |
 | `POST /api/projects/{id}/combine` `{ visuals_revision_id, script_revision_id, note? }` | 202 RevisionSummary |
 | `POST /api/projects/{id}/more` `{ note }` | 202 `{ run_id }` |
@@ -107,6 +111,12 @@ type Guidance = { current: GuidanceVersion|null; versions: GuidanceVersion[]; pr
 | `GET /api/revisions/{id}/export` | zip with the MP4, SRT, VTT and a text file of title, description and sources |
 | `GET /api/publishing` | `{ items: { revision_id, project_id, title, poster_url, state, youtube_url, at }[] }` |
 | `GET /api/events?after={seq}` | server-sent events |
+
+## Status and failure fields
+
+`RevisionSummary.detail` is the current stage or plain status text; `error` is the stored failure diagnostic. The review UI presents a short plain summary and keeps the raw text behind “Show details”. A failed capture job exposes `transcription_failure` on the capture; the message read model exposes the same job failure as `Message.transcription.failure`. Retry clears both failure fields.
+
+`stuck_queued` is derived from the revision's `updated_at`, not from a separate workflow heartbeat: it is true only for `state: "queued"` after more than 600 seconds without an update. Retry then pulls pending production start rows and queues a fresh retry job. `remark_targets` is read from the revision's newest `remark_targets` artifact: `target: "quote"` uses `line_ids`, `"time"` uses the remark pin, `"whole"` means the whole video, and an empty target is a words-only remark.
 
 ## Events
 One append-only table with a monotonic `seq`. Each event has `id: <seq>` and an AG-UI `CUSTOM` event as data:
@@ -169,8 +179,9 @@ a video twice.
   ids `candidate:<project>:<position>`; every later run writes `candidate:<project>:<run>:<position>` with
   positions continuing after the project's current maximum, so a second note adds new candidates instead of
   renaming the first round's (seen live 2026-12-19). The run's candidate ids are stored in the
-  `candidates:<run>` effect result and the handoff and `apply_candidate_titles` read the stored ids instead of
-  recomputing them. A candidate that already has a revision is never overwritten and never queued again.
+  `candidates:<run>` effect result; the handoff uses that result when it matches the deterministic run-scoped
+  slots and recomputes stale collision-era values. `apply_candidate_titles` reads the stored candidate rows in
+  position order. A candidate that already has a revision is never overwritten and never queued again.
 - One owner note produces at most 4 new videos. When triage starts several research runs from one note (runs
   carrying the same note text, or started by the same triage message), the handoff waits until every sibling
   run has ended (`done`/`failed`/`cancelled`) and then takes up to 4 treatments across the finished siblings -

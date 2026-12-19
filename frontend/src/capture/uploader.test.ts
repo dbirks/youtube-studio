@@ -350,6 +350,79 @@ describe('uploader.run', () => {
     expect(remaining[0]?.seq).toBe(0);
   });
 
+  it('treats a 410 for a discarded capture as done and stops quietly', async () => {
+    // Walk item #1: a chunk PUT that lands after "Discard for good" gets
+    // 410 capture_discarded. The client treats it as done — no error, no
+    // retry — and drops the chunk the server no longer wants.
+    const store = memoryStore();
+    const api = fakeApi();
+    let puts = 0;
+    api.putChunk = async (_id, _seq, body) => {
+      await body.text();
+      puts += 1;
+      throw new CaptureApiError('capture_discarded', 'capture was discarded', 410);
+    };
+    await seedChunks(store, ['a', 'b']);
+    const progress = await makeUploader(api, store).run();
+    expect(puts).toBe(1); // the run stopped at the first 410
+    expect(progress.pendingChunks).toBe(1); // only the rejected chunk was dropped
+    expect((await store.listChunks(CLIENT)).map((chunk) => chunk.seq)).toEqual([1]);
+  });
+
+  it('ends the run immediately when aborted while a PUT is in flight', async () => {
+    const store = memoryStore();
+    const api = fakeApi();
+    let markStarted: (() => void) | null = null;
+    const putStarted = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let attempts = 0;
+    api.putChunk = async (_id, seq, body, _headers, signal) => {
+      await body.text();
+      attempts += 1;
+      markStarted?.();
+      await new Promise<void>((_resolve, reject) => {
+        signal?.addEventListener(
+          'abort',
+          () => reject(new DOMException('The user aborted a request.', 'AbortError')),
+          { once: true },
+        );
+      });
+      return { seq, duplicate: false, next_seq: seq + 1, saved_through_ms: 0, missing_seqs: [] };
+    };
+    await seedChunks(store, ['a']);
+    const abort = new AbortController();
+    const run = makeUploader(api, store).run(abort.signal);
+    await putStarted;
+    abort.abort();
+    await expect(run).resolves.toBeTruthy(); // resolves, never rejects
+    expect(attempts).toBe(1);
+    // The chunk stays local: an abort is not an ack. (Discard deletes the
+    // local capture separately.)
+    expect(await store.listChunks(CLIENT)).toHaveLength(1);
+  });
+
+  it('wakes a backoff sleep immediately when the signal aborts', async () => {
+    const store = memoryStore();
+    const api = fakeApi();
+    api.failCount = 5; // the PUT fails with a network error -> backoff sleep
+    await seedChunks(store, ['a']);
+    const abort = new AbortController();
+    const uploader = createUploader({
+      api,
+      store,
+      clientId: CLIENT,
+      serverId: SERVER,
+      sleep: () => new Promise<void>(() => undefined), // never resolves on its own
+      random: () => 0.5,
+      onOnline: () => () => undefined,
+    });
+    const run = uploader.run(abort.signal);
+    await vi.waitFor(() => expect(api.failCount).toBe(4));
+    abort.abort();
+    await expect(run).resolves.toBeTruthy();
+  });
+
   it('refuses to run outside a secure context with a clear message', async () => {
     Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
     const store = memoryStore();

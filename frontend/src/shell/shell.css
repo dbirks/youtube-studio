@@ -93,6 +93,65 @@
 .shell-header__back:hover {
   background: var(--raised);
 }
+/* Phone menu: 44px button and links, panel drops below the header. */
+.phone-menu {
+  position: relative;
+  flex: none;
+}
+.phone-menu__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.phone-menu__button:hover {
+  background: var(--raised);
+}
+.phone-menu__bars {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.phone-menu__bars span {
+  display: block;
+  width: 20px;
+  height: 2px;
+  background: currentColor;
+  border-radius: 1px;
+}
+.phone-menu__panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+}
+.phone-menu__link {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  color: var(--text);
+  font-size: 15px;
+  text-decoration: none;
+}
+.phone-menu__link:hover {
+  background: var(--raised);
+}
 .shell-header__phone-current {
   font-size: 15px;
   font-weight: 600;

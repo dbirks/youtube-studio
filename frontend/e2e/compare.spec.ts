@@ -92,9 +92,31 @@ test.describe('compare: ready project', () => {
     );
     await expect(page.getByTestId('compare-video-a')).toBeVisible();
     await expect(page.getByTestId('compare-video-b')).toBeVisible();
-    // One line with each mental model.
-    await expect(page.getByTestId('compare-mental-a')).not.toBeEmpty();
-    await expect(page.getByTestId('compare-mental-b')).not.toBeEmpty();
+    // One concise line with each mental model (ui-compare-publish2 item 1):
+    // the first sentence of the paragraph, cut on a word boundary with no
+    // ellipsis after sentence-ending punctuation, the full text on hover
+    // and click. Bytes per token carries a one-line idea, so its line
+    // stays a plain paragraph.
+    const mentalA = page.getByTestId('compare-mental-a');
+    await expect(mentalA).toContainText(
+      'Picture a shelf where every spoken token adds one row, and the cost of recall is simply how long the shelf has grown.',
+    );
+    await expect(mentalA).not.toContainText('grown.\u2026');
+    await expect(mentalA).not.toContainText('The librarian walks');
+    await expect(mentalA).toHaveAttribute('title', /The librarian walks the shelf once/);
+    await mentalA.click();
+    await expect(mentalA).toContainText(
+      'The librarian walks the shelf once and finds the phrase, so lookup never becomes a search.',
+    );
+    await mentalA.click();
+    await expect(mentalA).not.toContainText('The librarian walks');
+    await expect(page.getByTestId('compare-mental-b')).toHaveText('Count the bytes.');
+    // The director's comparison note below Combine: the pick-first sentence
+    // the API carries on the project (Home's ready card shows the same one).
+    await expect(page.getByTestId('compare-director')).toContainText('Director');
+    await expect(page.getByTestId('compare-director-text')).toContainText(
+      'Start with “Growing shelf”, the one I’d watch first.',
+    );
     // Both originals stay as they are (copy from the combine card).
     await expect(page.getByText('Both originals stay as they are.')).toBeVisible();
     await page.screenshot({ path: `${SCREENSHOTS}/compare-ready-1440x900.png` });

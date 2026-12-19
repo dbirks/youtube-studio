@@ -16,7 +16,13 @@ import { ApiError } from '../../api/client';
 import { Chip, Poster, SectionLabel } from '../../ui';
 import { Highlight } from './Highlight';
 import { useLibrary } from './queries';
-import { type LibraryFilter, libraryFilterChips, libraryHitHref, libraryHitMeta } from './types';
+import {
+  type LibraryFilter,
+  libraryFilterChips,
+  libraryHitExcerpt,
+  libraryHitHref,
+  libraryHitMeta,
+} from './types';
 import './library.css';
 
 const SEARCH_DEBOUNCE_MS = 250;
@@ -175,7 +181,7 @@ export default function LibraryScreen() {
                   >
                     <span className="library__hit-meta">{libraryHitMeta(hit)}</span>
                     <span className="library__hit-text">
-                      <Highlight hit={hit} />
+                      <Highlight hit={libraryHitExcerpt(hit)} />
                     </span>
                   </a>
                 );

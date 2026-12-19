@@ -59,6 +59,14 @@ function CandidateStop({ revision }: { revision: RevisionSummary }) {
   );
 }
 
+/** True when the raw server error adds something to the plain summary, so
+ * the row can offer it behind "Details" instead of as the first line
+ * (ui-review-fit2 item 4). */
+function hasRawDetail(error: string | null): boolean {
+  const text = (error ?? '').trim();
+  return text !== '' && text !== plainFailureSummary(text);
+}
+
 /**
  * Candidate thumbnail: the ready revision's poster_url (contract: the
  * summary carries it, so no whole-revision fetch for an image); the quiet
@@ -154,6 +162,14 @@ export function CandidateList({ candidates, selectedId, onSelect }: CandidateLis
               <CandidateRetry revision={newest} />
             ) : newest !== null && isStoppableRevision(newest) ? (
               <CandidateStop revision={newest} />
+            ) : null}
+            {failed && newest !== null && hasRawDetail(newest.error) ? (
+              /* The raw check output stays behind "Details"; the plain
+                 summary above is what the owner reads first. */
+              <details className="candidate__details" data-testid="candidate-details">
+                <summary>Details</summary>
+                <span className="candidate__details-text">{newest.error}</span>
+              </details>
             ) : null}
           </div>
         );

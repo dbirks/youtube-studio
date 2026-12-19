@@ -43,7 +43,7 @@ Run from `spikes/render`; final verification run generated these literal outputs
 |---|---|
 | `pnpm typecheck` | `$ tsc --noEmit` → exit 0 |
 | `pnpm test` | exit 0; all 20 PASS lines, ending `ALL TESTS PASSED` |
-| `pnpm render` | exit 0; ends `DONE /home/david/dev/youtube-studio/spikes/render/out/kv-cache-15s.mp4` |
+| `pnpm render` | exit 0; ends `DONE <repo>/spikes/render/out/kv-cache-15s.mp4` |
 
 Key literal test lines:
 - `PASS 40 frames ordered (browser A) vs shuffled (fresh browser B) pixel-identical — mismatches=0 none; 80 SHA-256 pixel hashes in 4698 ms (58.7 ms/hash), sample=085bb844d4b6…`

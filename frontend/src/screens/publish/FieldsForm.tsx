@@ -135,28 +135,38 @@ export function FieldsForm({ page, fields, onChange, problems }: FieldsFormProps
 
       <div className="publish__field">
         <span className="publish__field-label">Playlists</span>
-        <div className="publish__chips">
-          {page.playlists.map((playlist) => {
-            const selected = fields.playlist_ids.includes(playlist.id);
-            return (
-              <Chip
-                key={playlist.id}
-                className={`publish__playlist-chip${selected ? ' publish__playlist-chip--selected' : ''}`}
-                aria-pressed={selected}
-                onClick={() =>
-                  onChange({
-                    playlist_ids: selected
-                      ? fields.playlist_ids.filter((id) => id !== playlist.id)
-                      : [...fields.playlist_ids, playlist.id],
-                  })
-                }
-                data-testid={`publish-playlist-${playlist.id}`}
-              >
-                {playlist.title}
-              </Chip>
-            );
-          })}
-        </div>
+        {page.playlists.length === 0 ? (
+          /* The publish contract carries the channel's playlists read-only
+             (docs/contracts/app.md PublishPage.playlists); creating one is
+             not part of it, so there is no "+ New playlist" action here
+             (ui-compare-publish2 item 3). */
+          <span className="publish__hint" data-testid="publish-playlists-empty">
+            No playlists on this channel yet.
+          </span>
+        ) : (
+          <div className="publish__chips">
+            {page.playlists.map((playlist) => {
+              const selected = fields.playlist_ids.includes(playlist.id);
+              return (
+                <Chip
+                  key={playlist.id}
+                  className={`publish__playlist-chip${selected ? ' publish__playlist-chip--selected' : ''}`}
+                  aria-pressed={selected}
+                  onClick={() =>
+                    onChange({
+                      playlist_ids: selected
+                        ? fields.playlist_ids.filter((id) => id !== playlist.id)
+                        : [...fields.playlist_ids, playlist.id],
+                    })
+                  }
+                  data-testid={`publish-playlist-${playlist.id}`}
+                >
+                  {playlist.title}
+                </Chip>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <fieldset className="publish__field publish__visibility">

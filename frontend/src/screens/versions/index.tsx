@@ -16,14 +16,23 @@ import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError, isNetworkFailure, isNotFound } from '../../api/client';
 import { useProject, useRevision } from '../../api/queries';
 import type { Candidate, RevisionSummary } from '../../api/types';
-import { Button, Poster, RevisionFailure, SectionLabel } from '../../ui';
-import { ProjectNotFound } from '../project-entry/ProjectNotFound';
+import {
+  Button,
+  Icon,
+  Poster,
+  ProjectNotFound,
+  plainFailureSummary,
+  RevisionFailure,
+  SectionLabel,
+} from '../../ui';
+
 import { MissingVideo } from '../review/MissingVideo';
 import {
   formatRevisionDate,
   hasRawChangeDetail,
   isRevisionRunning,
   oneLineChangeSummary,
+  ownerNoteWords,
   revisionStatus,
 } from './format';
 import { useRestoreRevision } from './queries';
@@ -240,8 +249,13 @@ export default function VersionsScreen() {
               const isSelected = selected?.id === revision.id;
               const label = labels.get(revision.id) ?? `rev ${String(revision.number)}`;
               /* One line of what changed plus the short remark quote; the
-                 raw comparison text stays behind "Show details". */
-              const changeLine = oneLineChangeSummary(revision.change_summary);
+                 raw comparison text stays behind "Show details". A failed
+                 revision has no change summary: its plain failure line
+                 takes that place (ui-compare-publish2 item 2). */
+              const changeLine =
+                oneLineChangeSummary(revision.change_summary) !== '' || revision.state !== 'failed'
+                  ? oneLineChangeSummary(revision.change_summary)
+                  : plainFailureSummary(revision.error);
               return (
                 <div className="versions__item" key={revision.id}>
                   <button
@@ -260,9 +274,13 @@ export default function VersionsScreen() {
                         <VersionsThumb revision={revision} />
                       ) : (
                         <span
-                          className={`versions__row-thumb-placeholder${isRevisionRunning(revision) ? ' versions__row-thumb-placeholder--dashed' : ''}`}
+                          className={`versions__row-thumb-placeholder${isRevisionRunning(revision) ? ' versions__row-thumb-placeholder--dashed' : ''}${revision.state === 'failed' ? ' versions__row-thumb-placeholder--failed' : ''}`}
                           aria-hidden="true"
-                        />
+                        >
+                          {revision.state === 'failed' ? (
+                            <Icon name="x" size={18} className="versions__row-thumb-icon" />
+                          ) : null}
+                        </span>
                       )}
                     </span>
                     <span className="versions__row-body">
@@ -284,7 +302,7 @@ export default function VersionsScreen() {
                       ) : null}
                       {revision.cause_quote !== null && revision.cause_quote !== '' ? (
                         <span className="versions__row-cause">
-                          Your note: “{revision.cause_quote}”
+                          Your note: “{ownerNoteWords(revision.cause_quote)}”
                         </span>
                       ) : null}
                     </span>
@@ -293,6 +311,18 @@ export default function VersionsScreen() {
                     <details className="versions__details">
                       <summary>Show details</summary>
                       <p className="versions__details-text">{revision.change_summary}</p>
+                    </details>
+                  ) : null}
+                  {/* Long owner notes are clamped to one line on the row;
+                      the full words stay expandable here, quoted once. */}
+                  {revision.cause_quote !== null &&
+                  revision.cause_quote !== '' &&
+                  ownerNoteWords(revision.cause_quote).length > 40 ? (
+                    <details className="versions__details" data-testid="versions-note-details">
+                      <summary>Show full note</summary>
+                      <p className="versions__details-text">
+                        Your note: “{ownerNoteWords(revision.cause_quote)}”
+                      </p>
                     </details>
                   ) : null}
                 </div>

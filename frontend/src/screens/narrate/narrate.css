@@ -111,6 +111,10 @@ body[data-screen="narrate"] .shell-main {
 .narrate__prompter {
   flex: 1;
   min-height: 0;
+  /* A teleprompter window, not a list of every line (handoff 05): about five
+     lines around the current one, which the screen keeps centred. Without a
+     cap a long script packs every line in and clips the bottom. */
+  max-height: 360px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;

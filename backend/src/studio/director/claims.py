@@ -507,20 +507,21 @@ def verify_and_store_claims(
                         claim_text, loc.heading, str(cand.get("url") or "")
                     )
                     if matched_model:
-                        status = "sourced"
                         source_id = cand["id"]
                         quote = loc.quote
                         quote_verified = True
                         locator = _format_locator(loc)
-                        sourced_pool.append(
-                            {
-                                "id": str(claim_id),
-                                "text": claim_text,
-                                "quote": quote,
-                                "source_title": cand.get("title"),
-                                "source_url": cand.get("url"),
-                            }
-                        )
+                        if not prop.scope_dispute:
+                            status = "sourced"
+                            sourced_pool.append(
+                                {
+                                    "id": str(claim_id),
+                                    "text": claim_text,
+                                    "quote": quote,
+                                    "source_title": cand.get("title"),
+                                    "source_url": cand.get("url"),
+                                }
+                            )
                     else:
                         source_id = cand["id"]
                         quote = loc.quote
@@ -530,6 +531,15 @@ def verify_and_store_claims(
                         ]
                     break
 
+        if prop.scope_dispute:
+            # The support check found the claim's subject, unit or scope does
+            # not match what the cited source covers: disputed, never sourced,
+            # with the reason recorded. The quote stays on the claim so the
+            # repair can see what the source actually says.
+            status = "disputed"
+            reason = f"scope_dispute ({prop.scope_dispute})"[:460]
+            locator = f"{reason} | quote at {locator}"[:500] if locator else reason
+
         prepared[idx] = {
             "cid": claim_id,
             "sid": source_id,
@@ -538,6 +548,8 @@ def verify_and_store_claims(
             "cquote": quote,
             "cqv": quote_verified,
             "cloc": locator,
+            "csubject": prop.subject,
+            "cunit": prop.unit,
             "calc": None,
             "evidence": [e.model_dump() for e in prop.evidence],
             "support_note": prop.support_note,
@@ -581,6 +593,11 @@ def verify_and_store_claims(
                 if _input_numbers_in_sourced_claims(prop.calculation, sourced_pool):
                     status = "derived"
 
+        if prop.scope_dispute:
+            status = "disputed"
+            reason = f"scope_dispute ({prop.scope_dispute})"[:460]
+            locator = f"{reason} | {locator}"[:500] if locator else reason
+
         prepared[idx] = {
             "cid": claim_id,
             "sid": None,
@@ -589,6 +606,8 @@ def verify_and_store_claims(
             "cquote": None,
             "cqv": False,
             "cloc": locator,
+            "csubject": prop.subject,
+            "cunit": prop.unit,
             "calc": calc_payload,
             "evidence": [e.model_dump() for e in prop.evidence],
             "support_note": prop.support_note,
@@ -611,6 +630,8 @@ def verify_and_store_claims(
             cquote: str | None = item["cquote"],
             cqv: bool = item["cqv"],
             cloc: str | None = item["cloc"],
+            csubject: str = item["csubject"],
+            cunit: str = item["cunit"],
             ccalc: dict[str, Any] | None = item["calc"],
             cev: list[dict[str, Any]] = item["evidence"] or [],
             cnote: str = item["support_note"] or "",
@@ -621,11 +642,11 @@ def verify_and_store_claims(
                     """
                     INSERT INTO claim (
                         id, project_id, source_id, text, status, quote,
-                        quote_verified, locator, created_at
+                        quote_verified, locator, subject, unit, created_at
                     )
                     VALUES (
                         :id, :pid, :sid, :text, :status, :quote,
-                        :qv, :loc, :now
+                        :qv, :loc, :subject, :unit, :now
                     )
                     ON CONFLICT (id) DO NOTHING
                     """
@@ -639,6 +660,8 @@ def verify_and_store_claims(
                     "quote": cquote,
                     "qv": cqv,
                     "loc": cloc,
+                    "subject": csubject or None,
+                    "unit": cunit or None,
                     "now": cts,
                 },
             )
@@ -650,6 +673,8 @@ def verify_and_store_claims(
                 "quote_verified": cqv,
                 "locator": cloc,
                 "source_id": str(sid) if sid else None,
+                "subject": csubject,
+                "unit": cunit,
             }
             if ccalc is not None:
                 out_row["calculation"] = ccalc

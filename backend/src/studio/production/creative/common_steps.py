@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import uuid
 from pathlib import Path
 from typing import Any
@@ -49,12 +50,15 @@ from studio.production.creative.state import (
     script_rows,
     voice_from_script,
 )
+from studio.production.creative.static_stretch import static_stretch_detail, static_stretch_runs
 from studio.production.media import FinalInput, check, render, store
 from studio.production.media.render import RenderOutcome
 from studio.production.media.script import CheckRow, ClaimInfo
 from studio.voice.captions import Cue, export_srt, export_vtt
 from studio.voice.client import InferenceClient
 from studio.voice.glossary import Glossary, glossary_with_overrides, load_default_glossary
+
+logger = logging.getLogger(__name__)
 
 
 def models_config() -> RuntimeModels:
@@ -222,6 +226,8 @@ async def step_final_sanity(
     duration_ms: int,
     final_json: str,
     marker: str = "creative.final_sanity",
+    timing_json: str = "{}",
+    screen_json: str = "{}",
 ) -> str:
     hooks.record_marker(marker, {"revision_id": revision_id_str})
     hooks.maybe_pause(marker)
@@ -243,6 +249,35 @@ async def step_final_sanity(
         blown_out_frames, [str(path) for path in frames], duration_ms
     )
     sanity["blown_out_regions"] = blown_out
+    # The picture must not sit unchanged while the narration moves on: sample the
+    # real MP4 outside the caption band and name the sentences a static stretch
+    # covers (the renderer's own motion fingerprint cannot see it: the changing
+    # caption keeps the composited fingerprint changing). A static picture warns,
+    # never fails (ADR 0007); a check failure never breaks the step.
+    static_runs: list[dict[str, Any]] = []
+    static_detail = ""
+    try:
+        timing_for_sanity = json.loads(timing_json or "{}")
+        if timing_for_sanity:
+            try:
+                screen_for_sanity: ScreenScript | None = ScreenScript.model_validate(
+                    json.loads(screen_json or "{}")
+                )
+            except ValueError:
+                screen_for_sanity = None
+            static_runs = await asyncio.to_thread(
+                static_stretch_runs,
+                video_path,
+                duration_ms,
+                timing_for_sanity,
+                screen_for_sanity,
+            )
+    except Exception as exc:  # noqa: BLE001 - the static check never breaks the step
+        logger.warning("static stretch check failed (%s)", str(exc)[:200])
+        static_runs = []
+    if static_runs:
+        static_detail = static_stretch_detail(static_runs)
+    sanity["static_stretches"] = static_runs
     if sanity.get("black_hard_fail"):
         status = "fail"
         start_s = int(sanity.get("black_start_ms", 0))
@@ -262,6 +297,14 @@ async def step_final_sanity(
             for region in blown_out
         ]
         detail = "large blown-out (near-pure white) region — " + "; ".join(parts)
+        if static_detail:
+            detail += "; " + static_detail
+    elif static_detail:
+        # A picture that never changes while the narration moves on is a warning,
+        # never a rejection (ADR 0007): the check names the stretch and the
+        # sentences it covers; the owner decides.
+        status = "warn"
+        detail = static_detail
     elif sanity.get("warning"):
         status = "warn"
         detail = str(sanity["warning"])

@@ -109,6 +109,19 @@ class ClaimProposal(BaseModel):
     quote: str | None = None
     calculation: CalculationSpec | None = None
     disputed_by: DisputedSource | None = None
+    #: The exact subject the claim is about (paper/model/version, with its
+    #: identifier, e.g. "Qwen3.8-Flash-Next (arXiv:2608.30320v1)"). Empty
+    #: reads as "unscoped": the claim records no subject, and its numbers
+    #: must not be attached to one specific model or paper downstream.
+    subject: str = ""
+    #: What the claim's numbers count (parameters, rows, layers, heads, a
+    #: zero-based or one-based layer index). Empty when the claim records
+    #: no unit.
+    unit: str = ""
+    #: Reason recorded when the support check finds the claim's subject,
+    #: unit or scope does not match what its cited source covers; the claim
+    #: is then disputed, never sourced, and the repair fixes it.
+    scope_dispute: str = ""
     #: Quotes found by the claim support check, first entry = own quote.
     evidence: list[ClaimEvidence] = Field(default_factory=list)
     #: Reason recorded when the support check demotes the claim to assumed.

@@ -44,6 +44,12 @@ export interface RemarkCluster {
 const DEFAULT_TRACK_WIDTH_PX = 680;
 const PIN_CHROME_PX = 28; // 10px dot + 6px gap + 12px horizontal clearance
 
+/* A script cue narrower than ~4 characters rendered 12 px used to show a
+   stray fragment ("I", "!", "E") between truncated phrases; such a cue
+   keeps its box and tooltip and hides the label instead, so the SCRIPT row
+   stays legible and labels never collide (ui-review-fit2 item 2). */
+export const MIN_SCRIPT_LABEL_PX = 28;
+
 let measureCtx: CanvasRenderingContext2D | null | undefined;
 
 function estimatePinWidthPx(label: string): number {
@@ -245,6 +251,11 @@ export function Timeline({
         <div className="timeline__track timeline__track--script">
           {revision.script.map((line) => {
             const active = line.id === activeLineId;
+            const text = line.written || line.spoken;
+            /* The track is the grid's 1fr column, the same width the YOU
+               track measures; the -8 px is the box's own right gap. */
+            const boxPx = (widthPct(line.start_ms, line.end_ms) / 100) * trackWidthPx - 8;
+            const showLabel = boxPx >= MIN_SCRIPT_LABEL_PX;
             return (
               <span
                 key={line.id}
@@ -255,8 +266,10 @@ export function Timeline({
                 }}
                 data-testid="tl-line"
                 data-line-id={line.id}
+                data-label-hidden={showLabel ? 'false' : 'true'}
+                title={text}
               >
-                {line.written || line.spoken}
+                {showLabel ? text : null}
               </span>
             );
           })}

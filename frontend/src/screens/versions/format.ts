@@ -53,6 +53,33 @@ export function hasRawChangeDetail(changeSummary: string): boolean {
 }
 
 /**
+ * A run note quotes each remark in single quotes, separated by "; " and
+ * ended by "." (director/review/store.py): "Change requests: 'I want to …';
+ * 'Short videos …'. The owner is talking about the whole video, not one
+ * spot." The Versions card shows the owner's words only, quoted once
+ * (ui-compare-publish2 item 2): the quoted remarks joined, without the
+ * "Change requests:" prefix, the closing punctuation or the director's
+ * trailing comment. An apostrophe inside a remark ("I can't …") never ends
+ * a quote: a closing quote is followed by ";", ".", whitespace or the end.
+ * A note without quoted remarks is shown as it is.
+ */
+const QUOTED_REMARK = /'((?:[^']|'(?![';.]))*)'(?=;|\.|\s|$)/g;
+
+export function ownerNoteWords(causeQuote: string): string {
+  const words: string[] = [];
+  for (const match of causeQuote.matchAll(QUOTED_REMARK)) {
+    const inner = (match[1] ?? '').trim();
+    if (inner !== '') words.push(inner);
+  }
+  if (words.length === 0) return causeQuote.trim();
+  // Remarks read as separate sentences: a full stop between them when one
+  // remark does not end with punctuation.
+  return words.reduce((text, word) =>
+    /[.!?…]$/.test(text) ? `${text} ${word}` : `${text}; ${word}`,
+  );
+}
+
+/**
  * The one-line state after the rev label (handoff 04): "latest · watching",
  * "branch", "approved Dec 14", "first draft", failed or "rendering 68%".
  */

@@ -6,6 +6,12 @@ import path from "node:path";
 import { compileScene, type SceneCompileError } from "./compile.js";
 import { limitsForDuration, type RendererConfig } from "./config.js";
 import {
+  cleanupStaleWorkDirs,
+  readWorkerProgress,
+  WORKER_PROGRESS_FILE,
+  writeHeartbeat,
+} from "./heartbeat.js";
+import {
   type InputHashes,
   type JobRead,
   JobValidationError,
@@ -13,6 +19,7 @@ import {
   sha256File,
 } from "./job.js";
 import { runSandboxed, type SandboxRunResult, sandboxUnavailableMessage } from "./sandbox.js";
+import { frameCount, previewFrameList } from "./shared/job.js";
 
 export interface RenderError {
   code: string;
@@ -358,6 +365,23 @@ function readWorkerError(staging: string): RenderError | null {
 }
 
 const hrtimeMs = (): number => Number(process.hrtime.bigint()) / 1e6;
+const RENDER_FPS = 30;
+const HEARTBEAT_INTERVAL_MS = 1000;
+const activeJobs = new Map<string, number>();
+
+function activeJobIds(): ReadonlySet<string> {
+  return new Set(activeJobs.keys());
+}
+
+function activateJob(jobId: string): void {
+  activeJobs.set(jobId, (activeJobs.get(jobId) ?? 0) + 1);
+}
+
+function deactivateJob(jobId: string): void {
+  const count = activeJobs.get(jobId) ?? 0;
+  if (count <= 1) activeJobs.delete(jobId);
+  else activeJobs.set(jobId, count - 1);
+}
 
 function freshStaging(spool: string, jobId: string): string {
   const dir = path.join(spool, "out", `.tmp-${jobId}-${randomUUID().slice(0, 8)}`);
@@ -392,6 +416,7 @@ export async function renderJob(
     };
     return result;
   }
+  cleanupStaleWorkDirs(spool, activeJobIds());
   const outDir = path.join(spool, "out", jobId);
   let job: JobRead;
   try {
@@ -446,14 +471,35 @@ export async function renderJob(
   fs.mkdirSync(workDir, { recursive: true });
   fs.writeFileSync(path.join(workDir, "scene.js"), compiled.js);
   const staging = freshStaging(spool, jobId);
+  const framesTotal =
+    job.job.mode === "preview"
+      ? previewFrameList(job.job, RENDER_FPS).length
+      : frameCount(job.job.duration_ms, RENDER_FPS);
+  const updateHeartbeat = (): void => {
+    const progress = readWorkerProgress(staging);
+    writeHeartbeat(workDir, progress?.frames_done ?? 0, progress?.frames_total ?? framesTotal);
+  };
   let sandboxResult: SandboxRunResult;
+  let heartbeatTimer: NodeJS.Timeout | null = null;
+  activateJob(jobId);
   try {
+    updateHeartbeat();
+    heartbeatTimer = setInterval(() => {
+      try {
+        updateHeartbeat();
+      } catch {
+        // A transient filesystem error must not kill the render; retry next tick.
+      }
+    }, HEARTBEAT_INTERVAL_MS);
     sandboxResult = await runSandboxed(
       { ...config, limits: limitsForDuration(config.limits, job.job.duration_ms) },
       { jobId, inputDir: job.dir, sceneDir: workDir, stagingDir: staging },
       cancelPath,
     );
   } finally {
+    if (heartbeatTimer !== null) clearInterval(heartbeatTimer);
+    deactivateJob(jobId);
+    fs.rmSync(path.join(staging, WORKER_PROGRESS_FILE), { force: true });
     fs.rmSync(workDir, { recursive: true, force: true });
   }
   const elapsed = hrtimeMs() - started;
@@ -560,6 +606,7 @@ export interface SpoolRunSummary {
 }
 
 export async function processSpoolOnce(config: RendererConfig): Promise<SpoolRunSummary> {
+  cleanupStaleWorkDirs(config.spool, activeJobIds());
   const inDir = path.join(config.spool, "in");
   const ids = fs.existsSync(inDir)
     ? fs

@@ -8,7 +8,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ServerCapture } from '../capture/types';
-import { ApiError, apiGet, apiPost } from './client';
+import { ApiError, apiGet, apiPost, isNetworkFailure } from './client';
 import type {
   Card,
   HomeResponse,
@@ -32,10 +32,66 @@ export const queryKeys = {
   narration: (revisionId: string) => ['narration', revisionId] as const,
 };
 
+/* ---------- Offline-quiet querying ----------
+ *
+ * Going offline used to fire a burst of GET /api/home requests (the SSE
+ * stream replays the event history and every event invalidates the home
+ * query; while the browser is dropping the connection those refetches fail
+ * instantly and stack up — 212 requests in 24 ms were observed). The query
+ * layer now stays quiet without a network: while `navigator.onLine` is false
+ * a query does not retry (and react-query's `online` network mode holds the
+ * fetch itself), and a single refetch on reconnect brings it back — the same
+ * shape as the capture uploader, which backs off exponentially and resumes on
+ * the `online` event instead of hammering.
+ */
+
+/** True when the browser reports no network connection. */
+export function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+/** How many times a network failure is retried while online (backing off). */
+const NETWORK_RETRY_MAX = 4;
+
+/**
+ * Retry policy: no retries at all while offline (the query resumes once on
+ * reconnect), exponential backoff for network failures while online, and the
+ * default single retry for ordinary server errors.
+ */
+export function offlineAwareRetry(failureCount: number, error: unknown): boolean {
+  if (isBrowserOffline()) return false;
+  if (isNetworkFailure(error)) return failureCount < NETWORK_RETRY_MAX;
+  return failureCount < 1;
+}
+
+/**
+ * Backoff between retries, mirroring the capture uploader's `backoffDelay`:
+ * 500 ms doubling to a 15 s cap with equal jitter, so retries neither hammer
+ * a struggling server nor synchronise across queries.
+ */
+export function offlineBackoffDelay(attempt: number, random: () => number = Math.random): number {
+  const exponential = Math.min(15_000, 500 * 2 ** attempt);
+  return Math.round(exponential / 2 + random() * (exponential / 2));
+}
+
+/**
+ * Shared retry/refetch options for every read query: quiet while offline,
+ * backing off like the uploader, and resuming with one refetch on reconnect.
+ * Spread before a query's own options so a query can still override them
+ * (for example a card uses `retry: false`).
+ */
+export const offlineQueryOptions = {
+  retry: offlineAwareRetry,
+  retryDelay: (attempt: number) => offlineBackoffDelay(attempt),
+  refetchOnReconnect: true,
+  networkMode: 'online' as const,
+};
+
 /* ---------- Queries ---------- */
 
 export function useShell() {
   return useQuery({
+    ...offlineQueryOptions,
     queryKey: queryKeys.shell,
     queryFn: () => apiGet<ShellResponse>('/shell'),
   });
@@ -43,6 +99,7 @@ export function useShell() {
 
 export function useHome() {
   return useQuery({
+    ...offlineQueryOptions,
     queryKey: queryKeys.home,
     queryFn: () => apiGet<HomeResponse>('/home'),
   });
@@ -50,6 +107,7 @@ export function useHome() {
 
 export function useMessages(projectId?: string | null) {
   return useQuery({
+    ...offlineQueryOptions,
     queryKey: queryKeys.messages(projectId),
     queryFn: () =>
       apiGet<MessagesResponse>('/messages', { query: { project_id: projectId ?? '' } }),
@@ -58,6 +116,7 @@ export function useMessages(projectId?: string | null) {
 
 export function useProject(projectId: string) {
   return useQuery({
+    ...offlineQueryOptions,
     queryKey: queryKeys.project(projectId),
     queryFn: () => apiGet<ProjectResponse>(`/projects/${projectId}`),
     enabled: projectId.length > 0,
@@ -66,6 +125,7 @@ export function useProject(projectId: string) {
 
 export function useRevision(revisionId: string | null) {
   return useQuery({
+    ...offlineQueryOptions,
     queryKey: queryKeys.revision(revisionId ?? ''),
     queryFn: () => apiGet<Revision>(`/revisions/${revisionId ?? ''}`),
     enabled: revisionId !== null && revisionId.length > 0,
@@ -74,6 +134,7 @@ export function useRevision(revisionId: string | null) {
 
 export function useCard(cardId: string) {
   return useQuery({
+    ...offlineQueryOptions,
     queryKey: queryKeys.card(cardId),
     queryFn: () => apiGet<Card>(`/cards/${cardId}`),
     enabled: cardId.length > 0,
@@ -208,10 +269,12 @@ export function isStaleCardError(error: unknown): boolean {
  */
 export function useNarration(revisionId: string | null) {
   return useQuery({
+    ...offlineQueryOptions,
     queryKey: queryKeys.narration(revisionId ?? ''),
     queryFn: () => apiGet<Narration>(`/revisions/${revisionId ?? ''}/narration`),
     enabled: revisionId !== null && revisionId !== '',
     refetchInterval: (query) => {
+      if (isBrowserOffline()) return false;
       const narration = query.state.data;
       const checking =
         narration?.segments.some((segment) =>

@@ -109,6 +109,7 @@ from studio.production.creative.schemas import ScreenScript, Usage
 from studio.production.creative.screen_words import (
     run_language_check,
     run_screen_words_check,
+    screen_number_facts,
     spoken_words_not_shown,
 )
 from studio.production.creative.scripting import (
@@ -132,6 +133,7 @@ from studio.production.creative.state import (
     serialize_timing,
     voice_from_script,
 )
+from studio.production.creative.static_stretch import preview_static_facts
 from studio.production.creative.vision_agents import run_scene_judge
 from studio.production.media import narrate
 from studio.production.media.narration import NarrationResult, renarrate_reworded
@@ -1012,6 +1014,7 @@ async def _scene_edit(
     during: list[str],
     layout: list[str],
     size: list[str],
+    static_facts: list[str] | None = None,
 ) -> dict[str, Any]:
     cached = load_checkpoint(workdir, name)
     if cached is not None:
@@ -1030,6 +1033,7 @@ async def _scene_edit(
         sentences=sentence_frames(timing, screen),
         layout_facts=layout,
         size_facts=size,
+        static_facts=static_facts,
         speech=speech_prompt(timing, screen),
         models_cfg=models_config(),
     )
@@ -1100,6 +1104,7 @@ async def _compile_candidate_preview(
     plan: str,
     sheet_dir: Path,
     usages: list[dict[str, Any]],
+    claim_texts: list[str],
 ) -> dict[str, Any]:
     """Compile/preview a scene; compile and during repairs are bounded, never stops."""
     screen_json = _screen_json(script_out_json)
@@ -1144,8 +1149,19 @@ async def _compile_candidate_preview(
                 sentences,
             )
             usages.extend(words_out.get("usages") or [])
-            word_facts = spoken_words_not_shown(outcome.get("report") or {}, sentences) + list(
-                words_out.get("lines") or []
+            # The screen-number check is deterministic (scene source + renderer
+            # report): it never rides the model-check checkpoint, so a resumed
+            # run still catches a fabricated number.
+            number_facts = screen_number_facts(
+                outcome.get("report") or {},
+                scene_ts=code,
+                sentences=sentences,
+                claim_texts=claim_texts,
+            )
+            word_facts = (
+                spoken_words_not_shown(outcome.get("report") or {}, sentences)
+                + number_facts
+                + list(words_out.get("lines") or [])
             )
             return {
                 **outcome,
@@ -1461,6 +1477,18 @@ async def _build_scene_method(
     sheet_dir = workdir / "sheets"
     sheet_dir.mkdir(parents=True, exist_ok=True)
     start = json.loads(start_json)
+    # Every number drawn on screen must be one the video states (a spoken line
+    # or a cited claim) or one the scene marks as illustrative (a hash, a toy
+    # index, a computed constant): the claims this script cites feed the
+    # deterministic screen-number check beside the model screen checks.
+    screen_model = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
+    ledger = (start.get("input") or {}).get("claims") or {}
+    cited_ids = {claim_id for line in screen_model.lines for claim_id in line.claim_ids}
+    claim_texts = [
+        f"{claim.get('text', '')} {claim.get('quote') or ''}"
+        for claim_id, claim in ledger.items()
+        if claim_id in cited_ids
+    ]
     attempts: list[dict[str, Any]] = []
     # One nonce per run of the method: a restart sets the phases again, and a
     # retry is not silenced by the effects of the run before it.
@@ -1490,6 +1518,7 @@ async def _build_scene_method(
             plan="",
             sheet_dir=sheet_dir,
             usages=usages,
+            claim_texts=claim_texts,
         )
         if not compiled.get("valid"):
             raise RuntimeError("Combined parent scene failed: " + str(compiled.get("error")))
@@ -1548,6 +1577,7 @@ async def _build_scene_method(
                     plan=str(code_payload["plan"]),
                     sheet_dir=sheet_dir,
                     usages=usages,
+                    claim_texts=claim_texts,
                 )
                 if compiled.get("valid"):
                     preview_count += 1
@@ -1675,7 +1705,21 @@ async def _build_scene_method(
         for problem in best["layout_problems"]
         if str(problem.get("code", "")) == "object_cut_at_edge"
     ]
-    if misses or word_facts or silence_facts or during or cut_findings:
+    # A picture that never changes while the narration moves on feeds this correction like
+    # the other findings: the measured static stretch names the sentences it covers, so the
+    # chosen version is made to show them before the final render. What remains on the final
+    # render becomes a warning on the final_frames check (ADR 0007).
+    try:
+        static_facts = await asyncio.to_thread(
+            preview_static_facts,
+            chosen.get("preview") or {},
+            json.loads(timing_json),
+            ScreenScript.model_validate(json.loads(script_out_json)["screen"]),
+        )
+    except Exception as exc:  # noqa: BLE001 - a measured fact warns, never rejects
+        logger.warning("static stretch preview check failed (%s)", str(exc)[:200])
+        static_facts = []
+    if misses or word_facts or silence_facts or during or cut_findings or static_facts:
         await note("correction", "Correcting the chosen version", _SCENE_PROGRESS_CORRECTION)
         edited = await _scene_edit(
             workdir,
@@ -1690,6 +1734,7 @@ async def _build_scene_method(
             during,
             list(best["layout_facts"]),
             list(best["size_facts"]),
+            static_facts=static_facts,
         )
         usages.append(edited["usage"])
         compiled = await _compile_candidate_preview(
@@ -1702,6 +1747,7 @@ async def _build_scene_method(
             plan=str(best["plan"]),
             sheet_dir=sheet_dir,
             usages=usages,
+            claim_texts=claim_texts,
         )
         if not compiled.get("valid"):
             rounds.append(
@@ -1709,6 +1755,7 @@ async def _build_scene_method(
                     "round": 1,
                     "kept": "old",
                     "cut_findings": len(cut_findings),
+                    "static_findings": len(static_facts),
                     "reason": compiled.get("error") or "the correction did not compile",
                 }
             )
@@ -1751,6 +1798,7 @@ async def _build_scene_method(
                     "kept": kept,
                     "misses": len(compare.misses),
                     "cut_findings": len(cut_findings),
+                    "static_findings": len(static_facts),
                     "layout_problem_count": len(compiled["preview"].get("layout_problems") or []),
                 }
             )
@@ -1957,6 +2005,8 @@ async def _drive_produce(
             int(timing["duration_ms"]),
             final_json,
             "produce.final_sanity",
+            timing_json,
+            screen_json,
         )
         sanity = json.loads(sanity_json)
     else:
@@ -1994,6 +2044,8 @@ async def _drive_produce(
             int(timing["duration_ms"]),
             final_json,
             "produce.final_sanity",
+            timing_json,
+            screen_json,
         )
         sanity = json.loads(sanity_json)
     findings = list(best.get("findings") or [])

@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadConfig, type RendererConfig } from "./config.js";
+import { cleanupStaleWorkDirs } from "./heartbeat.js";
 import { jobSignature, processSpoolOnce, type RenderResult, renderJob } from "./renderer.js";
 
 interface CliArgs {
@@ -111,6 +112,7 @@ async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const config = loadConfig({ configPath: args.config });
   if (args.spool) config.spool = path.resolve(args.spool);
+  cleanupStaleWorkDirs(config.spool);
   if (args.job) {
     const result = await renderJob(config, args.job);
     logResult(result, args.json);

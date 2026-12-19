@@ -58,6 +58,11 @@ function ApprovalTarget({
   publishAt: string | null;
 }) {
   const { revision } = page;
+  /* The approval facts must agree with the field column: when no channel
+     is connected the row says so, never a placeholder like "your channel"
+     (ui-walk item 9: the card read "Channel → your channel" while the
+     dropdown said "No channel connected"). */
+  const connected = page.channel?.connected === true;
   const duration = revision.duration_ms !== null ? formatTimecode(revision.duration_ms) : null;
   const scheduled = privacy === 'private' && publishAt !== null;
   return (
@@ -87,7 +92,9 @@ function ApprovalTarget({
         </div>
         <div>
           <dt>Channel</dt>
-          <dd>{page.channel?.title ?? 'your channel'}</dd>
+          <dd data-testid="publish-approval-channel">
+            {connected && page.channel !== null ? page.channel.title : 'No channel connected'}
+          </dd>
         </div>
         <div>
           <dt>Visibility</dt>

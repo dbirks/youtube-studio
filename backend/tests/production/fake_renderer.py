@@ -140,6 +140,16 @@ def _begin_activity(spool: Path, job_id: str) -> tuple[Path, Path]:
     return work, staging
 
 
+def _write_heartbeat(work: Path, done: int, total: int) -> None:
+    """Write the same progress.json shape as the real host heartbeat."""
+    temporary = work / ".progress.json.tmp"
+    temporary.write_text(
+        json.dumps({"timestamp": time.time(), "frames_done": done, "frames_total": total}),
+        encoding="utf-8",
+    )
+    os.replace(temporary, work / "progress.json")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--spool", required=True)
@@ -153,6 +163,10 @@ def main() -> None:
     parser.add_argument("--stall", action="store_true")
     parser.add_argument("--stall-after-ms", type=int, default=1000)
     parser.add_argument("--hold-activity", action="store_true")
+    parser.add_argument("--heartbeat-stall", action="store_true")
+    parser.add_argument("--heartbeat-steady", action="store_true")
+    parser.add_argument("--heartbeat-ms", type=int, default=50)
+    parser.add_argument("--heartbeat-rounds", type=int, default=8)
     args = parser.parse_args()
     spool = Path(args.spool)
     hold = Path(args.hold_file) if args.hold_file else None
@@ -175,6 +189,26 @@ def main() -> None:
                     mode = json.loads((entry / "job.json").read_text()).get("mode")
                 except (OSError, ValueError):
                     mode = None
+                hashes = hashes_for(entry)
+                if args.heartbeat_stall or args.heartbeat_steady:
+                    if job_id in taken:
+                        continue
+                    taken.add(job_id)
+                    work, staging = _begin_activity(spool, job_id)
+                    (staging / "frames" / "frame-0000.png").write_bytes(FAKE_FRAME)
+                    total = max(1, args.heartbeat_rounds)
+                    if args.heartbeat_stall:
+                        _write_heartbeat(work, 0, total)
+                        # Simulate a dead renderer: its workspace remains, but
+                        # no further heartbeat or result is ever written.
+                        while True:
+                            time.sleep(1)
+                    for index in range(total):
+                        _write_heartbeat(work, index + 1, total)
+                        time.sleep(max(1, args.heartbeat_ms) / 1000)
+                    shutil.rmtree(work, ignore_errors=True)
+                    write_result(spool, job_id, mode or "", "done", None, hashes, staging=staging)
+                    continue
                 if args.stall or args.hold_activity:
                     if job_id in taken:
                         continue
@@ -192,7 +226,6 @@ def main() -> None:
                 if args.delay_ms:
                     time.sleep(args.delay_ms / 1000)
                 cancel = spool / "cancel" / job_id
-                hashes = hashes_for(entry)
                 if cancel.exists():
                     write_result(
                         spool,

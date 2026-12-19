@@ -96,27 +96,50 @@ test.describe('desktop layout', () => {
 test.describe('phone layout', () => {
   test.use({ viewport: PHONE_VIEWPORT });
 
-  test('side menu is hidden and there is no horizontal scroll', async ({ page }) => {
+  test('phone header: STUDIO, running pill and menu button, content below it', async ({ page }) => {
     await mockApi(page, { state: 'ready' });
     await page.goto('/');
     await expect(page.getByTestId('shell-side')).toBeHidden();
-    // Phone Home header: only STUDIO and "N running", 16px sides
-    // (canvas R2-phone-home.dc.html, visual review 3).
+    // Phone Home header: STUDIO, "N running" and the phone menu button
+    // (canvas R2-phone-home.dc.html, visual review 3; the menu arrived with
+    // the phone-menu walk, so the right edge is no longer a bare 16px).
     await expect(page.getByTestId('phone-running')).toHaveText('2 running');
     await expect(page.getByLabel('Breadcrumb')).toHaveCount(0);
     const header = page.getByTestId('shell-header');
     const headerBox = await header.boundingBox();
     const wordmark = await header.getByText('STUDIO').boundingBox();
     const running = await page.getByTestId('phone-running').boundingBox();
+    const menu = await page.getByTestId('phone-menu-button').boundingBox();
     expect(headerBox).not.toBeNull();
     expect(wordmark).not.toBeNull();
     expect(running).not.toBeNull();
+    expect(menu).not.toBeNull();
+    // Header stays slim: at most 72px tall.
+    expect(headerBox?.height ?? 0).toBeLessThanOrEqual(72);
+    // Touch targets are at least 44px. "N running" on phone Home is
+    // informational text, not a link, so it only has to sit inside the
+    // header without overlapping its neighbours.
+    expect(wordmark?.height ?? 0).toBeGreaterThanOrEqual(44);
+    expect(running?.y ?? 0).toBeGreaterThanOrEqual(headerBox?.y ?? 0);
+    expect((running?.y ?? 0) + (running?.height ?? 0)).toBeLessThanOrEqual(
+      (headerBox?.y ?? 0) + (headerBox?.height ?? 0),
+    );
+    expect(menu?.width ?? 0).toBeGreaterThanOrEqual(44);
+    expect(menu?.height ?? 0).toBeGreaterThanOrEqual(44);
+    // The wordmark keeps its 16px left edge; the menu button keeps the
+    // 16px right edge; nothing overlaps: wordmark, pill, menu in a row.
     expect(Math.round(wordmark?.x ?? 0)).toBe(16);
     expect(
       Math.round(
-        (headerBox?.x ?? 0) + (headerBox?.width ?? 0) - (running?.x ?? 0) - (running?.width ?? 0),
+        (headerBox?.x ?? 0) + (headerBox?.width ?? 0) - (menu?.x ?? 0) - (menu?.width ?? 0),
       ),
     ).toBe(16);
+    expect((wordmark?.x ?? 0) + (wordmark?.width ?? 0)).toBeLessThanOrEqual(running?.x ?? 0);
+    expect((running?.x ?? 0) + (running?.width ?? 0)).toBeLessThanOrEqual(menu?.x ?? 0);
+    // Content starts below the header, not under it.
+    const mainBox = await page.getByTestId('shell-main').boundingBox();
+    expect(mainBox).not.toBeNull();
+    expect(mainBox?.y ?? 0).toBeGreaterThanOrEqual((headerBox?.y ?? 0) + (headerBox?.height ?? 0));
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );

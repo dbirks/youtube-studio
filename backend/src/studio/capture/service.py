@@ -274,6 +274,18 @@ async def put_chunk(
                     "missing_seqs": progress["missing_seqs"],
                 }
             else:
+                if cap.state == "discarded":
+                    # Walk item #1: an upload in flight when the owner hit
+                    # "Discard for good". 410 (not 409) tells the client the
+                    # upload is done for good: it drops the chunk instead of
+                    # surfacing "capture is not recording" on a recording the
+                    # owner already threw away.
+                    raise ApiError(
+                        410,
+                        "capture_discarded",
+                        "capture was discarded; the late chunk is dropped",
+                        seq=seq,
+                    )
                 if cap.state != "recording":
                     raise ApiError(
                         409, "not_recording", "capture is not recording", state=cap.state

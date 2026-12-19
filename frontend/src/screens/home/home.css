@@ -171,6 +171,10 @@ button.chip--candidate:hover {
   font-size: 15px;
   font-weight: 600;
 }
+.home-aside__mic-ok {
+  font-size: 12px;
+  color: var(--ok);
+}
 .home-aside__label-row {
   display: flex;
   justify-content: space-between;

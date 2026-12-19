@@ -26,6 +26,16 @@ const CHECKS = [
     detail: '18 cues · 0 mismatches',
   },
   {
+    // The raw token diff the backend stores (voice/verify.py WordDiff
+    // .describe()); the card shows one plain sentence and keeps this behind
+    // Details (ui-compare-publish2 item 3).
+    code: 'words',
+    label: 'Spoken words match the script',
+    status: 'warn' as const,
+    detail:
+      "omitted: expected 'grams,' (201), heard '-' (None); substituted: expected 'chews' (105), heard 'chooses' (105); heard: 'Every token adds one row.'",
+  },
+  {
     code: 'claims',
     label: 'Claims',
     status: 'warn' as const,
@@ -102,7 +112,9 @@ export function publishPage(
         channel: { id: 'ch1', title: 'Growing shelf (test)', connected: true, test_mode: true },
       };
     case 'not-connected':
-      return { ...base, channel: null };
+      // No channel, so the page carries no playlists either: the Playlists
+      // field says so plainly (ui-compare-publish2 item 3).
+      return { ...base, channel: null, playlists: [] };
     case 'earlier-uploads':
       return {
         ...base,

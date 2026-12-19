@@ -27,6 +27,26 @@ their feature slices are built.
 | `pnpm test`      | Vitest unit/component tests                                                                                                 |
 | `pnpm e2e`       | Builds, then Playwright against `vite preview` (routes at 1440×900 and 390×844, layout assertions, screenshots into `out/`) |
 
+## Testing
+
+- Unit/component tests: `pnpm test` (Vitest, `src/**/*.test.{ts,tsx}`).
+- E2E: `pnpm e2e` builds the app, starts `vite preview`, and runs the
+  Playwright suite in `e2e/`. Most specs run against a mocked API; the
+  real-server specs (`real`, `capture-*`, `review-voice`, `narrate-*`,
+  `publish-real`) start their own throwaway `studio serve` backend and Vite
+  dev server. They need the development Postgres on `127.0.0.1:55440`
+  (`studio`/`studio`), the backend dependencies (`uv sync` in `backend/`),
+  `ffmpeg`, and Playwright's Chromium (`pnpm exec playwright install chromium`).
+- **Parallel runs are safe.** Every run picks its own preview port (set
+  `E2E_PORT` to pin one; otherwise a free port is chosen once per run) and
+  creates its own databases — `studio_e2e_real_<run>`,
+  `studio_e2e_capture_<run>`, and friends, suffixed with the run's id — in
+  the Playwright global setup, migrates them once, and drops them in the
+  global teardown (`e2e/real-db.ts`, `e2e/global-setup.ts`). Two runs on one
+  machine, or two checkouts of this repo, never share a port or a schema, so
+  `alembic upgrade head` never races. The backend pytest suite isolates the
+  same way (`backend/tests/conftest.py`: one private database per session).
+
 ## Layout
 
 - `src/styles/tokens.css` — every design token from the handoff table

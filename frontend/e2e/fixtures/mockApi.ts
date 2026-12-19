@@ -30,6 +30,16 @@ export interface MockOptions {
     state: 'ok' | 'differs' | 'failed';
     capture_id?: string;
   }>;
+  /**
+   * Extra ready candidates appended to the project (the live project grew
+   * to 8; the viewport-fit test needs a long candidate list). Each gets one
+   * ready revision older than the fixture's newest, so the default
+   * selection never moves.
+   */
+  extraReadyCandidates?: number;
+  /** The project answers 404: every project route must say it does not
+   * exist instead of "can't reach the server" (ui-review-fit2 item 3). */
+  projectNotFound?: boolean;
 }
 
 function json(route: Route, body: unknown, status = 200): Promise<void> {
@@ -342,6 +352,17 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
         return;
       } else if (chunkSeq !== null && method === 'PUT') {
         const seq = Number(chunkSeq);
+        if (capture.state === 'discarded') {
+          // Contract: a late chunk for a discarded capture gets 410
+          // capture_discarded (walk item #1), never 409 not_recording.
+          await error(
+            route,
+            'capture_discarded',
+            'capture was discarded; the late chunk is dropped',
+            410,
+          );
+          return;
+        }
         const durationMs = Number(route.request().headers()['x-chunk-duration-ms'] ?? 3_000);
         capture.saved_through_ms += Math.max(0, durationMs);
         capture.next_seq = Math.max(capture.next_seq, seq + 1);
@@ -407,12 +428,60 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
       });
       return;
     }
+    if (path === '/api/publishing' && route.request().method() === 'GET') {
+      // GET /api/publishing (contract): the upload list, newest activity
+      // first. SAMPLE rows in the shape the publishing screen reads
+      // (docs/contracts/app.md); publishing.spec.ts owns the screen's own
+      // richer fixture, this keeps the shared fixture whole so routes.spec
+      // can visit /publishing without a backend.
+      await json(route, {
+        items: [
+          {
+            revision_id: 'r3',
+            project_id: data.PROJECT_ID,
+            title: `${data.project.title} · rev 3`,
+            poster_url: '/api/media/poster-1.png',
+            state: 'uploading',
+            youtube_url: null,
+            at: '2026-12-16T17:10:00Z',
+          },
+          {
+            revision_id: 'r-c2-1',
+            project_id: data.PROJECT_ID,
+            title: 'Bytes per token',
+            poster_url: '/api/media/poster-2.png',
+            state: 'published',
+            youtube_url: 'https://youtube.com/watch?v=sample01',
+            at: '2026-12-14T09:00:00Z',
+          },
+        ],
+      });
+      return;
+    }
     if (/^\/api\/projects\/[^/]+$/.test(path)) {
+      if (options.projectNotFound === true) {
+        await error(route, 'not_found', 'No such project.', 404);
+        return;
+      }
       // The list reports the same state as the revision itself.
       const project = data.projectResponse(state);
+      const extra = options.extraReadyCandidates ?? 0;
+      const extraCandidates = Array.from({ length: extra }, (_, index) => {
+        const id = `c-extra-${index + 1}`;
+        const revisionId = `r-extra-${index + 1}`;
+        return {
+          id,
+          project_id: data.PROJECT_ID,
+          title: `Extra candidate ${index + 1}`,
+          idea: 'A list-length fixture.',
+          position: 6 + index,
+          latest_ready_revision_id: revisionId,
+          revisions: [data.readySummary(revisionId, id, 1, 30_000 + index, '2026-12-16T15:00:00Z')],
+        };
+      });
       await json(route, {
         ...project,
-        candidates: project.candidates.map((candidate) => ({
+        candidates: [...project.candidates, ...extraCandidates].map((candidate) => ({
           ...candidate,
           revisions: candidate.revisions.map((summary) => {
             const now = retriedRevisionIds.has(summary.id)
@@ -693,6 +762,15 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
       return;
     }
 
-    await error(route, 'not_found', `No fixture for ${path}.`, 404);
+    /* Guard: the handlers above are the whole mocked /api surface. Anything
+       else means a screen asks for a route the fixture does not know. Fail
+       the test loudly here instead of answering a silent 404 the page could
+       swallow — or letting vite preview proxy the request to a backend that
+       is not running (GitHub CI run 50489367426: ECONNREFUSED 127.0.0.1:8000
+       on routes the fixtures never covered). */
+    throw new Error(
+      `UNMOCKED API route: no fixture handler for ${route.request().method()} ${path}. ` +
+        'Add a handler to e2e/fixtures/mockApi.ts so the mocked tests never reach a backend.',
+    );
   });
 }

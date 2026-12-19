@@ -42,6 +42,10 @@ class UvicornProcess:
             **os.environ,
             "STUDIO_DATABASE_URL": self.database_url,
             "STUDIO_MEDIA_DIR": str(self.media_dir),
+            # These tests cover capture recovery, not director/ASR.  The default
+            # api+worker roles can claim the new transcription job before the
+            # first poll and legitimately move it to running or failed.
+            "STUDIO_ROLES": "api",
         }
         self.process = subprocess.Popen(
             [

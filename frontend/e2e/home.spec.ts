@@ -260,9 +260,10 @@ test.describe('home: partial', () => {
     const dashed = page.locator('.chip--dashed', { hasText: 'Where memory goes' });
     await expect(dashed).toBeVisible();
     await expect(page.getByText('The model endpoint timed out twice.')).toBeVisible();
-    // Usage review 2: the count is the activity list — three pieces are
-    // running or queued; the failed task shows below with its reason, uncounted.
-    await expect(page.getByText(/WORKING NOW · 3/)).toBeVisible();
+    // Usage review 2 + ui-walk item 11: the header count matches the rows
+    // listed — three running or queued pieces, and the failed task below is
+    // said as "need you" work instead of sitting silently under a 0 count.
+    await expect(page.getByText(/WORKING NOW · 3 · 1 NEED YOU/)).toBeVisible();
     await expect(page.getByText('GPU busy')).toBeVisible();
     await expectNoHorizontalScroll(page);
     await page.screenshot({ path: `${SCREENSHOTS}/home-partial-1440x900.png` });
