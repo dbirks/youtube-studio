@@ -49,6 +49,7 @@ export function createLevelMeter(
   let analyser: AnalyserNode | null = null;
   let buffer: Float32Array<ArrayBuffer> | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
+  let gestureHandler: (() => void) | null = null;
 
   let level = 0;
   let lastSpeechAt: number | null = null;
@@ -71,8 +72,23 @@ export function createLevelMeter(
     }
   };
 
+  /**
+   * A context created without a user gesture — recording auto-starts right
+   * after navigating from Home — begins suspended. Browsers only allow
+   * resume() after activation, so retry on every sample and on the next tap
+   * or key press; until then the level is honestly zero.
+   */
+  const ensureRunning = (): void => {
+    if (audioContext && audioContext.state === 'suspended') {
+      void audioContext.resume().catch(() => undefined);
+    }
+  };
+
   const readAnalyser = () => {
     if (!analyser || !buffer) return;
+    // A suspended context meters pure zero (the waveform would sit flat no
+    // matter how loudly he speaks): keep trying to resume it.
+    ensureRunning();
     analyser.getFloatTimeDomainData(buffer);
     let sum = 0;
     for (let i = 0; i < buffer.length; i += 1) {
@@ -93,6 +109,10 @@ export function createLevelMeter(
         source.connect(analyser);
         buffer = new Float32Array(analyser.fftSize);
         lastSampleAt = clock();
+        ensureRunning();
+        gestureHandler = ensureRunning;
+        document.addEventListener('pointerdown', gestureHandler);
+        document.addEventListener('keydown', gestureHandler);
         timer = setInterval(readAnalyser, SAMPLE_INTERVAL_MS);
       } catch {
         // No Web Audio (rare): the meter stays flat; silence rules still run
@@ -104,6 +124,11 @@ export function createLevelMeter(
       if (timer !== null) {
         clearInterval(timer);
         timer = null;
+      }
+      if (gestureHandler) {
+        document.removeEventListener('pointerdown', gestureHandler);
+        document.removeEventListener('keydown', gestureHandler);
+        gestureHandler = null;
       }
       if (audioContext) {
         void audioContext.close().catch(() => undefined);

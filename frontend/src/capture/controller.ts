@@ -38,7 +38,9 @@ import { createUploader, type Uploader } from './uploader';
 export interface CaptureServerStatus {
   state: ServerCapture['state'];
   audioProblem: AudioProblem | null;
-  transcription: 'pending' | null;
+  transcription: ServerCapture['transcription'];
+  /** One-line reason when the transcription job failed. */
+  transcriptionFailure: string | null;
 }
 
 export interface CaptureSnapshot {
@@ -167,6 +169,22 @@ function plainAudioProblem(problem: AudioProblem): { title: string; body: string
   };
 }
 
+/** Transcription states where the server is still working on the note. */
+const TRANSCRIPTION_WAITING = new Set(['pending', 'queued', 'running']);
+
+/**
+ * True while the server still owes the client an update: the capture is
+ * processing, or its transcription job is pending/queued/running. The sent
+ * watch keeps polling through these so the pending text clears (or turns
+ * into the failure line) without a page reload.
+ */
+function isServerWatchPending(capture: ServerCapture): boolean {
+  return (
+    capture.state === 'processing' ||
+    (capture.transcription !== null && TRANSCRIPTION_WAITING.has(capture.transcription))
+  );
+}
+
 export function describeServerStatus(status: CaptureServerStatus | null): string | null {
   if (!status) return null;
   if (status.audioProblem) {
@@ -182,7 +200,17 @@ export function describeServerStatus(status: CaptureServerStatus | null): string
   if (status.state === 'discarded') {
     return 'The server discarded this recording, so no transcript will be made.';
   }
-  if (status.state === 'finalized' && status.transcription === 'pending') {
+  if (status.state === 'finalized' && status.transcription === 'failed') {
+    const detail = status.transcriptionFailure?.trim();
+    return detail === undefined || detail === ''
+      ? 'This voice note could not be processed. The recording is kept; you can try again.'
+      : `This voice note could not be processed: ${detail}`;
+  }
+  if (
+    status.state === 'finalized' &&
+    status.transcription !== null &&
+    TRANSCRIPTION_WAITING.has(status.transcription)
+  ) {
     return 'The recording is saved; the server is still finishing the transcript.';
   }
   return null;
@@ -866,8 +894,12 @@ export class CaptureController {
       } catch (error) {
         if (this.isRetryable(error)) {
           await this.ensureServerCapture();
-          if (!this.meta || this.meta.serverId) continue;
-          if (this.snapshot.error) return;
+          if (!this.meta) return;
+          if (!this.meta.serverId && this.snapshot.error) return;
+          // Safety net: the uploader backs off internally now (0.5 s -> 15 s,
+          // resetting and waking on `online`), so this branch is rare. It
+          // must never spin — the offline fault fired 194 requests in ~10 s
+          // from an immediate `continue` here.
           await this.waitOnlineOrTimeout();
           continue;
         }
@@ -1012,14 +1044,14 @@ export class CaptureController {
     this.stopServerWatch();
     this.sentServerId = serverId;
     this.applyServerStatus(capture);
-    if (capture.state !== 'processing') return;
+    if (!isServerWatchPending(capture)) return;
     const poll = async (): Promise<void> => {
       if (this.sentServerId !== serverId) return;
       try {
         const next = await this.api.getCapture(serverId);
         if (this.sentServerId !== serverId) return;
         this.applyServerStatus(next);
-        if (next.state === 'processing') schedule();
+        if (isServerWatchPending(next)) schedule();
       } catch {
         if (this.sentServerId === serverId) schedule();
       }
@@ -1039,8 +1071,38 @@ export class CaptureController {
         state: capture.state,
         audioProblem: capture.audio_problem ?? null,
         transcription: capture.transcription,
+        transcriptionFailure: capture.transcription_failure ?? null,
       },
     });
+  }
+
+  /**
+   * "Try again" for a sent recording whose transcription failed: re-queue
+   * the job (POST /api/captures/{id}/retry), then watch the server again so
+   * the pending text returns and the failure clears when the retry lands.
+   * A 409 means the job is already queued, running or done — the refresh
+   * below shows the truth either way.
+   */
+  async retryTranscription(): Promise<void> {
+    const serverId = this.sentServerId;
+    if (serverId === null) {
+      this.refuse('There is nothing to retry: no sent recording is being watched.');
+      return;
+    }
+    this.set({ error: null, notice: null });
+    try {
+      await this.api.retryCapture(serverId);
+    } catch {
+      // The status refresh below shows the server's truth; a transient error
+      // here does not strand the note, the poll keeps running.
+    }
+    try {
+      const next = await this.api.getCapture(serverId);
+      if (this.sentServerId !== serverId) return;
+      this.watchServerStatus(serverId, next);
+    } catch {
+      // Keep the current status; the owner can press again.
+    }
   }
 
   private stopServerWatch(): void {

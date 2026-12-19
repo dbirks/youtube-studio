@@ -21,12 +21,13 @@ import {
   useState,
 } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { ApiError } from '../../api/client';
+import { ApiError, isNetworkFailure, isNotFound } from '../../api/client';
 import { useProject, useRevision, useRevisionRetry, useRevisionStop } from '../../api/queries';
 import type { Candidate, Revision, RevisionSummary } from '../../api/types';
 import { CaptureStateBanners, isLiveState } from '../../capture/states';
 import { Button, Card, ProgressBar, SectionLabel } from '../../ui';
 import { formatClock, useCaptureController } from '../capture/useCaptureController';
+import { ProjectNotFound } from '../project-entry/ProjectNotFound';
 import { MissingVideo } from '../review/MissingVideo';
 import { isStoppableRevision, isStoppedRevision, STOPPED_DETAIL } from '../review/stop';
 import { useCombine } from './queries';
@@ -67,10 +68,28 @@ function revLabel(revision: RevisionSummary, all: RevisionSummary[]): string {
 }
 
 function isEndpointDown(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    (error.code === 'network_error' || error.status === 0 || error.status >= 500)
-  );
+  return error instanceof ApiError && (isNetworkFailure(error) || error.status >= 500);
+}
+
+/**
+ * The candidate's own one-line mental model (handoff 03): the treatment's
+ * "Mental model:" paragraph. The revision's mental_object summary is the
+ * shared research paragraph — the same text sits under every candidate of
+ * one project — so it is only the last resort (ui-screens-fit item 2).
+ */
+function mentalModelLine(entry: ReadyRevision | null, loaded: Revision | null): string {
+  const idea = entry?.candidate.idea ?? '';
+  const marker = 'Mental model:';
+  const markerIndex = idea.indexOf(marker);
+  const afterMarker = markerIndex >= 0 ? idea.slice(markerIndex + marker.length) : idea;
+  const body = firstLine(afterMarker);
+  if (body !== '') return body;
+  return firstLine(loaded?.mental_object.summary ?? '');
+}
+
+/** The first line of a block of text, trimmed. */
+function firstLine(text: string): string {
+  return (text.split('\n')[0] ?? '').trim();
 }
 
 /**
@@ -315,6 +334,13 @@ export default function CompareScreen() {
     );
   }
   if (projectQuery.isError) {
+    if (isNotFound(projectQuery.error)) {
+      return (
+        <div className="compare" data-testid="compare-not-found">
+          <ProjectNotFound />
+        </div>
+      );
+    }
     const down = isEndpointDown(projectQuery.error);
     return (
       <div className="compare" data-testid={down ? 'compare-down' : 'compare-error'}>
@@ -435,7 +461,7 @@ export default function CompareScreen() {
         className="compare__mental"
         data-testid={side === 'a' ? 'compare-mental-a' : 'compare-mental-b'}
       >
-        {loaded?.mental_object.summary ?? entry?.candidate.idea ?? ''}
+        {mentalModelLine(entry, loaded)}
       </p>
     </div>
   );

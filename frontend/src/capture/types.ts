@@ -97,7 +97,14 @@ export interface ServerCapture {
   missing_seqs: number[];
   highest_seq?: number;
   interrupted: boolean;
-  transcription: 'pending' | null;
+  /**
+   * The transcription job's real state: null until finalize creates the job,
+   * "queued" after a Retry press re-queued a failed job, "failed" with a
+   * one-line reason in `transcription_failure`.
+   */
+  transcription: 'pending' | 'queued' | 'running' | 'done' | 'failed' | null;
+  /** One-line reason when the transcription job failed; null otherwise. */
+  transcription_failure: string | null;
   audio_problem: AudioProblem | null;
 }
 

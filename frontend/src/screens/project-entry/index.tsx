@@ -8,10 +8,10 @@
  */
 
 import { Link, Navigate, useParams } from 'react-router';
-import { ApiError } from '../../api/client';
+import { ApiError, isNetworkFailure, isNotFound } from '../../api/client';
 import { useProject } from '../../api/queries';
 import { Button } from '../../ui';
-import NotFoundScreen from '../not-found';
+import { ProjectNotFound } from './ProjectNotFound';
 
 /** The side menu's rule (SideMenu.projectHref via shell data): review when
  * there is something to review, research while there is not. */
@@ -20,10 +20,7 @@ export function hasVideoToReview(state: string, suggestedRevisionId: string | nu
 }
 
 function isEndpointDown(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    (error.code === 'network_error' || error.status === 0 || error.status >= 500)
-  );
+  return error instanceof ApiError && (isNetworkFailure(error) || error.status >= 500);
 }
 
 export default function ProjectEntryScreen() {
@@ -35,8 +32,8 @@ export default function ProjectEntryScreen() {
   }
 
   if (projectQuery.isError) {
-    if (projectQuery.error instanceof ApiError && projectQuery.error.status === 404) {
-      return <NotFoundScreen />;
+    if (isNotFound(projectQuery.error)) {
+      return <ProjectNotFound />;
     }
     const down = isEndpointDown(projectQuery.error);
     return (

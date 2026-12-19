@@ -11,12 +11,19 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { ApiError } from '../../api/client';
+import { ApiError, isNetworkFailure, isNotFound } from '../../api/client';
 import { useProject, useRevision } from '../../api/queries';
 import type { Candidate, RevisionSummary } from '../../api/types';
 import { Button, Poster, RevisionFailure, SectionLabel } from '../../ui';
+import { ProjectNotFound } from '../project-entry/ProjectNotFound';
 import { MissingVideo } from '../review/MissingVideo';
-import { formatRevisionDate, isRevisionRunning, revisionStatus } from './format';
+import {
+  formatRevisionDate,
+  hasRawChangeDetail,
+  isRevisionRunning,
+  oneLineChangeSummary,
+  revisionStatus,
+} from './format';
 import { useRestoreRevision } from './queries';
 import './versions.css';
 
@@ -31,10 +38,7 @@ function useBodyScreen(name: string): void {
 }
 
 function isEndpointDown(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    (error.code === 'network_error' || error.status === 0 || error.status >= 500)
-  );
+  return error instanceof ApiError && (isNetworkFailure(error) || error.status >= 500);
 }
 
 /** Newest first: number descending, then ready time descending. */
@@ -128,6 +132,13 @@ export default function VersionsScreen() {
     );
   }
   if (projectQuery.isError) {
+    if (isNotFound(projectQuery.error)) {
+      return (
+        <div className="versions" data-testid="versions-not-found">
+          <ProjectNotFound />
+        </div>
+      );
+    }
     const down = isEndpointDown(projectQuery.error);
     return (
       <div className="versions" data-testid={down ? 'versions-down' : 'versions-error'}>
@@ -226,53 +237,63 @@ export default function VersionsScreen() {
               const status = revisionStatus(revision, revision.id === latestReadyId);
               const isSelected = selected?.id === revision.id;
               const label = labels.get(revision.id) ?? `rev ${String(revision.number)}`;
+              /* One line of what changed plus the short remark quote; the
+                 raw comparison text stays behind "Show details". */
+              const changeLine = oneLineChangeSummary(revision.change_summary);
               return (
-                <button
-                  key={revision.id}
-                  type="button"
-                  className={`versions__row${isSelected ? ' versions__row--selected' : ''}${revision.branch ? ' versions__row--branch' : ''}`}
-                  aria-pressed={isSelected}
-                  data-testid="versions-row"
-                  data-revision-id={revision.id}
-                  onClick={() => {
-                    setSelectedId(revision.id);
-                    setActionNote(null);
-                  }}
-                >
-                  <span className="versions__row-thumb">
-                    {revision.state === 'ready' ? (
-                      <VersionsThumb revision={revision} />
-                    ) : (
-                      <span
-                        className={`versions__row-thumb-placeholder${isRevisionRunning(revision) ? ' versions__row-thumb-placeholder--dashed' : ''}`}
-                        aria-hidden="true"
-                      />
-                    )}
-                  </span>
-                  <span className="versions__row-body">
-                    <span className="versions__row-line1">
-                      <span className="mono versions__row-rev">{label}</span>
-                      {status.text !== '' ? (
+                <div className="versions__item" key={revision.id}>
+                  <button
+                    type="button"
+                    className={`versions__row${isSelected ? ' versions__row--selected' : ''}${revision.branch ? ' versions__row--branch' : ''}`}
+                    aria-pressed={isSelected}
+                    data-testid="versions-row"
+                    data-revision-id={revision.id}
+                    onClick={() => {
+                      setSelectedId(revision.id);
+                      setActionNote(null);
+                    }}
+                  >
+                    <span className="versions__row-thumb">
+                      {revision.state === 'ready' ? (
+                        <VersionsThumb revision={revision} />
+                      ) : (
                         <span
-                          className={`versions__row-status versions__row-status--${status.colour ?? 'muted'}`}
-                        >
-                          {status.text}
+                          className={`versions__row-thumb-placeholder${isRevisionRunning(revision) ? ' versions__row-thumb-placeholder--dashed' : ''}`}
+                          aria-hidden="true"
+                        />
+                      )}
+                    </span>
+                    <span className="versions__row-body">
+                      <span className="versions__row-line1">
+                        <span className="mono versions__row-rev">{label}</span>
+                        {status.text !== '' ? (
+                          <span
+                            className={`versions__row-status versions__row-status--${status.colour ?? 'muted'}`}
+                          >
+                            {status.text}
+                          </span>
+                        ) : null}
+                        <span className="mono versions__row-date">
+                          {formatRevisionDate(revision.ready_at)}
+                        </span>
+                      </span>
+                      {changeLine !== '' ? (
+                        <span className="versions__row-change">{changeLine}</span>
+                      ) : null}
+                      {revision.cause_quote !== null && revision.cause_quote !== '' ? (
+                        <span className="versions__row-cause">
+                          Your note: “{revision.cause_quote}”
                         </span>
                       ) : null}
-                      <span className="mono versions__row-date">
-                        {formatRevisionDate(revision.ready_at)}
-                      </span>
                     </span>
-                    {revision.change_summary !== '' ? (
-                      <span className="versions__row-change">{revision.change_summary}</span>
-                    ) : null}
-                    {revision.cause_quote !== null ? (
-                      <span className="versions__row-cause">
-                        Your note: “{revision.cause_quote}”
-                      </span>
-                    ) : null}
-                  </span>
-                </button>
+                  </button>
+                  {hasRawChangeDetail(revision.change_summary) ? (
+                    <details className="versions__details">
+                      <summary>Show details</summary>
+                      <p className="versions__details-text">{revision.change_summary}</p>
+                    </details>
+                  ) : null}
+                </div>
               );
             })}
           </div>
@@ -344,17 +365,16 @@ export default function VersionsScreen() {
             {selectedReady ? (
               <>
                 <div className="versions__preview-actions">
-                  {/* Restoring the newest revision as a new one says nothing;
-                      restore exists for older revisions. */}
-                  {selected.id !== latestReadyId ? (
-                    <Button
-                      data-testid="versions-restore"
-                      disabled={restore.isPending}
-                      onClick={() => runRestore('revision')}
-                    >
-                      Restore as rev {String(nextNumber)}
-                    </Button>
-                  ) : null}
+                  {/* Restore POSTs /restore and never overwrites: it is
+                      offered for every finished revision, the newest one
+                      included (ui-screens-fit item 3). */}
+                  <Button
+                    data-testid="versions-restore"
+                    disabled={restore.isPending}
+                    onClick={() => runRestore('revision')}
+                  >
+                    Restore as rev {String(nextNumber)}
+                  </Button>
                   <Button
                     data-testid="versions-branch"
                     disabled={restore.isPending}

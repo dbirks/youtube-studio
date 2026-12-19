@@ -19,6 +19,8 @@ export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error' | 'unsaved';
 
 interface ApprovalCardProps {
   page: PublishPage;
+  /** The video's own title (its candidate), for the headings. */
+  videoTitle: string;
   /** Privacy currently on screen (the local draft). */
   privacy: keyof typeof PRIVACY_LABELS;
   publishAt: string | null;
@@ -46,10 +48,12 @@ interface ApprovalCardProps {
  */
 function ApprovalTarget({
   page,
+  videoTitle,
   privacy,
   publishAt,
 }: {
   page: PublishPage;
+  videoTitle: string;
   privacy: keyof typeof PRIVACY_LABELS;
   publishAt: string | null;
 }) {
@@ -65,7 +69,7 @@ function ApprovalTarget({
         poster={revision.poster_url ?? undefined}
         controls
         preload="metadata"
-        aria-label={`The video you are approving: ${revisionHeading(revision.title, revision.number)}`}
+        aria-label={`The video you are approving: ${revisionHeading(videoTitle, revision.number)}`}
         data-testid="publish-approval-video"
       />
       <dl className="publish__approval-facts">
@@ -75,7 +79,7 @@ function ApprovalTarget({
         </div>
         <div>
           <dt>Version</dt>
-          <dd>{revisionHeading(revision.title, revision.number)}</dd>
+          <dd>{revisionHeading(videoTitle, revision.number)}</dd>
         </div>
         <div>
           <dt>Length</dt>
@@ -101,6 +105,7 @@ function ApprovalTarget({
 
 export function ApprovalCard({
   page,
+  videoTitle,
   privacy,
   publishAt,
   saveStatus,
@@ -174,7 +179,12 @@ export function ApprovalCard({
         </span>
       ) : !connected ? (
         <>
-          <ApprovalTarget page={page} privacy={privacy} publishAt={publishAt} />
+          <ApprovalTarget
+            page={page}
+            videoTitle={videoTitle}
+            privacy={privacy}
+            publishAt={publishAt}
+          />
           <span className="publish__approval-text" data-testid="publish-not-connected">
             No YouTube channel is connected, so nothing can be uploaded. Connect a channel in
             Settings → YouTube channel, or download the files and upload them yourself.
@@ -185,7 +195,12 @@ export function ApprovalCard({
         </>
       ) : (
         <>
-          <ApprovalTarget page={page} privacy={privacy} publishAt={publishAt} />
+          <ApprovalTarget
+            page={page}
+            videoTitle={videoTitle}
+            privacy={privacy}
+            publishAt={publishAt}
+          />
           <span className="publish__approval-text">{approvalSentence}</span>
           <span className="publish__approval-note">
             Changing the video or any field above clears the approval. The director can't publish on

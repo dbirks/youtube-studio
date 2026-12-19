@@ -1,11 +1,11 @@
 """DBOS workflow for captures: review sessions become pinned remarks and jobs.
 
 ``capture_workflow`` is the single intake entry point for finalized captures.
-Kind ``review`` (and kind ``note`` that resolves to a named video) runs the
-review pipeline: transcription, word timings, a plan of checked items, then
-remarks, one start_revise job per candidate, and one reply. Any other note is
-delegated, unchanged, to the existing triage chain so normal notes keep their
-exact behavior.
+Kind ``review`` (and kind ``note`` whose plan shows it clearly refers to an
+existing video) runs the review pipeline: transcription, word timings, a plan
+of checked items, then remarks, one start_revise job per candidate, and one
+reply. Any other note is delegated, unchanged, to the existing triage chain so
+normal notes keep their exact behavior.
 """
 
 from __future__ import annotations
@@ -33,7 +33,12 @@ from studio.director.config import (
 )
 from studio.director.context import load_capture_context
 from studio.director.db import get_sync_engine
-from studio.director.db_ops import mark_outbox_state, mark_transcription_job_state
+from studio.director.db_ops import (
+    exception_summary,
+    mark_outbox_state,
+    mark_owner_message_transcription_failed,
+    mark_transcription_job_state,
+)
 from studio.director.explore_steps import get_runtime_settings
 from studio.director.guidance_learning import step_learn_guidance
 from studio.director.policy import quote_in_transcript
@@ -168,6 +173,17 @@ async def _run_review_plan_agent(
             raise ModelRetry(
                 f"Each item quote must appear verbatim in the transcript. Fix these quotes: {bad}"
             )
+        bad_evidence = [
+            it.evidence
+            for it in out.items
+            if it.refers_to_existing and not quote_in_transcript(it.evidence, ctx.deps)
+        ]
+        if bad_evidence:
+            raise ModelRetry(
+                "Every item with refers_to_existing=true must set 'evidence' to the exact "
+                "words from the transcript showing the reference to the existing video. "
+                f"Fix these: {bad_evidence}"
+            )
         return out
 
     res, usage = await run_agent_timed(
@@ -224,11 +240,20 @@ def _format_prompt(
             f"script: {k['script'] or '(none)'}. claims: {claims}"
         )
     intro = (
-        "This is a kind 'review' recording made while the owner watched a video."
+        "This is a kind 'review' recording made while the owner watched a video. "
+        "A remark belongs to the video on screen at that moment unless the owner "
+        "clearly names another video (its full title, 'in the X video', 'the other "
+        "one about ...'); a technical term that happens to appear in another title "
+        "is not a reference to that video."
         if kind == "review"
-        else "This is a kind 'note' recording. If the owner names one of their videos "
-        "('the shelf one'), resolve it to that candidate_id; the remark carries no "
-        "video time."
+        else "This is a kind 'note' recording. If the owner clearly refers to one "
+        "of their videos (names its title or a close paraphrase, says 'this/that "
+        "video', 'the one about ...', or quotes something said in it), resolve it "
+        "to that candidate_id, set refers_to_existing=true, and set evidence to "
+        "the exact words from the transcript showing the reference. A note that "
+        "asks for new videos, another try, or a new angle refers to nothing "
+        "existing: refers_to_existing=false and candidate_id null. The remark "
+        "carries no video time."
     )
     return (
         f"{intro}\n\nCleaned transcript:\n{cleaned_text}\n\n"
@@ -241,7 +266,8 @@ def _format_prompt(
         "questions:\n"
         + ("\n".join(know_lines) or "(none)")
         + "\n\nSet each item's candidate_id from this list or the sentence table. "
-        "Quote the exact words. For a question, set 'answer' from the revision "
+        "Quote the exact words. Set refers_to_existing and evidence for every "
+        "item. For a question, set 'answer' from the revision "
         "knowledge above only if it explains the answer; otherwise leave 'answer' "
         "empty."
     )
@@ -446,13 +472,20 @@ async def step_review_plan(
         cleaned_text,
         intended=intended,
         candidate_titles={str(cid): t for cid, t in candidate_titles.items()},
+        review_capture=capture_kind == "review",
     )
     withdrawals = apply_withdrawals(pinned, raw_text, moments)
     actionable = [p for p in pinned if p.kind != "chatter" and not p.withdrawn]
     if capture_kind == "review":
         mode = "review"
     else:
-        mode = "review" if any(p.candidate_id for p in actionable) else "none"
+        # A note starts a revision only when the planner shows the note clearly
+        # refers to an existing video (refers_to_existing, with evidence the
+        # code verified in the transcript); a note asking for new videos or
+        # another try is new work and goes to triage.
+        mode = (
+            "review" if any(p.candidate_id and p.refers_to_existing for p in actionable) else "none"
+        )
     return json.dumps(
         {
             "mode": mode,
@@ -568,9 +601,21 @@ async def capture_workflow(
                 await step_learn_guidance(message_id_str)
         await asyncio.to_thread(mark_outbox_state, cfg.database_url, outbox_id_str, "done")
         return result_json
-    except Exception:
+    except Exception as exc:
+        # Keep the first line of the failure on the job and the owner message:
+        # the note list and the review dock show it next to "Try again"
+        # (POST /api/captures/{id}/retry re-runs this workflow under a fresh id).
         await asyncio.to_thread(
-            mark_transcription_job_state, cfg.database_url, capture_id_str, "failed"
+            mark_transcription_job_state,
+            cfg.database_url,
+            capture_id_str,
+            "failed",
+            exception_summary(exc),
+        )
+        await asyncio.to_thread(
+            mark_owner_message_transcription_failed,
+            cfg.database_url,
+            uuid.UUID(message_id_str),
         )
         await asyncio.to_thread(mark_outbox_state, cfg.database_url, outbox_id_str, "failed")
         raise

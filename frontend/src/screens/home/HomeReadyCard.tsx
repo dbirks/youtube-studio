@@ -35,6 +35,33 @@ function readyLine(statusLine: string, suggestion: string | null): string {
     : `${statusLine}. ${suggestion}`;
 }
 
+/**
+ * Name the videos in the director's recommendation (ui-screens-fit item 6).
+ * Older picks stored the revision id the pick-first model was told to name
+ * ("Watch 4bbc8b63 first…"); the card reads the video's title instead. Same
+ * rule as the backend's GET /api/home: match the full uuid and the
+ * 8-character prefix against the project's revisions, longest first, and
+ * swap in the candidate's title.
+ */
+function namedSuggestion(ready: HomeReadyData): string | null {
+  const suggestion = ready.project.suggestion;
+  if (suggestion === null || suggestion === '') return suggestion;
+  const pairs: [string, string][] = [];
+  for (const candidate of ready.candidates) {
+    for (const revision of candidate.revisions) {
+      pairs.push([revision.id, candidate.title]);
+      const short = revision.id.split('-')[0];
+      if (short !== undefined && short !== '') pairs.push([short, candidate.title]);
+    }
+  }
+  pairs.sort((a, b) => b[0].length - a[0].length);
+  let text = suggestion;
+  for (const [token, title] of pairs) {
+    text = text.split(token).join(title);
+  }
+  return text;
+}
+
 function CandidateChips({ candidates }: { candidates: Candidate[] }) {
   const navigate = useNavigate();
   return (
@@ -83,7 +110,7 @@ export function HomeReadyCard({ ready }: { ready: HomeReadyData }) {
   const navigate = useNavigate();
   const posterRevision = latestReadyRevision(ready.candidates);
   const project = ready.project;
-  const line = readyLine(project.status_line, project.suggestion);
+  const line = readyLine(project.status_line, namedSuggestion(ready));
 
   return (
     <div className="ready-card" data-testid="ready-card">

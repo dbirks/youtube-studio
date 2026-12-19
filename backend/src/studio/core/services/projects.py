@@ -24,6 +24,7 @@ from studio.core.services.serializers import (
     artifact_dict,
     candidate_dict,
     card_dict,
+    name_revision_ids,
     project_dict,
     task_dict,
 )
@@ -128,10 +129,22 @@ async def get_home(session: AsyncSession) -> dict:
 
     ready = None
     if ready_proj is not None:
+        ready_candidates = await _candidates_for_project(session, ready_proj.id)
         ready = {
             "project": project_dict(ready_proj),
-            "candidates": await _candidates_for_project(session, ready_proj.id),
+            "candidates": ready_candidates,
         }
+        # Older picks stored the revision id the model chose ("Watch 4bbc8b63
+        # first…"); the card names videos by title, so id and title are
+        # matched here for rows written before the pick stored titles.
+        suggestion = ready["project"]["suggestion"]
+        if suggestion:
+            titles = {
+                revision["id"]: candidate["title"]
+                for candidate in ready_candidates
+                for revision in candidate["revisions"]
+            }
+            ready["project"]["suggestion"] = name_revision_ids(suggestion, titles)
 
     questions = (
         (

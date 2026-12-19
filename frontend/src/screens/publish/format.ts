@@ -3,6 +3,27 @@
  * than 12 characters and raw JSON are never rendered (task rule).
  */
 
+/** The check codes that speak about captions (the contract's codes). */
+export const CAPTION_CHECK_CODES = ['captions', 'caption_text', 'caption_timing'];
+
+const LANGUAGE_NAMES: Record<string, string> = {
+  en: 'English',
+  es: 'Spanish',
+  fr: 'French',
+  de: 'German',
+  it: 'Italian',
+  pt: 'Portuguese',
+  nl: 'Dutch',
+  ja: 'Japanese',
+  ko: 'Korean',
+  zh: 'Chinese',
+};
+
+/** "English" from an ISO 639-1 code; the code itself when unknown. */
+export function languageLabel(code: string): string {
+  return LANGUAGE_NAMES[code.toLowerCase()] ?? code;
+}
+
 /** "7f3a…c21": at most 12 hash characters, never the full digest. */
 export function shortHash(hash: string): string {
   if (hash.length <= 12) return hash;

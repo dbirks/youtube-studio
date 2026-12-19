@@ -12,6 +12,7 @@
 
 import type { ReactElement } from 'react';
 import { formatClock } from '../screens/capture/useCaptureController';
+import { Icon } from '../ui';
 import type { CaptureController, CaptureSnapshot } from './controller';
 
 /** States in which the recorder is live (chunking and uploading). */
@@ -171,11 +172,19 @@ export function CaptureLiveBanners({
     banners.push(
       <div
         key="offline"
-        className="banner banner--warn"
+        className="banner banner--warn capture-offline-banner"
         role="status"
         data-testid="capture-offline"
       >
-        <div className="banner__title">No connection</div>
+        <div className="capture-offline-banner__head">
+          <Icon
+            name="wifi-off"
+            size={20}
+            strokeWidth={2}
+            className="capture-offline-banner__icon"
+          />
+          <div className="banner__title">No connection</div>
+        </div>
         <div className="banner__body">
           Keep talking. Audio is saved on this device; {formatClock(snapshot.pendingMs)} will upload
           when you're back online. Saved on the server through{' '}

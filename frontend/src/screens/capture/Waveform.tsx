@@ -3,6 +3,13 @@ import { useEffect, useRef, useState } from 'react';
 const BAR_COUNT = 48;
 /** The newest bars turn orange while the mic is hot (handoff screen 11). */
 const RECENT_BARS = 7;
+/**
+ * One bar per level update. The controller tick is 250 ms, so the waveform
+ * scrolls at the rate live levels arrive; a bar is pushed even while the
+ * level holds steady so the row keeps moving while someone speaks (handoff
+ * 11: live bars of varying height, recent bars orange).
+ */
+const BAR_INTERVAL_MS = 250;
 
 interface Bar {
   id: number;
@@ -22,23 +29,28 @@ export interface WaveformProps {
 
 /**
  * Live waveform: 48 bars, 4px wide, recent bars orange (canvas A-capture).
- * aria-hidden like the canvas; the mic-OK state is announced as text next
- * to it by the screen.
+ * Each bar keeps the AnalyserNode RMS level it was drawn with, so the row
+ * is a scrolling picture of the live input. aria-hidden like the canvas;
+ * the mic-OK state is announced as text next to it by the screen.
  */
 export function Waveform({ level, active, micOk, reducedMotion }: WaveformProps) {
-  const barsRef = useRef<Bar[]>([]);
+  const levelRef = useRef(level);
+  levelRef.current = level;
+  const [bars, setBars] = useState<Bar[]>([]);
   const nextIdRef = useRef(0);
-  const [, setVersion] = useState(0);
 
   useEffect(() => {
     if (!active) {
-      barsRef.current = [];
+      setBars([]);
       return;
     }
-    nextIdRef.current += 1;
-    barsRef.current = [...barsRef.current, { id: nextIdRef.current, level }].slice(-BAR_COUNT);
-    setVersion((value) => value + 1);
-  }, [level, active]);
+    const timer = setInterval(() => {
+      nextIdRef.current += 1;
+      const bar: Bar = { id: nextIdRef.current, level: levelRef.current };
+      setBars((current) => [...current, bar].slice(-BAR_COUNT));
+    }, BAR_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [active]);
 
   if (reducedMotion) {
     return (
@@ -48,7 +60,6 @@ export function Waveform({ level, active, micOk, reducedMotion }: WaveformProps)
     );
   }
 
-  const bars = barsRef.current;
   const flatCount = Math.max(0, BAR_COUNT - bars.length);
   return (
     <div className="capture__waveform" data-testid="capture-waveform" aria-hidden="true">

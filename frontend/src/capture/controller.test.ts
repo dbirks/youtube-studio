@@ -29,6 +29,7 @@ function serverCapture(overrides: Partial<ServerCapture> = {}): ServerCapture {
     missing_seqs: [],
     interrupted: false,
     transcription: null,
+    transcription_failure: null,
     audio_problem: null,
     ...overrides,
   };
@@ -80,6 +81,9 @@ function fakeApi(overrides: Partial<CaptureApi> = {}): FakeApi {
     },
     async discard() {
       return serverCapture({ state: 'discarded' });
+    },
+    async retryCapture() {
+      return serverCapture({ state: 'finalized', transcription: 'queued' });
     },
     async purgeAudio() {
       undefined;
@@ -277,6 +281,105 @@ describe('a sent capture reports what the server says (fault 8)', () => {
     const text = describeServerStatus(controller.getSnapshot().serverStatus);
     expect(text).toContain('None of the recording could be decoded');
     expect(STORAGE_FULL_MESSAGE).toContain('Keep this page open');
+    controller.destroy();
+  });
+
+  it('shows the failure line when the transcription failed', () => {
+    const controller = new CaptureController({ api: fakeApi(), store: memoryStore() });
+    const watch = controller as unknown as {
+      watchServerStatus: (serverId: string, capture: ServerCapture) => void;
+    };
+    watch.watchServerStatus(
+      SERVER,
+      serverCapture({
+        state: 'finalized',
+        transcription: 'failed',
+        transcription_failure: '404 page not found',
+      }),
+    );
+    const text = describeServerStatus(controller.getSnapshot().serverStatus);
+    expect(text).toContain('This voice note could not be processed: 404 page not found');
+    // The pending text is gone: the note is failed, not still finishing.
+    expect(text).not.toContain('still finishing the transcript');
+    controller.destroy();
+  });
+
+  it('names the failure even when the server gave no reason', () => {
+    const text = describeServerStatus({
+      state: 'finalized',
+      audioProblem: null,
+      transcription: 'failed',
+      transcriptionFailure: null,
+    });
+    expect(text).toContain('could not be processed');
+    expect(text).toContain('try again');
+  });
+
+  it('keeps watching a finalized note until its transcript finishes or fails', async () => {
+    // The dock used to stop polling at finalize and keep saying "still
+    // finishing the transcript" forever; the job's real state drives it now,
+    // so the pending text clears when the transcript is done.
+    const queued = serverCapture({ state: 'finalized', transcription: 'queued' });
+    const running = serverCapture({ state: 'finalized', transcription: 'running' });
+    const done = serverCapture({ state: 'finalized', transcription: 'done' });
+    const sequence = [queued, running, done];
+    let poll = 0;
+    const api = fakeApi({
+      async getCapture() {
+        const next = sequence[Math.min(poll, sequence.length - 1)] ?? done;
+        poll += 1;
+        return next;
+      },
+    });
+    const controller = new CaptureController({ api, store: memoryStore(), serverPollMs: 10 });
+    const watch = controller as unknown as {
+      watchServerStatus: (serverId: string, capture: ServerCapture) => void;
+    };
+    watch.watchServerStatus(SERVER, queued);
+    expect(describeServerStatus(controller.getSnapshot().serverStatus)).toContain(
+      'still finishing the transcript',
+    );
+    await waitFor(() => controller.getSnapshot().serverStatus?.transcription === 'done');
+    expect(describeServerStatus(controller.getSnapshot().serverStatus)).toBeNull();
+    controller.destroy();
+  });
+
+  it('retries a failed transcription and returns to the pending text', async () => {
+    const retried: string[] = [];
+    const queued = serverCapture({
+      state: 'finalized',
+      transcription: 'queued',
+      transcription_failure: null,
+    });
+    const api = fakeApi({
+      async retryCapture(captureId) {
+        retried.push(captureId);
+        return { ...queued, id: captureId };
+      },
+      async getCapture(captureId) {
+        return { ...queued, id: captureId };
+      },
+    });
+    const controller = new CaptureController({ api, store: memoryStore(), serverPollMs: 10 });
+    const watch = controller as unknown as {
+      watchServerStatus: (serverId: string, capture: ServerCapture) => void;
+    };
+    watch.watchServerStatus(
+      SERVER,
+      serverCapture({
+        state: 'finalized',
+        transcription: 'failed',
+        transcription_failure: '404 page not found',
+      }),
+    );
+    expect(describeServerStatus(controller.getSnapshot().serverStatus)).toContain(
+      'could not be processed',
+    );
+    await controller.retryTranscription();
+    expect(retried).toEqual([SERVER]);
+    expect(describeServerStatus(controller.getSnapshot().serverStatus)).toContain(
+      'still finishing the transcript',
+    );
     controller.destroy();
   });
 });

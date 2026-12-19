@@ -13,7 +13,7 @@
 import { useState } from 'react';
 import { Chip, SectionLabel } from '../../ui';
 import './publish-fields.css';
-import { fromDateTimeLocal, toDateTimeLocal } from './format';
+import { CAPTION_CHECK_CODES, fromDateTimeLocal, languageLabel, toDateTimeLocal } from './format';
 import {
   PRIVACY_LABELS,
   type PublishFields,
@@ -39,6 +39,19 @@ function FieldError({ text }: { text: string }) {
       {text}
     </span>
   );
+}
+
+/**
+ * "English · verified" for the Caption track row (handoff 06): the field's
+ * language plus what the caption checks say. Older renders without caption
+ * checks show the language alone.
+ */
+function captionTrackLabel(page: PublishPage, fields: PublishFields): string {
+  const language = languageLabel(fields.language);
+  const captionChecks = page.checks.filter((check) => CAPTION_CHECK_CODES.includes(check.code));
+  if (captionChecks.length === 0) return language;
+  const verified = captionChecks.every((check) => check.status === 'pass');
+  return verified ? `${language} · verified` : `${language} · needs attention`;
 }
 
 export function FieldsForm({ page, fields, onChange, problems }: FieldsFormProps) {
@@ -94,10 +107,15 @@ export function FieldsForm({ page, fields, onChange, problems }: FieldsFormProps
         {problems.description !== undefined ? <FieldError text={problems.description} /> : null}
       </label>
 
-      <div className="publish__final" data-testid="publish-final-description">
-        <SectionLabel>Exactly what is sent</SectionLabel>
+      {/* The full sent description is one collapsed disclosure: the tall
+          box pushed Playlists, Visibility, Channel and the Caption track
+          past the 900px fold (ui-screens-fit item 1). */}
+      <details className="publish__final" data-testid="publish-final-description">
+        <summary>
+          <SectionLabel>Exactly what is sent</SectionLabel>
+        </summary>
         <pre>{page.final_description}</pre>
-      </div>
+      </details>
 
       <label className="publish__field">
         <span className="publish__field-label">Tags (comma separated)</span>
@@ -213,6 +231,13 @@ export function FieldsForm({ page, fields, onChange, problems }: FieldsFormProps
           <option>{page.channel?.title ?? 'No channel connected'}</option>
         </select>
       </label>
+
+      <div className="publish__field">
+        <span className="publish__field-label">Caption track</span>
+        <span className="publish__caption" data-testid="publish-caption-track">
+          {captionTrackLabel(page, fields)}
+        </span>
+      </div>
     </div>
   );
 }

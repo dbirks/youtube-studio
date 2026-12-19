@@ -9,8 +9,81 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from studio.core import events
 from studio.core.jobs import JobLauncher
 from studio.core.models import Card, Message, Project, Run
+from studio.core.models_content import Transcript
 from studio.core.services.serializers import message_dict
 from studio.errors import ApiError
+from studio.models import TranscriptionJob
+
+
+async def _attach_transcription_jobs(
+    session: AsyncSession, messages: list[Message], payloads: list[dict]
+) -> None:
+    """Derive a voice note's transcription state so it is true at every moment.
+
+    The director writes ``message.transcription_state`` through idempotent
+    effects keyed per capture, so a retried note's workflow skips those
+    updates; the job row (written directly, reset by the Retry endpoint) is
+    the source of truth. But the job only moves to ``done`` when triage
+    finishes, so between "transcript saved" and "director answered" it still
+    reads pending/running while the transcript already exists. A finished
+    transcript row for the capture is the truth for the "Transcribed" step,
+    so it reads as ``done`` unless the job says otherwise:
+
+    - ``failed`` wins over everything (the failure can land after a transcript
+      was saved); its one-line ``failure`` rides along for "Try again".
+    - ``queued`` (a Retry press) reads as ``pending``: the note is back to the
+      waiting text even if a previous attempt left a transcript.
+    - Otherwise a done transcript reads as ``done``, and the job's own state
+      (``pending``/``running``/``done``) covers the moments before it.
+    """
+    capture_ids = [m.capture_id for m in messages if m.capture_id is not None]
+    if not capture_ids:
+        return
+    rows = (
+        await session.execute(
+            select(
+                TranscriptionJob.capture_id,
+                TranscriptionJob.state,
+                TranscriptionJob.failure,
+            ).where(TranscriptionJob.capture_id.in_(capture_ids))
+        )
+    ).all()
+    jobs = {row.capture_id: row for row in rows}
+    transcribed = set(
+        (
+            await session.execute(
+                select(Transcript.capture_id)
+                .where(
+                    Transcript.capture_id.in_(capture_ids),
+                    Transcript.state == "done",
+                )
+                .distinct()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for msg, payload in zip(messages, payloads, strict=True):
+        if msg.capture_id is None:
+            continue
+        job = jobs.get(msg.capture_id)
+        if job is None:
+            continue
+        if job.state == "failed":
+            state = "failed"
+        elif job.state == "queued":
+            state = "pending"
+        elif msg.capture_id in transcribed:
+            state = "done"
+        elif job.state == "pending":
+            state = "pending"
+        else:
+            state = job.state
+        if payload["transcription"] is None:
+            payload["transcription"] = {"state": state, "progress": None, "failure": None}
+        else:
+            payload["transcription"]["state"] = state
+        payload["transcription"]["failure"] = job.failure if job.state == "failed" else None
 
 
 async def _attach_cards(session: AsyncSession, messages: list[Message]) -> list[dict]:
@@ -30,7 +103,9 @@ async def _attach_cards(session: AsyncSession, messages: list[Message]) -> list[
     for card in cards:
         if card.message_id is not None:
             by_msg.setdefault(card.message_id, []).append(card)
-    return [message_dict(m, by_msg.get(m.id, [])) for m in messages]
+    payloads = [message_dict(m, by_msg.get(m.id, [])) for m in messages]
+    await _attach_transcription_jobs(session, messages, payloads)
+    return payloads
 
 
 async def list_messages(

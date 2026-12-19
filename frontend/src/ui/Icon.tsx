@@ -15,7 +15,8 @@ export type IconName =
   | 'check'
   | 'alert'
   | 'chevron-left'
-  | 'chevron-right';
+  | 'chevron-right'
+  | 'wifi-off';
 
 const shapes: Record<IconName, JSX.Element> = {
   mic: (
@@ -44,6 +45,11 @@ const shapes: Record<IconName, JSX.Element> = {
   ),
   'chevron-left': <path d="M15 5l-7 7 7 7" />,
   'chevron-right': <path d="M9 5l7 7-7 7" />,
+  // Slashed Wi-Fi, verbatim from the design canvas (R2-phone-recover):
+  // three signal arcs crossed by the slash (handoff screen 13).
+  'wifi-off': (
+    <path d="M2 8.5a15 15 0 0 1 20 0M5.5 12a10 10 0 0 1 13 0M9 15.5a5 5 0 0 1 6 0M3 3l18 18" />
+  ),
 };
 
 export interface IconProps {

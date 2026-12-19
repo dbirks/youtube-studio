@@ -184,6 +184,20 @@ button.chip:hover {
   margin-top: 8px;
 }
 
+/* Offline banner (handoff 13): slashed-Wi-Fi icon beside the title. The
+   banner renders from states.tsx in the capture screen and in every
+   feedback dock, so the rule lives with the shared banner, not capture.css. */
+.capture-offline-banner__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.capture-offline-banner__icon {
+  color: var(--assumed);
+  flex: none;
+}
+
 /* Mic button */
 .mic {
   border: 0;

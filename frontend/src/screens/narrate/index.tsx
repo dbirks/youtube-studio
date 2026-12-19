@@ -16,7 +16,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { ApiError } from '../../api/client';
+import { ApiError, isNetworkFailure, isNotFound } from '../../api/client';
 import {
   useBuildNarration,
   useChooseNarrationTake,
@@ -34,6 +34,7 @@ import {
   useCaptureController,
 } from '../capture/useCaptureController';
 import { formatTimecode } from '../home/format';
+import { ProjectNotFound } from '../project-entry/ProjectNotFound';
 import { TakesColumn } from './takes';
 import { lineStatus } from './words';
 import './narrate.css';
@@ -103,6 +104,10 @@ function pickRevisionId(
 
 function errorText(error: unknown): string {
   return error instanceof Error && error.message !== '' ? error.message : 'The request failed.';
+}
+
+function isEndpointDown(error: unknown): boolean {
+  return error instanceof ApiError && (isNetworkFailure(error) || error.status >= 500);
 }
 
 export default function NarrateScreen() {
@@ -271,16 +276,28 @@ export default function NarrateScreen() {
       </div>
     );
   }
-  const revisionNotFound =
-    revisionQuery.error instanceof ApiError && revisionQuery.error.status === 404;
+  const revisionNotFound = isNotFound(revisionQuery.error);
+  if (projectQuery.isError && isNotFound(projectQuery.error)) {
+    // The server answered 404: the project does not exist (ui-screens-fit
+    // item 5). Only network failures say the server is unreachable.
+    return (
+      <div className="narrate" data-testid="narrate-not-found">
+        <ProjectNotFound />
+      </div>
+    );
+  }
   if (projectQuery.isError || (revisionQuery.isError && !revisionNotFound)) {
     const retryTarget = projectQuery.isError ? projectQuery : revisionQuery;
+    const down = projectQuery.isError
+      ? isEndpointDown(projectQuery.error)
+      : isEndpointDown(revisionQuery.error);
     return (
       <div className="narrate" data-testid="narrate-error">
         <h1>Record narration</h1>
         <p className="muted">
-          Can't reach the studio server. Your script and takes are safe; this page loads again when
-          the server is back.
+          {down
+            ? "Can't reach the studio server. Your script and takes are safe; this page loads again when the server is back."
+            : 'This page failed to load. Try again.'}
         </p>
         <div className="narrate__controls">
           <button
@@ -317,6 +334,17 @@ export default function NarrateScreen() {
   const nothingChosen = narration === null || missingLines === totalLines;
   const builtRevision: RevisionSummary | null = buildNarration.data ?? null;
   const durationMs = revision.duration_ms ?? 0;
+  /* The subtitle names the video (its candidate), not the project: older
+     revision rows carry the project title as their own (ui-screens-fit
+     item 4). A revision title that is just the project's title yields to
+     the candidate's, as on the publish page. */
+  const candidate =
+    projectQuery.data?.candidates.find((item) => item.id === revision.candidate_id) ?? null;
+  const projectTitle = projectQuery.data?.project.title ?? '';
+  const videoTitle =
+    revision.title !== '' && revision.title !== projectTitle
+      ? revision.title
+      : (candidate?.title ?? revision.title);
 
   return (
     <div className="narrate" data-testid="narrate">
@@ -326,7 +354,7 @@ export default function NarrateScreen() {
         </Link>
         <h1>Record narration</h1>
         <span className="mono narrate__meta">
-          {revision.title} · rev {revision.number}
+          {videoTitle} · rev {revision.number}
           {durationMs > 0 ? ` · ${formatTimecode(durationMs)}` : ''}
         </span>
       </div>

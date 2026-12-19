@@ -23,6 +23,7 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { ApiError, apiGet } from '../../api/client';
+import { useCaptureRetry } from '../../api/queries';
 import type { Message, MessagesResponse } from '../../api/types';
 import { CardView } from '../../cards';
 import { Button } from '../../ui';
@@ -57,9 +58,29 @@ function useConversation() {
 }
 
 function TranscriptionNote({ message }: { message: Message }) {
+  const retry = useCaptureRetry();
   if (message.transcription === null || message.transcription.state === 'done') return null;
   if (message.transcription.state === 'failed') {
-    return <span className="conv__transcribe-failed">Transcription failed; the note is kept.</span>;
+    const detail = message.transcription.failure?.trim() ?? '';
+    const captureId = message.capture_id;
+    return (
+      <span className="conv__transcribe-failed" data-testid="conv-transcribe-failed">
+        {detail === ''
+          ? 'This voice note could not be processed; the note is kept.'
+          : `This voice note could not be processed: ${detail}`}
+        {captureId !== null ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            style={{ marginLeft: 8 }}
+            data-testid="conv-retry-transcription"
+            onClick={() => retry.mutate(captureId)}
+          >
+            Try again
+          </Button>
+        ) : null}
+      </span>
+    );
   }
   return (
     <span className="conv__transcribing">

@@ -22,6 +22,21 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * True only when the request never reached the server (offline, refused,
+ * DNS): there is no HTTP status. A 404 or 500 is the server answering, so
+ * it is not a network failure — screens tell "this does not exist" apart
+ * from "can't reach the server" with this.
+ */
+export function isNetworkFailure(error: unknown): boolean {
+  return error instanceof ApiError && (error.code === 'network_error' || error.status === 0);
+}
+
+/** True when the server answered 404: the thing asked for does not exist. */
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
 interface ErrorBody {
   error?: { code?: unknown; message?: unknown };
 }

@@ -10,12 +10,12 @@
  * on an empty Home the middle mic stays alone — the aside mic hides there.
  */
 
-import type { ReactElement } from 'react';
+import { type ReactElement, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useTaskRetry, useTaskStop } from '../../api/queries';
+import { useCaptureRetry, useTaskRetry, useTaskStop } from '../../api/queries';
 import type { ActivityItem, Card, HomeBanner, Message, Task } from '../../api/types';
 import { CardView, fallbackText } from '../../cards';
-import { MicButton, ProgressBar, SectionLabel, Banner as WarnBanner } from '../../ui';
+import { Button, MicButton, ProgressBar, SectionLabel, Banner as WarnBanner } from '../../ui';
 import { activityFor } from './activity';
 import { formatClock, formatElapsed, formatSpoken } from './format';
 import { useNowTick } from './screenHooks';
@@ -56,9 +56,29 @@ function CardReference({ card }: { card: Card }): ReactElement {
 }
 
 function TranscriptionNote({ message }: { message: Message }): ReactElement | null {
+  const retry = useCaptureRetry();
   if (message.transcription === null || message.transcription.state === 'done') return null;
   if (message.transcription.state === 'failed') {
-    return <span className="conv__transcribe-failed">Transcription failed; the note is kept.</span>;
+    const detail = message.transcription.failure?.trim() ?? '';
+    const captureId = message.capture_id;
+    return (
+      <span className="conv__transcribe-failed" data-testid="conv-transcribe-failed">
+        {detail === ''
+          ? 'This voice note could not be processed; the note is kept.'
+          : `This voice note could not be processed: ${detail}`}
+        {captureId !== null ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            style={{ marginLeft: 8 }}
+            data-testid="conv-retry-transcription"
+            onClick={() => retry.mutate(captureId)}
+          >
+            Try again
+          </Button>
+        ) : null}
+      </span>
+    );
   }
   return (
     <span className="conv__transcribing">
@@ -67,6 +87,48 @@ function TranscriptionNote({ message }: { message: Message }): ReactElement | nu
         ? 'Queued for transcription'
         : `Still transcribing (${Math.round((message.transcription.progress ?? 0) * 100)}%)`}
     </span>
+  );
+}
+
+/**
+ * A director message clamped to three lines with a "more" toggle (ui-screens-
+ * fit item 6): long messages used to push WORKING NOW past the 900px fold.
+ * The toggle appears only when the clamped text really overflows.
+ */
+function DirectorText({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure the clamp whenever the message text changes (a refetch can replace it)
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (element === null) return;
+    if (expanded) {
+      setOverflowing(false);
+      return;
+    }
+    setOverflowing(element.scrollHeight > element.clientHeight + 2);
+  }, [text, expanded]);
+  return (
+    <>
+      <span
+        ref={ref}
+        className={`conv__director-text text-2${expanded ? '' : ' conv__director-text--clamped'}`}
+      >
+        {text}
+      </span>
+      {expanded || overflowing ? (
+        <button
+          type="button"
+          className="conv__more"
+          data-testid="conv-more"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((previous) => !previous)}
+        >
+          {expanded ? 'less' : 'more'}
+        </button>
+      ) : null}
+    </>
   );
 }
 
@@ -86,7 +148,7 @@ function MessageBubble({ message }: { message: Message }) {
   return (
     <div className="conv__director" data-testid="conv-director">
       <span className="conv__bubble-meta">Director · {formatClock(message.created_at)}</span>
-      <span className="conv__director-text text-2">{message.text}</span>
+      <DirectorText text={message.text} />
       <TranscriptionNote message={message} />
     </div>
   );

@@ -89,7 +89,7 @@ def _capture_payload(
     settings: Settings,
     now: datetime,
     progress: dict[str, Any],
-    has_job: bool,
+    job: Any,  # a TranscriptionJob or a (capture_id, state, failure) row; reads .state/.failure
 ) -> dict[str, Any]:
     return {
         "id": str(cap.id),
@@ -105,7 +105,11 @@ def _capture_payload(
         "saved_through_ms": progress["saved_through_ms"],
         "missing_seqs": progress["missing_seqs"],
         "interrupted": _is_interrupted(cap, settings, now),
-        "transcription": "pending" if has_job else None,
+        # The transcription job's real state (null until finalize creates the
+        # job): clients keep showing pending text until it is done or failed,
+        # and a failed job carries its one-line reason for the "Try again".
+        "transcription": job.state if job is not None else None,
+        "transcription_failure": job.failure if job is not None else None,
         "audio_problem": cap.audio_problem,
     }
 
@@ -115,11 +119,9 @@ async def serialize_capture(
 ) -> dict[str, Any]:
     progress = await capture_progress(session, cap.id)
     job = (
-        await session.execute(
-            select(TranscriptionJob.id).where(TranscriptionJob.capture_id == cap.id)
-        )
-    ).first()
-    return _capture_payload(cap, settings, _now(), progress, job is not None)
+        await session.execute(select(TranscriptionJob).where(TranscriptionJob.capture_id == cap.id))
+    ).scalar_one_or_none()
+    return _capture_payload(cap, settings, _now(), progress, job)
 
 
 async def get_capture(
@@ -163,11 +165,15 @@ async def list_captures(
     for row in chunk_rows:
         seqs.setdefault(row.capture_id, set()).add(row.seq)
         durations.setdefault(row.capture_id, {})[row.seq] = row.duration_ms
-    job_ids = {
-        row.capture_id
+    jobs = {
+        row.capture_id: row
         for row in (
             await session.execute(
-                select(TranscriptionJob.capture_id).where(TranscriptionJob.capture_id.in_(ids))
+                select(
+                    TranscriptionJob.capture_id,
+                    TranscriptionJob.state,
+                    TranscriptionJob.failure,
+                ).where(TranscriptionJob.capture_id.in_(ids))
             )
         ).all()
     }
@@ -175,7 +181,7 @@ async def list_captures(
     result = []
     for cap in caps:
         progress = progress_from(seqs.get(cap.id, set()), durations.get(cap.id, {}))
-        result.append(_capture_payload(cap, settings, now, progress, cap.id in job_ids))
+        result.append(_capture_payload(cap, settings, now, progress, jobs.get(cap.id)))
     return result
 
 

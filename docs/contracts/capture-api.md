@@ -28,11 +28,22 @@ Not yet verified on a real phone or with a live ASR endpoint.
 { "id": "uuid", "client_id": "uuid", "kind": "note" | "review", "state": "recording" | "processing" | "finalized" | "no_speech" | "discarded",
   "mime_type": "audio/webm;codecs=opus", "device_label": "string|null", "started_at": "RFC3339", "last_activity_at": "RFC3339",
   "finalized_at": "RFC3339|null", "next_seq": 12, "saved_through_ms": 36000, "missing_seqs": [], "interrupted": false,
-  "transcription": null | "pending", "audio_problem": null | { "code": "...", "message": "plain words" } }
+  "transcription": null | "pending" | "queued" | "running" | "done" | "failed",
+  "transcription_failure": "string|null", "audio_problem": null | { "code": "...", "message": "plain words" } }
 
 - `next_seq`: lowest seq not in the contiguous run; the client resumes uploading here.
 - `missing_seqs`: gaps below the highest stored seq.
 - `interrupted`: derived; state is `recording` and no activity for `STUDIO_INTERRUPTED_AFTER_S` (default 30).
+- `transcription`: the capture's transcription job state, exactly as the job row holds it;
+  `null` until finalize creates the job. `queued` means a Retry press re-queued a failed job.
+  `failed` jobs carry a one-line `transcription_failure` (the first line of the exception) for the
+  owner's "Try again".
+- The job only reaches `done` when triage finishes, so this field can lag the visible steps. The
+  message read model (`GET /api/messages`, `Message.transcription`, docs/contracts/app.md) derives
+  the display state instead: a finished transcript row for the capture reads as `done` while the
+  job is still `pending`/`running`, unless the job is `failed` (its failure wins) or `queued`
+  (a Retry press reads as `pending`, the waiting text). The Sent view uses that derived state, so
+  the "Transcribed" step shows the text the moment the transcript exists.
 - All times ending `_ms` are integer milliseconds of recording time, excluding pauses.
 
 ## Endpoints
@@ -46,6 +57,7 @@ Not yet verified on a real phone or with a live ASR endpoint.
 | `POST /api/captures/{id}/events` | `{events: [{client_seq, at_ms, type, payload}]}` | 200 `{accepted, duplicates}` |
 | `POST /api/captures/{id}/finalize` | `{last_seq, accept_gaps?: false}` | 200 capture; 409 `incomplete` with `missing_seqs` |
 | `POST /api/captures/{id}/discard` | | 200 capture (raw files kept) |
+| `POST /api/captures/{id}/retry` | | 202 capture with `transcription: "queued"`; only when the transcription job is `failed`, else 409 `invalid_state` |
 | `DELETE /api/captures/{id}/audio` | | 204; only for `no_speech` or `discarded`, otherwise 409 |
 | `GET /api/captures/{id}/audio` | | joined audio as `audio/ogg` (Opus); 404 before finalize |
 | `GET /healthz` | | 200 `{status:"ok"}` when DB and media dir are usable, else 503 |

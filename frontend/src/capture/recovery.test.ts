@@ -35,6 +35,7 @@ function serverCapture(overrides: Partial<ServerCapture> = {}): ServerCapture {
     missing_seqs: [],
     interrupted: true,
     transcription: null,
+    transcription_failure: null,
     audio_problem: null,
     ...overrides,
   };
@@ -81,6 +82,9 @@ function fakeApi(overrides: Partial<CaptureApi> = {}): CaptureApi {
     },
     async discard() {
       return serverCapture({ state: 'discarded' });
+    },
+    async retryCapture() {
+      return serverCapture({ state: 'finalized', transcription: 'queued' });
     },
     async purgeAudio() {
       undefined;

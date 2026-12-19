@@ -26,6 +26,32 @@ export function isRevisionRunning(revision: RevisionSummary): boolean {
   return revision.state !== 'ready' && revision.state !== 'failed';
 }
 
+/** The stored text split into non-empty lines. */
+function summaryLines(changeSummary: string): string[] {
+  return changeSummary
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+}
+
+/**
+ * The one-line change summary for a revision card (handoff 04). A revised
+ * revision stores the raw before/after comparison lines ("Not done: …
+ * (before before-00.png, after after-00.png)") with the model's plain
+ * summary written last; the card shows that last line, and the full text
+ * stays behind "Show details" (ui-screens-fit item 3).
+ */
+export function oneLineChangeSummary(changeSummary: string): string {
+  const lines = summaryLines(changeSummary);
+  if (lines.length === 0) return '';
+  return lines[lines.length - 1] ?? '';
+}
+
+/** True when a card hides raw detail lines behind "Show details". */
+export function hasRawChangeDetail(changeSummary: string): boolean {
+  return summaryLines(changeSummary).length > 1;
+}
+
 /**
  * The one-line state after the rev label (handoff 04): "latest · watching",
  * "branch", "approved Dec 14", "first draft", failed or "rendering 68%".

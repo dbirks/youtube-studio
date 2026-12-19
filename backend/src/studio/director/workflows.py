@@ -11,7 +11,12 @@ from sqlalchemy import text
 
 from studio.director.config import load_runtime_config
 from studio.director.db import get_sync_engine
-from studio.director.db_ops import mark_outbox_state, mark_transcription_job_state
+from studio.director.db_ops import (
+    exception_summary,
+    mark_outbox_state,
+    mark_owner_message_transcription_failed,
+    mark_transcription_job_state,
+)
 from studio.director.db_work import update_run_state
 from studio.director.explore_steps import RUN_QUEUE_NAME, TASK_QUEUE_NAME, get_runtime_settings
 from studio.director.guidance_learning import step_learn_guidance
@@ -113,9 +118,20 @@ async def transcribe_and_triage_workflow(
             await step_learn_guidance(message_id_str)
         await asyncio.to_thread(mark_outbox_state, cfg.database_url, outbox_id_str, "done")
         return apply_json
-    except Exception:
+    except Exception as exc:
+        # Keep the first line of the failure on the job and the owner message;
+        # POST /api/captures/{id}/retry re-runs the capture workflow.
         await asyncio.to_thread(
-            mark_transcription_job_state, cfg.database_url, capture_id_str, "failed"
+            mark_transcription_job_state,
+            cfg.database_url,
+            capture_id_str,
+            "failed",
+            exception_summary(exc),
+        )
+        await asyncio.to_thread(
+            mark_owner_message_transcription_failed,
+            cfg.database_url,
+            uuid.UUID(message_id_str),
         )
         await asyncio.to_thread(mark_outbox_state, cfg.database_url, outbox_id_str, "failed")
         raise

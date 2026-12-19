@@ -77,6 +77,47 @@ def _moments_for_quote(
     return [moments[-1]] if moments else []
 
 
+def _clearly_names_video(quote: str, cand_id: str, titles: dict[str, str]) -> bool:
+    """True when the words clearly name the candidate *cand_id*: its full title,
+    all of its distinctive words in order, or 'the <word> video/one' /
+    'in the <word>'. A single technical term that happens to appear in another
+    video's title is NOT a reference to that video.
+    """
+    title = str(titles.get(cand_id) or "").strip()
+    if not title or not quote:
+        return False
+    q = quote.casefold()
+    if title.casefold() in q:
+        return True
+    title_toks = [w for w in re.findall(r"[a-z0-9']+", title.casefold()) if len(w) > 2]
+    quote_toks = re.findall(r"[a-z0-9']+", q)
+    if len(title_toks) >= 2:
+        # Every distinctive title word present, in order: a real naming.
+        cur = 0
+        ok = True
+        for want in title_toks:
+            found = -1
+            for j in range(cur, len(quote_toks)):
+                if quote_toks[j] == want:
+                    found = j
+                    break
+            if found < 0:
+                ok = False
+                break
+            cur = found + 1
+        if ok:
+            return True
+    for want in title_toks:
+        if len(want) < 4:
+            continue
+        tok = re.escape(want)
+        if re.search(rf"\b(?:the|this|that)\s+{tok}\s+(?:video|one|candidate)\b", q):
+            return True
+        if re.search(rf"\bin\s+the\s+{tok}\b", q):
+            return True
+    return False
+
+
 def pin_items(
     plan: ReviewPlan,
     raw_text: str,
@@ -85,6 +126,7 @@ def pin_items(
     cleaned_text: str = "",
     intended: list[uuid.UUID | None] | None = None,
     candidate_titles: dict[str, str] | None = None,
+    review_capture: bool = False,
 ) -> list[PinnedItem]:
     """Resolve each item to its sentence moment and candidate; drop unverified quotes.
 
@@ -98,6 +140,14 @@ def pin_items(
     is kept only when the sentence began on the chosen candidate; a time from
     another candidate means no time (whole video). An item with no clear
     candidate is marked ``unclear`` and gets no job.
+
+    Inside a review capture (``review_capture=True``) a remark belongs to the
+    video on screen at that moment unless it clearly names another video; a
+    term that merely appears in another title is not a reference (code pulls
+    such an item back to the video on screen).
+
+    ``refers_to_existing`` is kept only when the item's ``evidence`` occurs
+    verbatim in the transcript (the model validator retries; code re-checks).
     """
     transcripts = [t for t in (raw_text, cleaned_text) if t]
     titles = candidate_titles or {}
@@ -117,6 +167,14 @@ def pin_items(
         if cand_id is None and it.candidate_id in known_candidate_ids:
             cand_id = it.candidate_id
         on_screen = last_mo.candidate_id if last_mo else None
+        if review_capture and cand_id and on_screen and cand_id != on_screen:
+            # A remark in a review capture belongs to the video on screen
+            # unless the words clearly name another video; a technical term
+            # that happens to be in another title is not a reference.
+            naming = " ".join(t for t in (it.quote, last_mo.text if last_mo else "") if t)
+            if not _clearly_names_video(naming, cand_id, titles):
+                cand_id = on_screen
+        refers = bool(it.refers_to_existing) and quote_in_transcript(it.evidence, transcripts)
         # The video time is only valid for the chosen revision when the sentence
         # began on that same candidate; otherwise it points at another video.
         video_valid = bool(cand_id) and on_screen == cand_id
@@ -146,6 +204,8 @@ def pin_items(
                 scene=(last_mo.scene if (last_mo is not None and video_valid) else None),
                 panel=last_mo.panel if last_mo else None,
                 timing_source=last_mo.timing_source if last_mo else None,
+                refers_to_existing=refers,
+                evidence=it.evidence,
             )
         )
     return pinned

@@ -249,6 +249,8 @@ export interface LibraryResponse {
 export interface TranscriptionState {
   state: 'pending' | 'running' | 'done' | 'failed';
   progress: number | null;
+  /** One-line reason when the capture's transcription job failed. */
+  failure: string | null;
 }
 
 export interface Message {

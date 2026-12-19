@@ -268,10 +268,68 @@ def mark_outbox_state(database_url: str, outbox_id: str | None, state: str) -> N
         )
 
 
-def mark_transcription_job_state(database_url: str, capture_id: str, state: str) -> None:
+#: Failure summaries are one line for the owner, never a stack trace.
+_MAX_FAILURE_CHARS = 300
+
+
+def failure_summary(text: str) -> str:
+    """The first line of *text*, bounded, for a ``failed`` job's reason."""
+    stripped = text.strip()
+    first = stripped.splitlines()[0].strip() if stripped else ""
+    if not first:
+        first = "The server could not finish the transcript."
+    return first[:_MAX_FAILURE_CHARS]
+
+
+def exception_summary(exc: BaseException) -> str:
+    """One-line summary of *exc*: its first line, or the class name."""
+    detail = str(exc).strip()
+    if not detail:
+        return type(exc).__name__[:_MAX_FAILURE_CHARS]
+    return failure_summary(detail)
+
+
+def mark_transcription_job_state(
+    database_url: str, capture_id: str, state: str, failure: str | None = None
+) -> None:
+    """Set one capture's transcription job state, storing the failure line.
+
+    ``failure`` is kept for the ``failed`` state (what the owner is shown)
+    and cleared for every other state, so a retry starts clean.
+    """
     eng = get_sync_engine(database_url)
     with eng.begin() as conn:
         conn.execute(
-            text("UPDATE transcription_job SET state = :state WHERE capture_id = :cid"),
-            {"cid": uuid.UUID(capture_id), "state": state},
+            text(
+                "UPDATE transcription_job SET state = :state, failure = :failure "
+                "WHERE capture_id = :cid"
+            ),
+            {"cid": uuid.UUID(capture_id), "state": state, "failure": failure},
         )
+
+
+def mark_owner_message_transcription_failed(database_url: str, message_id: uuid.UUID) -> None:
+    """Mark the owner message of a failed capture, without an effect key.
+
+    The transcription-step updates are idempotent per capture, so a retried
+    note would skip them; the failure marker is a plain write that must run
+    on every failed attempt. It also emits ``message.updated`` so open
+    conversations move from "still transcribing" to the failure at once.
+    """
+    eng = get_sync_engine(database_url)
+    with eng.begin() as conn:
+        row = (
+            conn.execute(
+                text("SELECT project_id FROM message WHERE id = :id"),
+                {"id": message_id},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            return
+        conn.execute(
+            text("UPDATE message SET transcription_state = 'failed' WHERE id = :id"),
+            {"id": message_id},
+        )
+        append_event_sync(conn, "message.updated", row["project_id"], message_id)

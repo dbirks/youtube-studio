@@ -123,4 +123,8 @@ class TranscriptionJob(Base):
         Uuid, ForeignKey("capture.id", ondelete="CASCADE"), unique=True, index=True
     )
     state: Mapped[str] = mapped_column(String(16), default="pending")
+    #: One-line summary of why a ``failed`` job failed (first line of the
+    #: exception); null in every other state. Shown to the owner next to the
+    #: note's "Try again".
+    failure: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

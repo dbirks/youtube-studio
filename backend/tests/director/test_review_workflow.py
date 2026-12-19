@@ -166,6 +166,45 @@ def _seed_project_with_two_candidates(eng) -> dict[str, str]:
     }
 
 
+def _seed_project_with_titles(eng, titles: list[str]) -> dict[str, str]:
+    """One project with the given candidate titles, each with a ready rev 1."""
+    pid = uuid.uuid4()
+    now = utcnow()
+    ids: dict[str, str] = {"project_id": str(pid)}
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO project (id, slug, title, goal, state, status_line, needs_you, "
+                "created_at, updated_at) VALUES (:id, :slug, 'Memory tables', 'G', 'producing', "
+                "'', false, :now, :now)"
+            ),
+            {"id": pid, "slug": f"tables-{pid.hex[:8]}", "now": now},
+        )
+        for i, title in enumerate(titles):
+            cid, rid = uuid.uuid4(), uuid.uuid4()
+            conn.execute(
+                text(
+                    "INSERT INTO candidate (id, project_id, title, idea, position) "
+                    "VALUES (:id, :pid, :title, 'I', :pos)"
+                ),
+                {"id": cid, "pid": pid, "title": title, "pos": i},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO revision (id, candidate_id, project_id, number, state, scenes) "
+                    "VALUES (:id, :cid, :pid, 1, 'ready', '[]')"
+                ),
+                {"id": rid, "cid": cid, "pid": pid},
+            )
+            conn.execute(
+                text("UPDATE candidate SET latest_ready_revision_id = :rev WHERE id = :cid"),
+                {"rev": rid, "cid": cid},
+            )
+            ids[f"candidate_{i}"] = str(cid)
+            ids[f"revision_{i}"] = str(rid)
+    return ids
+
+
 def _insert_capture(
     eng,
     *,
@@ -455,6 +494,8 @@ async def test_note_naming_a_video_goes_the_same_way_without_timing(
                     "quote": "the labels are too small",
                     "short": "Bigger labels",
                     "candidate_id": ids["candidate_a"],
+                    "refers_to_existing": True,
+                    "evidence": "In the shelf one",
                 }
             ],
             "reply_text": "On the shelf candidate I will make the labels bigger.",
@@ -640,5 +681,325 @@ async def test_paraphrased_quote_is_rejected_and_repaired(
         await _wait_until(lambda: _scalar(eng, "SELECT count(*) FROM remark") >= 1)
         remarks = _rows(eng, "SELECT text FROM remark WHERE capture_id = :cid", cid=cap_id)
         assert [r["text"] for r in remarks] == ["Make the labels on the shelf bigger too."]
+    finally:
+        await worker.stop(destroy_dbos=True)
+
+
+REAL_NOTE_TEXT = (
+    "Okay, so a second try at the memory tables thing. I keep reading that DeepSeek's "
+    "Engram and Qwen's per-layer embeddings both bolt a huge lookup table onto a "
+    "language model. I want to actually see one lookup happen: which recent words "
+    "become the key, where the table lives, and at which layer the answer joins the "
+    "model. And tell me honestly whether the two labs are doing different things, or "
+    "the same trick under two names. Short videos, about a minute each, please."
+)
+
+
+async def test_note_asking_for_new_videos_is_triage_not_review(
+    director_settings: Settings, dbos_schema: str
+):
+    """The real home-screen note: a 'second try' asking for short new videos.
+
+    The planner pinned the note to an existing video (as the real run did), but
+    the note names no video. Without refers_to_existing plus evidence verified
+    in the transcript, the capture is new work and goes to triage instead of
+    starting a revision of the old video.
+    """
+    from tests.director.scripted_models import (
+        ScriptedResearchProvider,
+        _fake_resolve,
+        _make_fake_fetch_transport,
+    )
+
+    set_research_test_hooks(
+        search_providers=[ScriptedResearchProvider()],
+        fetch_transport=_make_fake_fetch_transport(),
+        fetch_resolver=_fake_resolve,
+    )
+    eng = get_sync_engine(director_settings.database_url)
+    ids = _seed_project_with_titles(
+        eng,
+        [
+            "Engram: A Modernized N-Gram Lookup",
+            "Qwen Per-Layer Embeddings",
+            "Three Keys, One Joined Answer",
+            "Off-Chip Lookup Table",
+        ],
+    )
+    cap_id = uuid.uuid4()
+    audio_path = ChunkStorage(director_settings.media_dir).joined_audio_path(cap_id)
+    audio_path.parent.mkdir(parents=True, exist_ok=True)
+    audio_path.write_bytes(b"OggS-fake")
+    _insert_capture(eng, cap_id=cap_id, kind="note")
+    # The first planner call claims a reference with evidence that was never
+    # spoken; the validator must reject it and force a repair. The repaired
+    # call drops the reference claim while keeping the pinned candidate, as
+    # the real run's planner did.
+    first = {
+        "items": [
+            {
+                "kind": "change_request",
+                "quote": "I want to actually see one lookup happen",
+                "short": "See one lookup",
+                "candidate_id": ids["candidate_0"],
+                "refers_to_existing": True,
+                "evidence": "the Engram video",
+            }
+        ],
+        "reply_text": "I will revise the Engram video.",
+    }
+    repaired = {
+        "items": [{**first["items"][0], "refers_to_existing": False, "evidence": ""}],
+        "reply_text": first["reply_text"],
+    }
+    _wire(REAL_NOTE_TEXT, [first, repaired])
+
+    worker = DirectorWorker(
+        director_settings,
+        executor_id="review-new-work",
+        dbos_schema=dbos_schema,
+        poll_interval_s=0.05,
+    )
+    await worker.start()
+    try:
+        await _wait_until(
+            lambda: _scalar(eng, "SELECT count(*) FROM artifact WHERE kind = 'triage'") >= 1
+        )
+        with eng.connect() as conn:
+            proj_titles = [r[0] for r in conn.execute(text("SELECT title FROM project")).all()]
+            assert "PLE Weights" in proj_titles  # triage created the new work
+            assert conn.execute(text("SELECT count(*) FROM remark")).scalar_one() == 0
+            assert (
+                conn.execute(
+                    text("SELECT count(*) FROM artifact WHERE kind = 'review_moments'")
+                ).scalar_one()
+                == 0
+            )
+            assert conn.execute(text("SELECT count(*) FROM job_outbox")).scalar_one() == 0
+    finally:
+        await worker.stop(destroy_dbos=True)
+
+
+async def test_note_referring_to_existing_video_goes_to_review(
+    director_settings: Settings, dbos_schema: str
+):
+    """A note that clearly refers to one video ('In the off-chip video') is a
+    revision request for that video, pinned without video time."""
+    eng = get_sync_engine(director_settings.database_url)
+    ids = _seed_project_with_titles(eng, ["Off-Chip Lookup Table"])
+    cap_id = uuid.uuid4()
+    audio_path = ChunkStorage(director_settings.media_dir).joined_audio_path(cap_id)
+    audio_path.parent.mkdir(parents=True, exist_ok=True)
+    audio_path.write_bytes(b"OggS-fake")
+    _insert_capture(eng, cap_id=cap_id, kind="note")
+    _wire(
+        "In the off-chip video, the table is cut off at the left.",
+        {
+            "items": [
+                {
+                    "kind": "change_request",
+                    "quote": "the table is cut off at the left",
+                    "short": "Fix cut-off table",
+                    "candidate_id": ids["candidate_0"],
+                    "refers_to_existing": True,
+                    "evidence": "In the off-chip video",
+                }
+            ],
+            "reply_text": "On the off-chip candidate I will keep the table fully in frame.",
+        },
+    )
+    worker = DirectorWorker(
+        director_settings,
+        executor_id="review-offchip",
+        dbos_schema=dbos_schema,
+        poll_interval_s=0.05,
+    )
+    await worker.start()
+    try:
+        await _wait_until(
+            lambda: (
+                _scalar(
+                    eng,
+                    "SELECT count(*) FROM job_outbox WHERE job_type = 'start_revise'",
+                )
+                == 1
+            )
+        )
+        remarks = _rows(
+            eng, "SELECT revision_id, at_ms, text FROM remark WHERE capture_id = :cid", cid=cap_id
+        )
+        assert len(remarks) == 1
+        assert remarks[0]["revision_id"].__str__() == ids["revision_0"]
+        assert remarks[0]["at_ms"] == 0  # a note carries no video time
+        job = _rows(eng, "SELECT payload FROM job_outbox WHERE job_type = 'start_revise'")[0][
+            "payload"
+        ]
+        assert job["candidate_id"] == ids["candidate_0"]
+        art = _rows(eng, "SELECT content FROM artifact WHERE kind = 'review_moments'")[0]["content"]
+        assert art["items"][0]["refers_to_existing"] is True
+        assert art["items"][0]["evidence"] == "In the off-chip video"
+    finally:
+        await worker.stop(destroy_dbos=True)
+
+
+_WATCHED_EVENTS = [
+    (0, "candidate", {"candidate_id": "__WATCHED__"}),
+    (0, "revision", {"revision_id": "__WATCHED_REV__", "candidate_id": "__WATCHED__"}),
+    (0, "play", {"at_ms": 0}),
+]
+
+
+def _watched_events(ids: dict[str, str]) -> list[tuple[int, str, dict]]:
+    """The watched-candidate events with real ids substituted (play carries an int)."""
+    out = []
+    for at, etype, payload in _WATCHED_EVENTS:
+        out.append(
+            (
+                at,
+                etype,
+                {
+                    k: (
+                        v.replace("__WATCHED__", ids["candidate_0"]).replace(
+                            "__WATCHED_REV__", ids["revision_0"]
+                        )
+                        if isinstance(v, str)
+                        else v
+                    )
+                    for k, v in payload.items()
+                },
+            )
+        )
+    return out
+
+
+async def test_review_remark_about_a_term_stays_on_watched_video(
+    director_settings: Settings, dbos_schema: str
+):
+    """Inside a review capture, remarks belong to the video on screen unless
+    the owner clearly names another video. The real run pinned 'show one fixed
+    dial for Engram ...' to 'Engram: A Modernized N-Gram Lookup' while 'Three
+    Keys, One Joined Answer' was on screen; a technical term that happens to be
+    in another title is not a reference to that video."""
+    eng = get_sync_engine(director_settings.database_url)
+    ids = _seed_project_with_titles(
+        eng, ["Three Keys, One Joined Answer", "Engram: A Modernized N-Gram Lookup"]
+    )
+    cap_id = uuid.uuid4()
+    audio_path = ChunkStorage(director_settings.media_dir).joined_audio_path(cap_id)
+    audio_path.parent.mkdir(parents=True, exist_ok=True)
+    audio_path.write_bytes(b"OggS-fake")
+    events = _watched_events(ids)
+    _insert_capture(eng, cap_id=cap_id, kind="review", events=events)
+    remark_text = (
+        "And when it gets to the gates, show one fixed dial for Engram next to a "
+        "gate that changes for every word."
+    )
+    # The planner pinned the remark to the Engram video, exactly as the real
+    # run did; code must keep it on the video being watched.
+    _wire(
+        remark_text,
+        {
+            "items": [
+                {
+                    "kind": "change_request",
+                    "quote": remark_text,
+                    "short": "Fixed dial for Engram",
+                    "candidate_id": ids["candidate_1"],
+                }
+            ],
+            "reply_text": "On the watched video I will show one fixed dial for Engram.",
+        },
+    )
+    worker = DirectorWorker(
+        director_settings,
+        executor_id="review-watched",
+        dbos_schema=dbos_schema,
+        poll_interval_s=0.05,
+    )
+    await worker.start()
+    try:
+        await _wait_until(
+            lambda: (
+                _scalar(
+                    eng,
+                    "SELECT count(*) FROM job_outbox WHERE job_type = 'start_revise'",
+                )
+                == 1
+            )
+        )
+        remarks = _rows(
+            eng, "SELECT revision_id, text FROM remark WHERE capture_id = :cid", cid=cap_id
+        )
+        assert len(remarks) == 1
+        assert remarks[0]["revision_id"].__str__() == ids["revision_0"]
+        job = _rows(eng, "SELECT payload FROM job_outbox WHERE job_type = 'start_revise'")[0][
+            "payload"
+        ]
+        assert job["candidate_id"] == ids["candidate_0"]
+        art = _rows(eng, "SELECT content FROM artifact WHERE kind = 'review_moments'")[0]["content"]
+        assert art["items"][0]["candidate_id"] == ids["candidate_0"]
+        assert art["items"][0]["on_screen_candidate_id"] == ids["candidate_0"]
+    finally:
+        await worker.stop(destroy_dbos=True)
+
+
+async def test_review_remark_naming_another_video_moves_to_it(
+    director_settings: Settings, dbos_schema: str
+):
+    """A remark inside a review capture that clearly names another video ('in
+    the Engram video') belongs to that video; it carries no video time because
+    the sentence did not begin on it."""
+    eng = get_sync_engine(director_settings.database_url)
+    ids = _seed_project_with_titles(
+        eng, ["Three Keys, One Joined Answer", "Engram: A Modernized N-Gram Lookup"]
+    )
+    cap_id = uuid.uuid4()
+    audio_path = ChunkStorage(director_settings.media_dir).joined_audio_path(cap_id)
+    audio_path.parent.mkdir(parents=True, exist_ok=True)
+    audio_path.write_bytes(b"OggS-fake")
+    events = _watched_events(ids)
+    _insert_capture(eng, cap_id=cap_id, kind="review", events=events)
+    remark_text = "In the Engram video, show one fixed dial next to a gate."
+    _wire(
+        remark_text,
+        {
+            "items": [
+                {
+                    "kind": "change_request",
+                    "quote": remark_text,
+                    "short": "Fixed dial for Engram",
+                    "candidate_id": ids["candidate_1"],
+                }
+            ],
+            "reply_text": "On the Engram video I will show one fixed dial.",
+        },
+    )
+    worker = DirectorWorker(
+        director_settings,
+        executor_id="review-names",
+        dbos_schema=dbos_schema,
+        poll_interval_s=0.05,
+    )
+    await worker.start()
+    try:
+        await _wait_until(
+            lambda: (
+                _scalar(
+                    eng,
+                    "SELECT count(*) FROM job_outbox WHERE job_type = 'start_revise'",
+                )
+                == 1
+            )
+        )
+        remarks = _rows(
+            eng, "SELECT revision_id, at_ms, text FROM remark WHERE capture_id = :cid", cid=cap_id
+        )
+        assert len(remarks) == 1
+        assert remarks[0]["revision_id"].__str__() == ids["revision_1"]
+        assert remarks[0]["at_ms"] == 0  # named from another video: no video time
+        job = _rows(eng, "SELECT payload FROM job_outbox WHERE job_type = 'start_revise'")[0][
+            "payload"
+        ]
+        assert job["candidate_id"] == ids["candidate_1"]
     finally:
         await worker.stop(destroy_dbos=True)

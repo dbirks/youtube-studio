@@ -1,5 +1,7 @@
 """Shared ORM-to-schema serializers for core services."""
 
+import re
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 from studio.core.models import (
@@ -27,6 +29,29 @@ def rfc3339(dt: datetime) -> str:
 
 def opt_rfc3339(dt: datetime | None) -> str | None:
     return rfc3339(dt) if dt is not None else None
+
+
+def name_revision_ids(text: str | None, titles: Mapping[str, str]) -> str | None:
+    """Swap internal revision ids in owner-facing text for video titles.
+
+    The pick-first sentence is written by a model told to name the revision
+    it chose, so it leaks ids like "Watch 4bbc8b63 first…". The owner should
+    read the video's title instead. Matches the full uuid and the 8-character
+    prefix the model sometimes shortens to; longest ids first so a full uuid
+    is replaced before its own prefix.
+    """
+    if not text or not titles:
+        return text
+    pairs = sorted(
+        ((str(rid), str(title)) for rid, title in titles.items() if rid and title),
+        key=lambda item: len(item[0]),
+        reverse=True,
+    )
+    for revision_id, title in pairs:
+        short = revision_id.split("-")[0] if "-" in revision_id else revision_id[:8]
+        for token in dict.fromkeys((revision_id, short)):
+            text = re.sub(re.escape(token), title, text, flags=re.IGNORECASE)
+    return text
 
 
 def project_dict(proj: Project) -> dict:
@@ -83,6 +108,9 @@ def message_dict(msg: Message, cards: list[Card] | None = None) -> dict:
         transcription = {
             "state": msg.transcription_state,
             "progress": msg.transcription_progress,
+            # Filled from the capture's transcription job when it failed
+            # (core/services/messages.py); null for every other state.
+            "failure": None,
         }
     return {
         "id": str(msg.id),

@@ -1,7 +1,12 @@
 /**
  * Chunk uploader: in-order PUTs with SHA-256 headers, exponential backoff
- * (1 s -> 30 s) with jitter, waking immediately on the `online` event,
+ * (0.5 s doubling to 15 s) with jitter, one request in flight at a time,
+ * waking immediately on the `online` event (which also resets the schedule),
  * resuming from the server's next_seq, and treating duplicates as acks.
+ *
+ * Retryable failures — including the resume GET — back off inside run()
+ * instead of throwing to the caller: an offline page must not spin (the
+ * capture fault fired 194 requests in ~10 s while audio stayed local).
  *
  * A 409 chunk_conflict surfaces as an error and NEVER drops local data.
  * crypto.subtle needs a secure context; we check up front and report a
@@ -12,8 +17,8 @@ import { type CaptureApi, CaptureApiError } from './api';
 import type { CaptureStore } from './store';
 import type { PutChunkResponse } from './types';
 
-export const BACKOFF_BASE_MS = 1_000;
-export const BACKOFF_MAX_MS = 30_000;
+export const BACKOFF_BASE_MS = 500;
+export const BACKOFF_MAX_MS = 15_000;
 
 export interface UploaderOptions {
   api: CaptureApi;
@@ -86,6 +91,8 @@ export function createUploader(options: UploaderOptions): Uploader {
     });
 
   let stopped = false;
+  /** Wakes a sleeping backoff (set while a sleep is in flight). */
+  let wakeSleep: (() => void) | null = null;
   let serverId = options.serverId;
   let savedThroughMs = 0;
   let startSeq = 0;
@@ -128,57 +135,106 @@ export function createUploader(options: UploaderOptions): Uploader {
     await emitProgress();
   };
 
+  const isRetryable = (error: unknown): boolean =>
+    error instanceof CaptureApiError
+      ? error.status === 0 || error.status >= 500 || error.code === 'network_error'
+      : true;
+
   const run = async (signal?: AbortSignal): Promise<UploaderProgress> => {
     stopped = false;
     const insecure = insecureContextMessage();
     if (insecure) throw new CaptureApiError('insecure_context', insecure, 0);
 
-    await resumeFromServer();
-
     let attempt = 0;
-    for (;;) {
-      if (stopped || signal?.aborted) break;
-      const chunks = pendingOf(await store.listChunks(clientId));
-      if (chunks.length === 0) break;
-      const [chunk] = chunks;
-      if (!chunk) break; // listChunks is seq-ordered: upload in order.
-      const id = await resolveServerId();
-      try {
-        const sha256 = await sha256Hex(chunk.blob);
-        const response: PutChunkResponse = await api.putChunk(id, chunk.seq, chunk.blob, {
-          sha256,
-          segment: chunk.segment,
-          startMs: chunk.startMs,
-          durationMs: chunk.durationMs,
-          speechMs: chunk.speechMs,
-        });
-        // Ack (fresh or duplicate): the chunk is durable server-side.
-        // While nothing has been heard yet, keep the local copy so Listen /
-        // Send it anyway can still replay it; once speech arrives it drops.
-        if (!retainAcked()) await store.deleteChunk(clientId, chunk.seq);
-        startSeq = Math.max(startSeq, chunk.seq + 1, response.next_seq);
-        savedThroughMs = response.saved_through_ms;
-        attempt = 0;
-        await emitProgress();
-      } catch (error) {
-        if (error instanceof CaptureApiError && error.code === 'chunk_conflict') {
-          // Never drop data: keep the chunk, surface the conflict.
-          await emitProgress();
-          throw error;
+    let needResume = true;
+    // The browser's `online` event is the one thing that may shortcut the
+    // schedule: it resets the attempt counter (the next delay is the base
+    // again) and marks the resume stale. sleepUntil wakes any sleeping
+    // retry at the same moment.
+    const unlistenOnline = listenOnline(() => {
+      attempt = 0;
+      needResume = true;
+    });
+
+    try {
+      for (;;) {
+        if (stopped || signal?.aborted) break;
+        if (needResume) {
+          try {
+            await resumeFromServer();
+            needResume = false;
+          } catch (error) {
+            if (!isRetryable(error)) {
+              await emitProgress();
+              throw error;
+            }
+            // Offline or server unreachable: back off before the next
+            // attempt. The audio stays in the store the whole time.
+            await emitProgress();
+            const resumeDelay = backoffDelay(attempt, random);
+            attempt += 1;
+            await sleepUntil(resumeDelay, signal);
+            continue;
+          }
         }
-        const retryable =
-          error instanceof CaptureApiError
-            ? error.status === 0 || error.status >= 500 || error.code === 'network_error'
-            : true;
-        if (!retryable) {
+        const chunks = pendingOf(await store.listChunks(clientId));
+        if (chunks.length === 0) break;
+        const [chunk] = chunks;
+        if (!chunk) break; // listChunks is seq-ordered: upload in order.
+        let id: string;
+        try {
+          id = await resolveServerId();
+        } catch (error) {
+          if (!isRetryable(error)) {
+            await emitProgress();
+            throw error;
+          }
+          // The server capture does not exist (yet): wait for the controller
+          // to create it, resuming through the normal path.
+          needResume = true;
           await emitProgress();
-          throw error;
+          const missingDelay = backoffDelay(attempt, random);
+          attempt += 1;
+          await sleepUntil(missingDelay, signal);
+          continue;
         }
-        const delay = backoffDelay(attempt, random);
-        attempt += 1;
-        await emitProgress();
-        await sleepUntil(delay, signal);
+        try {
+          const sha256 = await sha256Hex(chunk.blob);
+          const response: PutChunkResponse = await api.putChunk(id, chunk.seq, chunk.blob, {
+            sha256,
+            segment: chunk.segment,
+            startMs: chunk.startMs,
+            durationMs: chunk.durationMs,
+            speechMs: chunk.speechMs,
+          });
+          // Ack (fresh or duplicate): the chunk is durable server-side.
+          // While nothing has been heard yet, keep the local copy so Listen /
+          // Send it anyway can still replay it; once speech arrives it drops.
+          if (!retainAcked()) await store.deleteChunk(clientId, chunk.seq);
+          startSeq = Math.max(startSeq, chunk.seq + 1, response.next_seq);
+          savedThroughMs = response.saved_through_ms;
+          attempt = 0;
+          await emitProgress();
+        } catch (error) {
+          if (error instanceof CaptureApiError && error.code === 'chunk_conflict') {
+            // Never drop data: keep the chunk, surface the conflict.
+            await emitProgress();
+            throw error;
+          }
+          if (!isRetryable(error)) {
+            await emitProgress();
+            throw error;
+          }
+          // One request in flight at a time: sleep, then retry the same
+          // chunk. Only the online event re-runs the resume (needResume).
+          const delay = backoffDelay(attempt, random);
+          attempt += 1;
+          await emitProgress();
+          await sleepUntil(delay, signal);
+        }
       }
+    } finally {
+      unlistenOnline();
     }
 
     const pending = pendingOf(await store.listChunks(clientId));
@@ -190,17 +246,19 @@ export function createUploader(options: UploaderOptions): Uploader {
     };
   };
 
-  /** Sleep that wakes early when the browser reports we are back online. */
+  /** Sleep that wakes early when we are back online, stopped, or aborted. */
   const sleepUntil = (ms: number, signal?: AbortSignal): Promise<void> => {
     return new Promise((resolve) => {
       let settled = false;
       const finish = () => {
         if (settled) return;
         settled = true;
+        if (wakeSleep === finish) wakeSleep = null;
         unlisten();
         signal?.removeEventListener('abort', onAbort);
         resolve();
       };
+      wakeSleep = finish;
       const unlisten = listenOnline(finish);
       const onAbort = () => finish();
       signal?.addEventListener('abort', onAbort);
@@ -220,6 +278,8 @@ export function createUploader(options: UploaderOptions): Uploader {
     },
     stop() {
       stopped = true;
+      // Wake a sleeping backoff so a stop never waits out the delay.
+      wakeSleep?.();
     },
   };
 }

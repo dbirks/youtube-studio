@@ -12,9 +12,10 @@
  */
 
 import { useNavigate } from 'react-router';
-import { useShell } from '../../api/queries';
+import { useCaptureRetry, useShell } from '../../api/queries';
 import type { CaptureController } from '../../capture/controller';
 import type { AudioProblem, ServerCapture } from '../../capture/types';
+import { Button } from '../../ui';
 import { formatClock } from './useCaptureController';
 import { useSentFollowUp, WAITING_PHASE_LABELS } from './useSentProgress';
 import './followup.css';
@@ -22,7 +23,8 @@ import './followup.css';
 type ServerStatus = {
   state: ServerCapture['state'];
   audioProblem: AudioProblem | null;
-  transcription: 'pending' | null;
+  transcription: ServerCapture['transcription'];
+  transcriptionFailure: string | null;
 };
 
 /** Amber-worthy problems only (usage review 1: amber is for problems). */
@@ -114,11 +116,17 @@ export function SentFollowUp({
   const serverId = controller.currentServerId();
   const { progress, stalled } = useSentFollowUp(serverId);
   const shell = useShell();
+  const retry = useCaptureRetry();
   const expectation = shell.data?.expectation ?? null;
   const problem = describeProblem(serverStatus);
   const normalStatus = problem === null ? describeNormalStatus(serverStatus) : null;
   const transcribedState = transcriptionStepState(progress, problem);
   const transcribeProgress = progress.owner?.transcription?.progress ?? null;
+  // A transcription failure (not an audio problem) names its reason and
+  // offers the Retry press; the queued step returns while it runs.
+  const ownerFailure = progress.owner?.transcription?.failure?.trim() ?? '';
+  const showTranscriptionRetry =
+    problem === null && transcribedState === 'failed' && serverId !== null;
   const director = progress.director;
 
   return (
@@ -143,7 +151,22 @@ export function SentFollowUp({
             {transcribedState === 'done' ? '✓' : transcribedState === 'failed' ? '!' : '·'}
           </span>
           {transcribedState === 'failed' ? (
-            <span className="capture__step-failed">{STEP_LABELS.failed}</span>
+            <span className="capture__step-failed">
+              {problem === null && ownerFailure !== ''
+                ? `This voice note could not be processed: ${ownerFailure}`
+                : STEP_LABELS.failed}
+              {showTranscriptionRetry ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  style={{ marginLeft: 8 }}
+                  data-testid="capture-retry-transcription"
+                  onClick={() => retry.mutate(serverId as string)}
+                >
+                  Try again
+                </Button>
+              ) : null}
+            </span>
           ) : transcribedState === 'done' ? (
             STEP_LABELS.transcribed
           ) : transcribedState === 'running' ? (

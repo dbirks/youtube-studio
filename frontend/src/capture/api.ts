@@ -62,6 +62,8 @@ export interface CaptureApi {
   ): Promise<{ accepted: number; duplicates: number }>;
   finalize(captureId: string, lastSeq: number, acceptGaps?: boolean): Promise<ServerCapture>;
   discard(captureId: string): Promise<ServerCapture>;
+  /** Re-queue a failed transcription; 202 with the capture back to "queued". */
+  retryCapture(captureId: string): Promise<ServerCapture>;
   purgeAudio(captureId: string): Promise<void>;
 }
 
@@ -155,6 +157,10 @@ export function createCaptureApi(
     },
     async discard(captureId) {
       const response = await fetchFn(url(`/captures/${captureId}/discard`), { method: 'POST' });
+      return json<ServerCapture>(response);
+    },
+    async retryCapture(captureId) {
+      const response = await fetchFn(url(`/captures/${captureId}/retry`), { method: 'POST' });
       return json<ServerCapture>(response);
     },
     async purgeAudio(captureId) {

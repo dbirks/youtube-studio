@@ -39,7 +39,11 @@ type Revision = RevisionSummary & { title: string; mental_object: MentalObject; 
   checks: { code: string; label: string; status: "pass"|"warn"|"fail"; detail: string }[]; render_sha256: string|null }
 type Remark = { id; revision_id; at_ms: number; text: string; short: string /* at most 4 words */; panel: string|null; capture_id: string }
 type Message = { id; role: "owner"|"director"; project_id: string|null; text: string; capture_id: string|null; spoken_ms: number|null;
-  transcription: { state: "pending"|"running"|"done"|"failed"; progress: number|null } | null; cards: Card[]; created_at }
+  transcription: { state: "pending"|"running"|"done"|"failed"; progress: number|null; failure: string|null /* one-line reason when the capture's job failed, null otherwise */ } | null; cards: Card[]; created_at }
+  /* For a voice note the state is derived from the capture's transcription job (docs/contracts/capture-api.md):
+     a finished transcript reads as "done" while the job is still pending/running (the job only reaches
+     "done" when triage finishes); a failed job wins with its one-line failure; a Retry (queued job) reads
+     as "pending". The message's own column is the fallback when no job row exists. */
 type Card = { id; kind: "question"|"candidate_gallery"|"evidence"|"change_to_approve"|"work_row"|"idea"|"fallback"; version: 1;
   project_id: string|null; state: "open"|"answered"|"dismissed"|"invalid"; payload: object /* fields as in the design handoff */; answer: object|null; created_at }
 type PublishFields = { title: string; description: string; tags: string[]; category_id: string; language: string; channel_id: string;

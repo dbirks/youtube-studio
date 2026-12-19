@@ -202,6 +202,8 @@ class CardOut(BaseModel):
 class TranscriptionStatusOut(BaseModel):
     state: Literal["pending", "running", "done", "failed"]
     progress: float | None
+    #: One-line reason when the capture's transcription job failed.
+    failure: str | None = None
 
 
 class MessageOut(BaseModel):

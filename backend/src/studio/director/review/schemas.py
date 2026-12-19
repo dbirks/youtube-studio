@@ -30,6 +30,14 @@ class ReviewItem(BaseModel):
     candidate_id: str | None = None
     scope: RemarkScope = "spot"
     unclear: bool = False
+    #: True only when the note clearly refers to one of the owner's existing
+    #: videos (names its title or a close paraphrase, says "this/that video",
+    #: "the one about ...", or quotes something said in it). A note asking for
+    #: new videos or another try refers to nothing existing.
+    refers_to_existing: bool = False
+    #: The exact words from the transcript showing the reference; must occur
+    #: verbatim in the transcript when ``refers_to_existing`` is true.
+    evidence: str = ""
     #: For a 'question', the answer grounded in the revision's script/claims.
     #: Empty when the revision's notes do not explain it.
     answer: str = ""
@@ -90,6 +98,10 @@ class PinnedItem(BaseModel):
     panel: str | None = None
     timing_source: TimingSource | None = None
     answer: str = ""
+    #: Copied from the plan item; demoted to False when ``evidence`` is not
+    #: verbatim in the transcript (code re-checks the model's claim).
+    refers_to_existing: bool = False
+    evidence: str = ""
     withdrawn: bool = False
     withdrawn_by: str | None = None
 

@@ -509,12 +509,19 @@ class DirectorWorker:
                     if payload.get("message_id")
                     else _ensure_owner_message_for_capture(conn, capture_id=cid)
                 )
-                kind = conn.execute(
-                    text("SELECT kind FROM capture WHERE id = :cid"), {"cid": cid}
-                ).scalar_one_or_none()
-                wfid = f"review-{cid}" if kind == "review" else f"transcribe-{cid}"
+                # Every transcription Retry press writes its own outbox row,
+                # so the workflow id carries the row id: a retry becomes a new
+                # workflow instead of DBOS handing back the stored result of
+                # the first (failed) attempt under review-{cid}/transcribe-{cid},
+                # which would leave the note failed forever. The row id is
+                # stable across worker restarts, like the retry-task ids below.
+                wfid = f"retry-{cid}-{uuid.UUID(outbox_id).hex[:12]}"
                 with SetWorkflowID(wfid):
                     run_q.enqueue(capture_workflow, str(cid), str(mid), outbox_id)
+                conn.execute(
+                    text("UPDATE transcription_job SET state = 'running' WHERE capture_id = :cid"),
+                    {"cid": cid},
+                )
             elif jtype == "start_explore":
                 run_row = (
                     conn.execute(

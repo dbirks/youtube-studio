@@ -71,6 +71,17 @@
   flex-direction: column;
   gap: 6px;
 }
+.publish__final summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.publish__final summary:hover .section-label {
+  color: var(--text-2);
+}
+.publish__caption {
+  font-size: 14px;
+  color: var(--text);
+}
 .publish__final pre {
   margin: 0;
   padding: 10px 12px;

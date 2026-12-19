@@ -29,7 +29,7 @@ from studio.config import Settings
 from studio.core import events
 from studio.core.media import resolve_artifact_path
 from studio.core.models import Approval as ApprovalRow
-from studio.core.models import Artifact, Claim, Revision, Setting, Source
+from studio.core.models import Artifact, Candidate, Claim, Project, Revision, Setting, Source
 from studio.core.services.serializers import revision_summary_dict, rfc3339
 from studio.errors import ApiError
 from studio.publish import (
@@ -180,7 +180,7 @@ async def _channel_config(session: AsyncSession) -> dict[str, Any]:
 # --- default fields ---------------------------------------------------------
 
 
-async def _default_description(session: AsyncSession, rev: Revision) -> str:
+async def _default_description(session: AsyncSession, rev: Revision, video_title: str) -> str:
     """Description from the mental object, plus the sources of its claims."""
     mo = dict(rev.mental_object or {})
     body = ""
@@ -190,7 +190,7 @@ async def _default_description(session: AsyncSession, rev: Revision) -> str:
             body = text_
             break
     if not body:
-        body = rev.title or ""
+        body = video_title
     claim_ids: list[uuid.UUID] = []
     for cid in rev.claim_ids or []:
         try:
@@ -216,13 +216,30 @@ async def _default_description(session: AsyncSession, rev: Revision) -> str:
     return body
 
 
+async def _video_title(session: AsyncSession, rev: Revision) -> str:
+    """The video's own title, not the project's.
+
+    Revisions store the title they were made with; rows made before that
+    stored the project title on every revision (seen 2026-12-18: four
+    videos all stored as "Lookup tables in DeepSeek and Qwen models"). A
+    revision title that is just the project's title yields to the
+    candidate's, which names the video.
+    """
+    own = (rev.title or "").strip()
+    project = await session.get(Project, rev.project_id)
+    if own != "" and (project is None or own != project.title):
+        return own
+    candidate = await session.get(Candidate, rev.candidate_id)
+    return (candidate.title if candidate is not None else "") or own
+
+
 async def _default_fields(
-    session: AsyncSession, rev: Revision, chan: dict[str, Any]
+    session: AsyncSession, rev: Revision, chan: dict[str, Any], video_title: str
 ) -> dict[str, Any]:
     """Start the fields from the revision; private until the owner says so."""
     return {
-        "title": rev.title or "",
-        "description": await _default_description(session, rev),
+        "title": video_title,
+        "description": await _default_description(session, rev, video_title),
         "tags": [],
         "category_id": "28",  # Science & Technology; owner-editable on the page
         "language": "en",
@@ -568,7 +585,7 @@ async def get_page(
     rev = await _load_revision(session, revision_id)
     _require_ready(rev)
     chan = await _channel_config(session)
-    base = await _default_fields(session, rev, chan)
+    base = await _default_fields(session, rev, chan, await _video_title(session, rev))
     draft = await _draft_fields(session, revision_id)
     fields = _normalize_fields(draft, base) if draft is not None else base
     render_path = await _artifact_path(session, app_settings, rev.video_artifact_id)
@@ -612,7 +629,7 @@ async def get_page(
     summary = revision_summary_dict(rev)
     summary.update(
         {
-            "title": rev.title,
+            "title": await _video_title(session, rev),
             "video_url": _media_url(rev.video_artifact_id),
             "poster_url": _media_url(rev.poster_artifact_id),
             "srt_url": _media_url(rev.srt_artifact_id),
@@ -655,7 +672,7 @@ async def update_fields(
     rev = await _load_revision(session, revision_id)
     _require_ready(rev)
     chan = await _channel_config(session)
-    base = await _default_fields(session, rev, chan)
+    base = await _default_fields(session, rev, chan, await _video_title(session, rev))
     draft = await _draft_fields(session, revision_id)
     current = _normalize_fields(draft, base) if draft is not None else base
     new_fields = _normalize_fields(overrides, current)
@@ -750,7 +767,7 @@ async def approve(
         {"key": int.from_bytes(rev.id.bytes[:8], "big", signed=True)},
     )
     chan = await _channel_config(session)
-    base = await _default_fields(session, rev, chan)
+    base = await _default_fields(session, rev, chan, await _video_title(session, rev))
     draft = await _draft_fields(session, revision_id)
     fields = _normalize_fields(draft, base) if draft is not None else base
     render_path = await _artifact_path(session, app_settings, rev.video_artifact_id)
@@ -950,7 +967,7 @@ async def resume(
             "yet. Approve the publish fields first.",
         )
     chan = await _channel_config(session)
-    base = await _default_fields(session, rev, chan)
+    base = await _default_fields(session, rev, chan, await _video_title(session, rev))
     draft = await _draft_fields(session, rev.id)
     fields = _normalize_fields(draft, base) if draft is not None else base
     render_sha = rev.render_sha256 or ""

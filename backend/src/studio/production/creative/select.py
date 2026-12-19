@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy import text
 
 from studio.core.media import resolve_artifact_path
+from studio.core.services.serializers import name_revision_ids
 from studio.director.config import RuntimeModels
 from studio.director.db import append_event_sync, det_uuid, get_sync_engine, utcnow
 from studio.director.db_ops import create_director_message
@@ -196,10 +197,14 @@ async def maybe_pick_watch_first(
     ]
     if not ready:
         return {"picked": False, "reason": "no ready candidate"}
+    # The owner-facing sentence names videos by title, never by revision id:
+    # the pick-first model is told to name the revision it chose.
+    titles = {str(candidate["revision"]["id"]): candidate["candidate_title"] for candidate in ready}
     revision_ids = [str(candidate["revision"]["id"]) for candidate in ready]
     existing = _existing_pick(database_url, project_id, revision_ids)
     if existing is not None:
-        return {"picked": True, "cached": True, **existing}
+        cached_sentence = name_revision_ids(existing.get("sentence"), titles)
+        return {"picked": True, "cached": True, **existing, "sentence": cached_sentence}
     pick_candidates: list[dict[str, Any]] = []
     for candidate in ready:
         rev_id = uuid.UUID(str(candidate["revision"]["id"]))
@@ -221,7 +226,7 @@ async def maybe_pick_watch_first(
     chosen = (
         pick.revision_id if pick.revision_id in allowed_ids else pick_candidates[0]["revision_id"]
     )
-    sentence = pick.sentence.strip().replace("\n", " ")
+    sentence = name_revision_ids(pick.sentence.strip().replace("\n", " "), titles) or ""
     _save_pick(
         database_url,
         project_id=project_id,

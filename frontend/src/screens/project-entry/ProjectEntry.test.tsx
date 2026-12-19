@@ -38,7 +38,7 @@ describe('ProjectEntryScreen error states', () => {
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
   });
 
-  it('renders Not found with Back to Home on 404', async () => {
+  it('renders the project-not-found state with Back to Home on 404', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ error: { code: 'not_found', message: 'missing' } }), {
         status: 404,
@@ -56,7 +56,9 @@ describe('ProjectEntryScreen error states', () => {
       </QueryClientProvider>,
     );
 
-    await screen.findByRole('heading', { name: 'Not found' });
+    await screen.findByRole('heading', { name: 'This project does not exist' });
+    // A 404 is the server answering: it must not say the server is down.
+    expect(screen.queryByText(/Can't reach the studio server/)).toBeNull();
     const back = screen.getByRole('link', { name: 'Back to Home' });
     expect(back.getAttribute('href')).toBe('/');
   });

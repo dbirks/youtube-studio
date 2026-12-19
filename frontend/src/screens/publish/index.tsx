@@ -21,8 +21,9 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
-import { ApiError } from '../../api/client';
+import { ApiError, isNotFound } from '../../api/client';
 import { useProject } from '../../api/queries';
+import { ProjectNotFound } from '../project-entry/ProjectNotFound';
 import { ApprovalCard, type SaveStatus } from './ApprovalCard';
 import { type FieldProblems, FieldsForm } from './FieldsForm';
 import { PreviewChecks } from './PreviewChecks';
@@ -278,6 +279,16 @@ export default function PublishScreen() {
     return <PublishLoading />;
   }
 
+  if (project.isError && isNotFound(project.error)) {
+    // The server answered 404: the project does not exist (ui-screens-fit
+    // item 5); only network failures say the server is unreachable.
+    return (
+      <div className="publish" data-testid="publish-not-found">
+        <ProjectNotFound />
+      </div>
+    );
+  }
+
   if (pageQuery.isError || (revisionId === null && project.isError)) {
     const failedQuery = pageQuery.isError ? pageQuery : project;
     return (
@@ -301,12 +312,25 @@ export default function PublishScreen() {
         ? 'unsaved'
         : 'idle';
 
+  /* The headings name the video (its candidate), not the project: older
+     revision rows carry the project title as their own (ui-screens-fit
+     item 1). Same rule as the backend's publish page: a revision title
+     that is just the project's title yields to the candidate's. */
+  const candidate =
+    project.data?.candidates.find((item) => item.id === page.revision.candidate_id) ?? null;
+  const revisionTitle = page.revision.title;
+  const projectTitle = project.data?.project.title ?? '';
+  const videoTitle =
+    revisionTitle !== '' && revisionTitle !== projectTitle
+      ? revisionTitle
+      : (candidate?.title ?? revisionTitle);
+
   return (
     <div className="publish" data-testid="publish">
       <PublishBanners page={page} intentChanged={intentChanged} approveError={approveError} />
 
       <div className="publish__grid">
-        <PreviewChecks page={page} />
+        <PreviewChecks page={page} videoTitle={videoTitle} />
         {fields !== null ? (
           <FieldsForm
             page={page}
@@ -317,6 +341,7 @@ export default function PublishScreen() {
         ) : null}
         <ApprovalCard
           page={page}
+          videoTitle={videoTitle}
           privacy={fields?.privacy ?? page.fields.privacy}
           publishAt={fields?.publish_at ?? page.fields.publish_at}
           saveStatus={saveStatus}

@@ -157,11 +157,52 @@
   font-size: 14px;
   line-height: 1.45;
   overflow-wrap: anywhere;
+  /* One line of what changed on the card; the raw text stays behind
+     "Show details" (ui-screens-fit item 3). */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .versions__row-cause {
   font-size: 13px;
   color: var(--muted);
   overflow-wrap: anywhere;
+  /* The short remark quote: one line with an ellipsis, never a paragraph. */
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* One card per revision: the selectable row plus the collapsed raw detail. */
+.versions__item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.versions__details {
+  margin-left: 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.versions__details summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.versions__details summary:hover {
+  color: var(--text-2);
+}
+.versions__details-text {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
 }
 
 /* Preview column */

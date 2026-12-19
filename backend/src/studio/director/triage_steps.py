@@ -39,6 +39,7 @@ from studio.director.db import (
 )
 from studio.director.db_ops import (
     create_director_message,
+    failure_summary,
     mark_outbox_state,
     mark_transcription_job_state,
     save_artifact,
@@ -199,7 +200,9 @@ async def step_transcribe_audio(capture_id_str: str, message_id_str: str) -> str
                 project_id=None,
                 body_text=f"I could not transcribe that recording: {problem_msg}",
             )
-            mark_transcription_job_state(cfg.database_url, capture_id_str, "failed")
+            mark_transcription_job_state(
+                cfg.database_url, capture_id_str, "failed", failure_summary(problem_msg)
+            )
 
         await asyncio.to_thread(_record_audio_problem)
         return json.dumps({"ok": False, "audio_problem": audio_problem})

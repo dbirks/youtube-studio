@@ -226,3 +226,17 @@ Decisions made while building without David present, and what was observed. Newe
     existing video and started a revision of it (stopped). Briefed: a non-review note is review feedback only when it
     clearly refers to an existing video.
   - Home: the poster box is empty, "1 running" with nothing visibly running, five unexplained Retry buttons.
+- 2026-12-19 00:10, item 4 (review) on main af5c884 in Docker: spoken feedback on "Three Keys, One Joined Answer" ("I
+  just see three coloured slabs… show me what each slab holds: the row for network, the row for neural network, and
+  the row for the three words") → revision 73999f50 in ~45 min. Script identical to the old one (picture remarks no
+  longer touch words). Frames: the slabs now carry their keys ("network", "neural network") and the stack grows slab by
+  slab as the unigram/bigram/trigram rows are named. Its own check: Done / Partly (the third slab is labelled "network"
+  again, not a three-word key; a stray "–" chip). The old version still plays, byte-identical.
+  Found: the remark "show one fixed dial for Engram…" was pinned to the Engram video because the word is in its title
+  (added to the routing brief); the dock still said "still finishing the transcript" (fixed in the retry change);
+  the revision status said "Editing the scene code" for the whole ~30 min scene build; Qwen4 ran out of a 1500-token
+  budget while thinking in the on-screen words check (briefed: token budgets for Qwen4).
+- 2026-12-19 01:30: two gates and several workers sharing the test Postgres (yts-pg, 127.0.0.1:55440) hit "sorry, too
+  many clients already" (100) and failed 20 + 17 durable tests that pass alone. Raised the dev test container to
+  max_connections=300 (ALTER SYSTEM + restart; local dev container only). The tests-under-load task makes the suite
+  itself use fewer connections and wait on progress rather than fixed timeouts.

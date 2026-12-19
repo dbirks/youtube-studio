@@ -32,7 +32,7 @@ from studio.core.schemas_api import (
     RestoreRevisionRequest,
     ShellResponse,
 )
-from studio.core.services import cards, messages, projects, revisions, tasks
+from studio.core.services import captures, cards, messages, projects, revisions, tasks
 from studio.db import session_scope
 from studio.errors import ApiError
 
@@ -123,6 +123,25 @@ async def retry_revision(
     launcher: JobLauncher = Depends(get_launcher),
 ):
     return await revisions.retry_revision(session, launcher, revision_id)
+
+
+@router.post("/captures/{capture_id}/retry", status_code=202)
+async def retry_capture_transcription(
+    capture_id: uuid.UUID,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    launcher: JobLauncher = Depends(get_launcher),
+):
+    """Queue a failed voice-note transcription again; 202 with the capture.
+
+    Only a capture whose transcription job is ``failed`` can be retried
+    (a second press while queued or running is a 409). The worker re-runs
+    the capture workflow under a fresh workflow id, so the note's remark is
+    produced even though the first attempt's stored outcome was an error.
+    """
+    return await captures.retry_transcription(
+        session, launcher, request.app.state.settings, capture_id
+    )
 
 
 @router.post("/revisions/{revision_id}/stop", status_code=202, response_model=RevisionOut)

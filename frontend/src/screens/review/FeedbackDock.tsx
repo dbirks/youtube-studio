@@ -17,6 +17,7 @@ import {
   describeServerStatus,
 } from '../../capture/controller';
 import { CaptureStateBanners } from '../../capture/states';
+import { Button } from '../../ui';
 import { formatClock, formatWallClock } from '../capture/useCaptureController';
 import { formatTimecode } from '../home/format';
 
@@ -82,6 +83,14 @@ export function FeedbackDock({
   const micOk = recording && snapshot.micOk;
   const statusLine = serverLine(snapshot);
   const saving = snapshot.pendingMs > 0 || snapshot.state === 'stopping';
+  // A sent recording whose transcription failed says so and offers the Retry
+  // press (POST /api/captures/{id}/retry); the pending text returns while the
+  // retry runs, and the failure clears when it lands.
+  const showTranscriptionRetry =
+    snapshot.state === 'sent' &&
+    snapshot.serverStatus !== null &&
+    snapshot.serverStatus.state === 'finalized' &&
+    snapshot.serverStatus.transcription === 'failed';
 
   return (
     <div className="dock" data-testid="feedback-dock" data-state={snapshot.state}>
@@ -153,6 +162,16 @@ export function FeedbackDock({
         {statusLine !== null ? (
           <p className="dock__status muted" data-testid="dock-status">
             {statusLine}
+            {showTranscriptionRetry ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="dock-retry-transcription"
+                onClick={() => void controller.retryTranscription()}
+              >
+                Try again
+              </Button>
+            ) : null}
           </p>
         ) : null}
         {!recording && snapshot.recovery.length > 0 ? (

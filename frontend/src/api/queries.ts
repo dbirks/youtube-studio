@@ -7,6 +7,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ServerCapture } from '../capture/types';
 import { ApiError, apiGet, apiPost } from './client';
 import type {
   Card,
@@ -150,6 +151,26 @@ export function useRevisionRetry() {
       void queryClient.invalidateQueries({ queryKey: ['project'] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.home });
     },
+  });
+}
+
+/**
+ * Retry a voice note whose transcription failed: POST
+ * /api/captures/{id}/retry answers 202 with the capture back to "queued"
+ * (the note reads as pending again) and writes a durable job for the worker.
+ * A 409 means the job is already queued, running or done: refetch so the
+ * note shows its current state.
+ */
+export function useCaptureRetry() {
+  const queryClient = useQueryClient();
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ['messages'] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.home });
+  };
+  return useMutation({
+    mutationFn: (captureId: string) => apiPost<ServerCapture>(`/captures/${captureId}/retry`),
+    onSuccess: refresh,
+    onError: refresh,
   });
 }
 

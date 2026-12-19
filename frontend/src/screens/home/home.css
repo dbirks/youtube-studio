@@ -136,12 +136,16 @@ button.chip--candidate:hover {
   font-size: 13px;
 }
 
-/* Right column (portalled into the shell panel slot) */
+/* Right column (portalled into the shell panel slot). The column fills the
+   slot and the conversation scrolls inside it, so WORKING NOW stays visible
+   at 1440×900 no matter how long the director messages are (ui-screens-fit
+   item 6). */
 .home-aside {
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+  height: 100%;
 }
 .home-aside__mic-row {
   display: flex;
@@ -173,11 +177,17 @@ button.chip--candidate:hover {
   padding: 0;
 }
 
-/* Director conversation */
+/* Director conversation. The conversation takes the space the working
+   section leaves and scrolls inside it, so WORKING NOW stays visible at
+   1440×900 (ui-screens-fit item 6). */
 .conv {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 .conv__empty {
   font-size: 13px;
@@ -216,6 +226,25 @@ button.chip--candidate:hover {
   font-size: 13px;
   line-height: 1.45;
 }
+/* Three lines, then "more" (ui-screens-fit item 6). */
+.conv__director-text--clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.conv__more {
+  align-self: flex-start;
+  font-size: 12px;
+  color: var(--muted);
+  text-decoration: underline;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.conv__more:hover {
+  color: var(--text-2);
+}
 .conv__transcribing {
   display: flex;
   align-items: center;
@@ -245,10 +274,15 @@ button.chip--candidate:hover {
   flex: none;
 }
 
-/* Working now */
+/* Working now. Bounded and scrollable inside the column: a burst of failed
+   tasks with long errors must not push the section out of the viewport. */
 .working {
   display: flex;
   flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 42%;
+  overflow-y: auto;
 }
 .working__empty {
   font-size: 13px;
@@ -458,5 +492,19 @@ button.chip--candidate:hover {
 @media (max-width: 699px) {
   body[data-screen="home"] .shell-panel {
     display: none;
+  }
+}
+
+/* Desktop Home fills the viewport (ui-screens-fit item 6): the shell stops
+   growing with the conversation, so the right column scrolls inside its
+   panel and WORKING NOW stays visible at 1440×900. The main column scrolls
+   on its own when the ready card and cards are tall. Below 1000px the panel
+   drops under the content, so the shell keeps its natural height there. */
+@media (min-width: 1000px) {
+  body[data-screen="home"] .shell {
+    height: 100dvh;
+  }
+  body[data-screen="home"] .shell-main {
+    overflow-y: auto;
   }
 }
