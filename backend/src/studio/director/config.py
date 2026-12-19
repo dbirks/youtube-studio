@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
 from pydantic_ai import PromptedOutput
+from pydantic_ai.exceptions import OutputTokenLimitExceeded
 from pydantic_ai.models import Model
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.providers.openai import OpenAIProvider
@@ -152,21 +153,67 @@ def build_chat_model(model_name: str, models_cfg: RuntimeModels, *, role_hint: s
 #: 2026-12-17 with one request, and two projects may share the server.
 MIN_TOKENS_PER_S = 18.0
 
+#: Completion-budget floor while reasoning is on. qwen4-35b-a3b reasons before it answers
+#: whenever reasoning is on, and the endpoint counts reasoning tokens against the completion
+#: budget (measured 2026-12-19 against the live provider, one call per call site: a small
+#: structured check spent 1096 tokens on reasoning alone, and a 200-token budget was used up
+#: by thinking before any answer existed). The floor leaves that measured reasoning room plus
+#: two typical answers; a budget above it is kept. See
+#: docs/research/2026-12-19-qwen4-token-budgets.md.
+REASONING_TOKEN_FLOOR = 4096
+
 
 def build_model_settings(
     *, effort: str = "low", max_tokens: int = 6144, timeout_s: float = 120.0
 ) -> OpenAIChatModelSettings:
     """Bounded reasoning and output budget so reasoning models finish reliably.
 
+    While reasoning is on, thinking shares the completion budget with the answer, so a small
+    budget can be exhausted by reasoning before any answer is written; ``max_tokens`` is then
+    lifted to ``REASONING_TOKEN_FLOOR``. ``effort="none"`` turns reasoning off on the endpoint
+    (verified live, reasoning tokens 0 in every measured call), so those budgets stay as set.
+
     The reply is not streamed, so the timeout must cover writing all of max_tokens:
     a shorter one cuts off a healthy answer and then pays for it again on every retry.
     """
+    if effort != "none":
+        max_tokens = max(max_tokens, REASONING_TOKEN_FLOOR)
     timeout_s = max(timeout_s, 60.0 + max_tokens / MIN_TOKENS_PER_S)
     return OpenAIChatModelSettings(
         openai_reasoning_effort=effort,  # type: ignore[typeddict-item]
         max_tokens=max_tokens,
         timeout=timeout_s,
     )
+
+
+def is_reasoning_starved_error(exc: BaseException) -> bool:
+    """True when the model spent the whole completion budget on reasoning before any answer.
+
+    pydantic-ai raises ``OutputTokenLimitExceeded`` when a response ends with finish_reason
+    'length' and nothing usable was written; the endpoint's own wording is matched too, in case
+    another transport surfaces it as a plain error.
+    """
+    if isinstance(exc, OutputTokenLimitExceeded):
+        return True
+    message = str(exc).lower()
+    return "token limit" in message and "before any response" in message
+
+
+async def run_with_doubled_budget(factory: Callable[[int], Awaitable[Any]], *, budget: int) -> Any:
+    """Run ``factory(budget)``; if reasoning starved the answer, run it once with double the budget.
+
+    ``factory`` takes the completion budget in tokens and awaits one model call. Retrying once
+    covers a budget that reasoning nearly fills; a second starvation is a real limit and is
+    raised, so a runaway model cannot keep doubling. Call sites that build their own settings
+    (explain, claim_support, the scripting calls) should wrap their call with this instead of
+    ending the step on a reasoning-starved answer.
+    """
+    try:
+        return await factory(budget)
+    except Exception as exc:
+        if not is_reasoning_starved_error(exc):
+            raise
+        return await factory(budget * 2)
 
 
 def structured_output(schema: type[Any], model: Model) -> Any:

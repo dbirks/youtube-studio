@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from studio.director.config import RuntimeModels
+from studio.director.config import RuntimeModels, run_with_doubled_budget
 from studio.production.creative.schemas import Usage
 from studio.production.creative.scripting.calls import run_struct_agent
 
@@ -161,17 +161,23 @@ async def run_language_check(
     lines = screen_lines(report)
     if not lines:
         return [], []
-    out, usage = await run_struct_agent(
-        system_prompt=LANGUAGE_PROMPT,
-        user_prompt="\n".join(f"- {line}" for line in lines),
-        schema=BrokenLinesOut,
-        models_cfg=models_cfg,
-        model_name=model,
-        step="screen_language",
-        effort="none",
-        max_tokens=800,
-        retries=1,
-    )
+
+    async def once(budget: int) -> tuple[BrokenLinesOut, Usage]:
+        return await run_struct_agent(
+            system_prompt=LANGUAGE_PROMPT,
+            user_prompt="\n".join(f"- {line}" for line in lines),
+            schema=BrokenLinesOut,
+            models_cfg=models_cfg,
+            model_name=model,
+            step="screen_language",
+            effort="none",
+            max_tokens=budget,
+            retries=1,
+        )
+
+    # Reasoning can leak past effort="none" on the endpoint (seen live 2026-12-18);
+    # a starved answer is retried once with double the budget, not failed.
+    out, usage = await run_with_doubled_budget(once, budget=800)
     known = {line.casefold() for line in lines}
     return [
         f'"{item.line}" on screen is not correct language. Write it as a real sentence, '
@@ -203,17 +209,22 @@ async def run_screen_words_check(
     )
 
     async def ask() -> tuple[BaseModel, Usage]:
-        return await run_struct_agent(
-            system_prompt=SCREEN_WORDS_PROMPT,
-            user_prompt=prompt,
-            schema=WrongWordsOut,
-            models_cfg=models_cfg,
-            model_name=model,
-            step="screen_words",
-            effort="none",
-            max_tokens=1500,
-            retries=1,
-        )
+        async def once(budget: int) -> tuple[BaseModel, Usage]:
+            return await run_struct_agent(
+                system_prompt=SCREEN_WORDS_PROMPT,
+                user_prompt=prompt,
+                schema=WrongWordsOut,
+                models_cfg=models_cfg,
+                model_name=model,
+                step="screen_words",
+                effort="none",
+                max_tokens=budget,
+                retries=1,
+            )
+
+        # The 1500-token budget died once on live reasoning (2026-12-18, Docker app):
+        # retry once with double the budget before giving the check up.
+        return await run_with_doubled_budget(once, budget=1500)
 
     found: dict[int, WrongWords] = {}
     usages: list[Usage] = []

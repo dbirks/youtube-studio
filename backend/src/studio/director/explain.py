@@ -683,7 +683,10 @@ async def run_explain_divide(
         validate=validate,
         effort="low",
         temperature=0.2,
-        max_tokens=2048,
+        # Reasoning is on here and this call builds its own settings, so it does not
+        # get the REASONING_TOKEN_FLOOR from build_model_settings; measured 1096
+        # reasoning tokens at this site on 2026-12-19.
+        max_tokens=4096,
         failure_ctx=_failure_ctx(run_id, project_id),
     )
 
