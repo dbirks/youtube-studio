@@ -252,6 +252,13 @@ def test_combine_uses_visuals_of_one_and_script_audio_of_the_other(
             rev_scr,
             lambda content: content["screen_script"].update(title="SCRIPT_SOURCE_TITLE"),
         )
+        # The combined video speaks the script source's words, so it takes that video's title.
+        title_engine = get_sync_engine(database_url)
+        with title_engine.begin() as conn:
+            conn.execute(
+                text("UPDATE revision SET title = 'SCRIPT_SOURCE_TITLE' WHERE id = :rid"),
+                {"rid": uuid.UUID(rev_scr)},
+            )
         call_log.write_text("", encoding="utf-8")
         # Insert the combine revision exactly as the core service does.
         eng2 = get_sync_engine(database_url)

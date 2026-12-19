@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import uuid
 from pathlib import Path
@@ -66,6 +67,7 @@ from studio.production.creative.config import (
     vision_model_name,
 )
 from studio.production.creative.db import (
+    note_progress,
     save_creative_artifact,
     save_failed_checks,
     save_scene_source_artifact,
@@ -135,6 +137,66 @@ from studio.production.media.script import CheckRow
 from studio.production.media.timing import caption_timing_warning
 from studio.production.media.timing import time as time_stage
 
+logger = logging.getLogger(__name__)
+
+#: Plain-words progress of the scene method's phases: between the animating
+#: entry (0.34 for a first production, 0.36 for a revision) and the rendering
+#: step that follows the method (0.55).
+_SCENE_PROGRESS_LINES = 0.40
+_SCENE_PROGRESS_JUDGE = 0.45
+_SCENE_PROGRESS_REMARKS = 0.47
+_SCENE_PROGRESS_CORRECTION = 0.50
+
+#: Marker sequence for the phase notes, so offline tests capture them in order.
+#: Only the event loop touches it; the increment is synchronous.
+_scene_phase_seq = 0
+
+
+async def _note_scene_phase(
+    revision_id_str: str,
+    attempt: str,
+    phase_key: str,
+    detail: str,
+    progress: float,
+) -> None:
+    """Say in plain words which phase of the scene method is running.
+
+    The owner watches the revision's detail while the method works for many
+    minutes; without this it stays on one line and looks stuck. The update is
+    idempotent and cheap (one database write per run and phase, no model call):
+    ``attempt`` keys the effects of this run of the method, so a restart sets
+    the current phase again and a retry is not silenced by the effects of the
+    run before it. The hook marker lets offline tests capture the order of the
+    phases and is a no-op in production. A failing note is logged, never
+    raised: the detail never breaks the step.
+    """
+    global _scene_phase_seq
+    _scene_phase_seq += 1
+    seq = _scene_phase_seq
+    try:
+        hooks.record_marker(
+            f"scene_phase_{seq:03d}_{attempt[:6]}_{phase_key}",
+            {
+                "revision_id": revision_id_str,
+                "phase": phase_key,
+                "detail": detail,
+                "progress": progress,
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 - the marker is a test aid only
+        logger.warning("scene phase marker failed (%s): %s", phase_key, exc)
+    try:
+        await asyncio.to_thread(
+            note_progress,
+            database_url(),
+            effect_key=f"scene-phase:{revision_id_str}:{attempt}:{phase_key}",
+            revision_id=uuid.UUID(revision_id_str),
+            progress=progress,
+            detail=detail,
+        )
+    except Exception as exc:  # noqa: BLE001 - the detail never breaks the step
+        logger.warning("scene phase note failed (%s): %s", phase_key, exc)
+
 
 def _json(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False)
@@ -184,7 +246,7 @@ def _combine_payload(input_data: dict[str, Any], media_dir: Path) -> dict[str, A
     with eng.connect() as conn:
         row = (
             conn.execute(
-                text("SELECT cues, scenes, duration_ms FROM revision WHERE id = :rid"),
+                text("SELECT cues, scenes, duration_ms, title FROM revision WHERE id = :rid"),
                 {"rid": scr_id},
             )
             .mappings()
@@ -201,6 +263,8 @@ def _combine_payload(input_data: dict[str, Any], media_dir: Path) -> dict[str, A
             .mappings()
             .first()
         )
+    # The combined video speaks the script source's words, so it takes that video's title.
+    script_title = str(row["title"] or screen.get("title") or "")
     if row["duration_ms"]:
         timing["duration_ms"] = int(row["duration_ms"])
     for index, cue in enumerate(row["cues"] or []):
@@ -266,6 +330,7 @@ def _combine_payload(input_data: dict[str, Any], media_dir: Path) -> dict[str, A
     }
     return {
         "screen_json": screen,
+        "title": script_title,
         "timing_json": timing,
         "narration_json": narration,
         "scene_code": str(vis_manifest.get("scene_ts") or ""),
@@ -329,6 +394,8 @@ async def step_start_produce(
             workflow_id=DBOS.workflow_id,
         )
     combine = _combine_payload(input_data, Path(creative_settings().media_dir))
+    if combine is not None and combine.get("title"):
+        input_data["candidate_title"] = str(combine["title"])
     # The owner's accepted guidance is read once per run and stored in this
     # step's output, so a restart after a new version was accepted keeps the
     # text this video was made with; the version id lands on the revision.
@@ -1383,14 +1450,24 @@ async def _build_scene_method(
     ``owner_block``, ``remark_frames`` and ``remarks`` are empty/None for a first
     production; a revision passes the owner's picture remarks as the block on top of
     the plan and code prompts, the old video's frames at the named sentences, and the
-    remarks the judge answers per sheet (ADR 0020).
+    remarks the judge answers per sheet (ADR 0020). While the method works, the
+    revision's detail says in plain words which phase is running (``_note_scene_phase``),
+    the same texts for a first production and a revision.
     """
     workdir = workdir_for(revision_id_str)
     sheet_dir = workdir / "sheets"
     sheet_dir.mkdir(parents=True, exist_ok=True)
     start = json.loads(start_json)
     attempts: list[dict[str, Any]] = []
+    # One nonce per run of the method: a restart sets the phases again, and a
+    # retry is not silenced by the effects of the run before it.
+    attempt = uuid.uuid4().hex[:12]
+
+    async def note(phase_key: str, detail: str, progress: float) -> None:
+        await _note_scene_phase(revision_id_str, attempt, phase_key, detail, progress)
+
     if start.get("combine") is not None:
+        await note("combine", "Building the scene from the combined script", _SCENE_PROGRESS_LINES)
         code = str(start["combine"].get("scene_code") or "")
         record = {
             "id": "1",
@@ -1416,8 +1493,12 @@ async def _build_scene_method(
         records = [{**record, **compiled}]
         attempts.append({"candidate": 1, "valid": True})
     else:
+        await note("lines", "Writing four ways to show it", _SCENE_PROGRESS_LINES)
+        written_count = 0
+        preview_count = 0
 
         async def one_line(index: int) -> dict[str, Any]:
+            nonlocal written_count, preview_count
             line_key = f"line{index}"
             try:
                 plan_payload = await _scene_plan(
@@ -1448,6 +1529,12 @@ async def _build_scene_method(
                     remark_frames,
                 )
                 usages.append(code_payload["usage"])
+                written_count += 1
+                await note(
+                    f"lines_written_{written_count}",
+                    f"Writing four ways to show it ({written_count} of 4 written)",
+                    _SCENE_PROGRESS_LINES,
+                )
                 compiled = await _compile_candidate_preview(
                     revision_id_str=revision_id_str,
                     workdir=workdir,
@@ -1459,6 +1546,13 @@ async def _build_scene_method(
                     sheet_dir=sheet_dir,
                     usages=usages,
                 )
+                if compiled.get("valid"):
+                    preview_count += 1
+                    await note(
+                        f"previews_{preview_count}",
+                        f"Rendering the previews ({preview_count} of 4)",
+                        _SCENE_PROGRESS_LINES,
+                    )
             except Exception as exc:  # noqa: BLE001 - a failed line drops out
                 return {"candidate": index, "valid": False, "error": str(exc)[:400]}
             if not compiled.get("valid"):
@@ -1527,11 +1621,17 @@ async def _build_scene_method(
                 raise RuntimeError(unreachable)
             raise RuntimeError(f"No scene line compiled: {details[:900]}")
 
+    await note("judge", "Choosing the clearest version", _SCENE_PROGRESS_JUDGE)
     judgement = await _run_sheet_judge(revision_id_str, "initial", records, usages)
     chosen = next(item for item in records if item["id"] == judgement.best)
     chosen = pick_preferred_scene(chosen, records)
     remark_preference: dict[str, Any] | None = None
     if remarks:
+        await note(
+            "remarks",
+            "Checking your remarks against the new pictures",
+            _SCENE_PROGRESS_REMARKS,
+        )
         try:
             remark_preference = await _remark_preference(
                 revision_id_str, "initial", records, chosen, remarks, remark_frames, usages
@@ -1558,6 +1658,7 @@ async def _build_scene_method(
     silence_facts = list(best.get("silence_facts") or [])
     during = list(best.get("during_problems") or [])
     if misses or word_facts or silence_facts or during:
+        await note("correction", "Correcting the chosen version", _SCENE_PROGRESS_CORRECTION)
         edited = await _scene_edit(
             workdir,
             "scene_edit_correction1",
