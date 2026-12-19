@@ -6,6 +6,7 @@ retry branches."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import signal
@@ -13,12 +14,19 @@ import time
 import uuid
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import text
 
 from studio.director.db import get_sync_engine
-from studio.production.creative.workflows_revise import revise_revision_id
+from studio.production.creative.db import create_revision_from_base, load_creative_manifest
+from studio.production.creative.workflows_revise import (
+    _compare_frame_plan,
+    revise_revision_id,
+    step_revise_compare,
+)
 
+from .fake_renderer import solid_png
 from .helpers import (
     add_outbox,
     add_remark,
@@ -200,7 +208,9 @@ def test_revise_from_remark_keeps_old_unchanged_and_unmodified_audio(
         row["written"] and row.get("start_ms") is not None and row.get("end_ms") is not None
         for row in rows
     )
-    assert "clearly" in " ".join(row["written"] for row in rows)
+    # A picture remark never rewrites the words: the revised script is the
+    # base's script word for word (the owner's request is not narration).
+    assert [row["written"] for row in rows] == [row["written"] for row in old_before["script"]]
     statuses = {item["code"]: item["status"] for item in new["checks"]}
     assert statuses["words"] == "pass"
     assert statuses["captions"] == "pass"
@@ -211,6 +221,8 @@ def test_revise_from_remark_keeps_old_unchanged_and_unmodified_audio(
     roles = result["roles"]
     # A narration that passes never calls the rewording.
     assert not [entry for entry in roles if entry["role"] == "scripting_narration_reword"]
+    # A picture remark never runs the words edit.
+    assert not [entry for entry in roles if entry["role"] == "scripting_revise_words"]
     role_counts = Counter(entry["role"] for entry in roles)
     assert role_counts["creative_scene_plan"] == 4
     assert role_counts["creative_scene_candidate"] == 4
@@ -218,6 +230,8 @@ def test_revise_from_remark_keeps_old_unchanged_and_unmodified_audio(
     assert role_counts["creative_revision_scene"] == 0
     plan_calls = [entry for entry in roles if entry["role"] == "creative_scene_plan"]
     assert all(entry["has_owner_block"] for entry in plan_calls)
+    # The plan writer is told to read the owner's quantities literally.
+    assert all(entry["has_literal_quantities"] for entry in plan_calls)
     code_calls = [entry for entry in roles if entry["role"] == "creative_scene_candidate"]
     assert all(entry["has_owner_block"] for entry in code_calls)
     remark_judge = next(entry for entry in roles if entry["role"] == "creative_scene_remark_judge")
@@ -325,6 +339,79 @@ def test_revise_words_untouched_keeps_text_and_reuses_audio(database_url, tmp_pa
     assert role_counts["creative_scene_plan"] == 0
     assert role_counts["creative_scene_candidate"] == 0
     assert role_counts["creative_scene_remark_judge"] == 0
+    targets = result["new_artifacts"]["remark_targets"][0]["content"]
+    assert targets["requests"][0]["kind"] == "words"
+    assert targets["picture_requests"] == []
+
+
+def test_revise_four_picture_remarks_never_rewrite_the_words(database_url, tmp_path, dbos_schema):
+    # The real failure (revision 0b4aee55): four spoken remarks, all about the
+    # picture, were all run through the words edit, which pasted the owner's
+    # request into the narration and replaced the named models with "one
+    # system". Classification now runs before the script step: no words
+    # remark, no words edit, the script and the segment audio are reused
+    # exactly, and the scene method rebuilds the picture for all four.
+    result = _run_revise(
+        database_url,
+        tmp_path,
+        dbos_schema,
+        "revise_happy",
+        [
+            (
+                0,
+                "When it says the table reads at one or two layers, I can't see that at all.",
+                "Read layers invisible",
+            ),
+            (
+                20000,
+                "Show me the stack and light up the layer where each model "
+                "actually reads the table",
+                "Light up read layers",
+            ),
+            (34000, "One layer for one model, two for the other", "Layer counts differ"),
+            (40000, "and drop most of the name tags", "Fewer name tags"),
+        ],
+    )
+    new = result["new"]
+    assert new["state"] == "ready", new["error"]
+    # The words edit never ran; the script is the base's, word for word.
+    roles = result["roles"]
+    assert not [entry for entry in roles if entry["role"] == "scripting_revise_words"]
+    assert [row["written"] for row in new["script"]] == [
+        row["written"] for row in result["old_before"]["script"]
+    ]
+    # The narration is reused: no segment was recorded again.
+    assert not [entry for entry in result["calls"] if entry.get("kind") == "speech"]
+    # All four remarks are picture remarks with resolved targets, and the
+    # scene was rebuilt with the scene method.
+    targets = result["new_artifacts"]["remark_targets"][0]["content"]
+    assert [entry["kind"] for entry in targets["requests"]] == ["picture"] * 4
+    assert len(targets["picture_requests"]) == 4
+    manifest = result["new_artifacts"]["creative_manifest"][0]["content"]
+    assert manifest["scene_plan"].startswith("## PLAN REWRITTEN")
+    compare = result["new_artifacts"]["revision_compare"][0]["content"]
+    assert [outcome["request_id"] for outcome in compare["outcomes"]] == [
+        str(request["id"]) for request in targets["requests"]
+    ]
+
+
+def test_revise_words_remark_still_edits_the_words(database_url, tmp_path, dbos_schema):
+    # A remark that asks for a change in the words still reaches the words
+    # edit: the sentence is rephrased and re-narrated, everything else stays.
+    result = _run_revise(
+        database_url,
+        tmp_path,
+        dbos_schema,
+        "revise_words_only",
+        [(20000, "Say the row size in words; the voice says it unclearly.", "Say the size")],
+    )
+    new = result["new"]
+    assert new["state"] == "ready", new["error"]
+    role_counts = Counter(entry["role"] for entry in result["roles"])
+    assert role_counts["scripting_revise_words"] == 1
+    written = [row["written"] for row in new["script"]]
+    assert any("clearly" in text for text in written)
+    assert written != [row["written"] for row in result["old_before"]["script"]]
     targets = result["new_artifacts"]["remark_targets"][0]["content"]
     assert targets["requests"][0]["kind"] == "words"
     assert targets["picture_requests"] == []
@@ -445,3 +532,203 @@ def test_revise_scene_method_restart_does_not_repeat_model_calls(
     assert counts["creative_scene_remark_judge"] == 1
     manifest = _artifacts(database_url, new_id)["creative_manifest"][0]["content"]
     assert manifest["scene_plan"].startswith("## PLAN REWRITTEN")
+
+
+def test_compare_frame_plan_covers_the_resolved_targets():
+    # The before/after frames follow each remark's resolved target: the named
+    # sentences' own times in each video's bounds, the whole video's three
+    # evenly spaced frames, the pinned time otherwise (ADR 0020 follow-up).
+    requests = [
+        {
+            "id": "r-quote",
+            "at_ms": 0,
+            "kind": "picture",
+            "target": "quote",
+            "line_ids": ["s5", "s2"],
+        },
+        {"id": "r-whole", "at_ms": 0, "kind": "picture", "target": "whole", "line_ids": []},
+        {"id": "r-time", "at_ms": 12000, "kind": "picture", "target": "time", "line_ids": ["s3"]},
+        {"id": "r-words", "at_ms": 5000, "kind": "words", "target": "", "line_ids": []},
+        {"id": "r-legacy", "at_ms": 7000},
+    ]
+    base_bounds = {
+        "s2": {"start_ms": 4750, "end_ms": 8950},
+        "s5": {"start_ms": 18100, "end_ms": 22300},
+    }
+    new_bounds = {
+        "s3": {"start_ms": 9200, "end_ms": 13400},
+        "s5": {"start_ms": 20000, "end_ms": 24200},
+    }
+    plan = _compare_frame_plan(
+        requests,
+        base_bounds=base_bounds,
+        new_bounds=new_bounds,
+        base_duration=50000,
+        new_duration=52000,
+        base_text={"s5": "old five"},
+        new_text={"s5": "new five"},
+    )
+    by_request: dict[str, list[dict[str, Any]]] = {}
+    for entry in plan:
+        by_request.setdefault(entry["request_id"], []).append(entry)
+    # A quote-named remark: a frame at the start of each named sentence plus
+    # ~40% of its length, from each video's own bounds; a sentence the other
+    # video's script does not know falls back to the pinned time.
+    quote_times = {(e["side"], e["line_id"]): e["at_ms"] for e in by_request["r-quote"]}
+    assert quote_times[("before", "s5")] == 18100 + int(0.4 * 4200)
+    assert quote_times[("after", "s5")] == 20000 + int(0.4 * 4200)
+    assert quote_times[("before", "s2")] == 4750 + int(0.4 * 4200)
+    assert quote_times[("after", "s2")] == 0
+    after_s5 = next(
+        e for e in by_request["r-quote"] if e["side"] == "after" and e["line_id"] == "s5"
+    )
+    assert after_s5["sentence"] == "new five"
+    # A whole-video remark: three evenly spaced frames per video.
+    assert sorted(e["at_ms"] for e in by_request["r-whole"] if e["side"] == "before") == [
+        8333,
+        25000,
+        41666,
+    ]
+    assert sorted(e["at_ms"] for e in by_request["r-whole"] if e["side"] == "after") == [
+        8666,
+        26000,
+        43333,
+    ]
+    # A time-pinned remark, a words remark and an unresolved request keep the
+    # pinned time on both videos.
+    assert [e["at_ms"] for e in by_request["r-time"]] == [12000, 12000]
+    assert [e["at_ms"] for e in by_request["r-words"]] == [5000, 5000]
+    assert [e["at_ms"] for e in by_request["r-legacy"]] == [7000, 7000]
+
+
+def test_revise_compare_frames_follow_the_named_sentence(
+    database_url, tmp_path, creative_settings, monkeypatch
+):
+    # The before/after check looks at the sentence each remark names, not at
+    # the pinned time: the real revision's remarks were pinned at 0 ms (the
+    # empty first frame) while the change shows at the named sentence. The
+    # real extraction path runs; the fake videos cannot be decoded, so
+    # extract_frame_at records the times it is asked for.
+    from studio.director.config import set_model_override
+    from studio.production.creative import workflows_revise as revise_module
+    from studio.production.creative.config import set_inference_client_factory
+
+    from .scripted_setup import CreativeFakeInference, make_model_factory
+
+    set_model_override(make_model_factory("revise_happy"))
+    set_inference_client_factory(lambda models_cfg: CreativeFakeInference())
+    requested: list[tuple[str, int, str]] = []
+
+    def fake_extract(video_path, at_ms, out_path):
+        requested.append((str(video_path), int(at_ms), Path(out_path).name))
+        out = Path(out_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(solid_png(8, 8, (30, 60, 90)))
+        return out
+
+    monkeypatch.setattr(revise_module, "extract_frame_at", fake_extract)
+    ids = seed_base(database_url)
+    seed_ready_source_revision(database_url, tmp_path / "media", ids)
+    base_id = uuid.UUID(ids["revision_id"])
+    new_id = str(create_revision_from_base(database_url, base_revision_id=base_id, run_id=None))
+    base_manifest = load_creative_manifest(database_url, base_id)
+    assert base_manifest is not None
+    base_s5 = base_manifest["line_bounds"]["s5"]
+    new_bounds = {
+        line_id: {
+            "start_ms": int(done["start_ms"]) + 1900,
+            "end_ms": int(done["end_ms"]) + 1900,
+        }
+        for line_id, done in base_manifest["line_bounds"].items()
+    }
+    timing = {"duration_ms": 52000, "line_bounds": new_bounds}
+    requests = [
+        {
+            "id": "r-quote",
+            "at_ms": 0,
+            "scene_id": "b",
+            "scene_title": "Reading rows",
+            "quote": "Show the 264 byte row beside its label.",
+            "short": "",
+            "panel": None,
+        },
+        {
+            "id": "r-whole",
+            "at_ms": 0,
+            "scene_id": "",
+            "scene_title": "",
+            "quote": "The whole video feels slow.",
+            "short": "",
+            "panel": None,
+        },
+        {
+            "id": "r-words",
+            "at_ms": 5000,
+            "scene_id": "a",
+            "scene_title": "The lookup",
+            "quote": "Say the row size in words.",
+            "short": "",
+            "panel": None,
+        },
+    ]
+    remark_plan = {
+        "requests": [
+            {**requests[0], "kind": "picture", "why": "", "line_ids": ["s5"], "target": "quote"},
+            {**requests[1], "kind": "picture", "why": "", "line_ids": [], "target": "whole"},
+            {**requests[2], "kind": "words", "why": "", "line_ids": [], "target": ""},
+        ],
+        "picture_requests": [],
+        "warnings": [],
+    }
+    start = {
+        "input": {"project_id": ids["project_id"], "revision_id": new_id},
+        "requests": requests,
+        "base_manifest": base_manifest,
+        "base_screen": base_manifest["screen_script"],
+        "note": None,
+    }
+    result = asyncio.run(
+        step_revise_compare(
+            new_id,
+            ids["revision_id"],
+            json.dumps(start),
+            json.dumps(timing),
+            json.dumps({"out_dir": str(tmp_path / "final")}),
+            json.dumps(remark_plan),
+            json.dumps({"screen": base_manifest["screen_script"], "usages": []}),
+        )
+    )
+    after_video = str(tmp_path / "final" / "video.mp4")
+    quote_before = [ms for video, ms, name in requested if name.startswith("before-00-")]
+    quote_after = [ms for video, ms, name in requested if name.startswith("after-00-")]
+    before_videos = {video for video, _ms, name in requested if name.startswith("before-")}
+    after_videos = {video for video, _ms, name in requested if name.startswith("after-")}
+    # The frame is inside the named sentence (its start plus ~40% of its
+    # length), from each video's own bounds — not at the pinned 0 ms.
+    new_s5 = new_bounds["s5"]
+    assert quote_before == [
+        base_s5["start_ms"] + int(0.4 * (base_s5["end_ms"] - base_s5["start_ms"]))
+    ]
+    assert quote_after == [new_s5["start_ms"] + int(0.4 * (new_s5["end_ms"] - new_s5["start_ms"]))]
+    assert 0 not in quote_before and 0 not in quote_after
+    assert before_videos and after_videos == {after_video} and after_video not in before_videos
+    # A whole-video remark compares three evenly spaced frames per video.
+    assert sorted(ms for video, ms, name in requested if name.startswith("before-01-")) == [
+        8333,
+        25000,
+        41666,
+    ]
+    assert sorted(ms for video, ms, name in requested if name.startswith("after-01-")) == [
+        8666,
+        26000,
+        43333,
+    ]
+    # A words remark keeps the pinned time on both videos.
+    assert [ms for video, ms, name in requested if name.startswith("before-02-")] == [5000]
+    assert [ms for video, ms, name in requested if name.startswith("after-02-")] == [5000]
+    # The comparison artifact and the change summary are written as before.
+    artifacts = _artifacts(database_url, new_id)
+    assert artifacts["revision_compare"][0]["content"]["outcomes"]
+    row = revision_row(database_url, new_id)
+    assert row is not None and row["change_summary"]
+    assert json.loads(result)["change_summary"] == row["change_summary"]

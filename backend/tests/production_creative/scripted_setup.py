@@ -537,6 +537,9 @@ def make_model_factory(scenario: str = "happy"):
                     "creative_scene_candidate",
                 ):
                     entry["has_owner_block"] = OWNER_REMARK_MARK in prompt
+                    entry["has_literal_quantities"] = (
+                        "Read the owner's quantities literally" in prompt
+                    )
                 if role_hint == "creative_scene_remark_judge":
                     entry["sheet_ids"] = REMARK_JUDGE_SHEET_RE.findall(prompt)
                     entry["remark_ids"] = REMARK_JUDGE_REMARK_RE.findall(prompt)

@@ -125,7 +125,9 @@ async def run_scene_judge(
 async def run_revision_compare(
     requests: list[dict[str, Any]], frames: list[dict[str, Any]], models_cfg: RuntimeModels
 ) -> tuple[RevisionComparison, Usage]:
-    """Compare before and after frames at each remarked time, one outcome per request."""
+    """Compare before and after frames at the times each remark names: the
+    sentences the remark's quote points at, or the whole video when it names no
+    single sentence; one outcome per request (ADR 0020 follow-up)."""
     model_name = vision_model_name()
     model = build_chat_model(model_name, models_cfg, role_hint="creative_compare")
     allowed = {str(frame["filename"]) for frame in frames}
@@ -164,12 +166,22 @@ async def run_revision_compare(
                 )
         return out
 
-    parts: list[Any] = ["Before and after frames at each remarked time."]
+    parts: list[Any] = [
+        "Before and after frames at the times each remark names: the sentence "
+        "the remark's quote points at (its own time in each video), or the "
+        "whole video when it names no single sentence."
+    ]
     for request in requests:
-        parts.append(
+        line = (
             f"REQUEST id={request['id']} at {request['at_ms']} ms in scene "
             f"'{request.get('scene_title', '')}', the owner's quote: \"{request['quote']}\""
         )
+        named = request.get("named_sentences") or []
+        if named:
+            line += " The remark names the sentence(s): " + "; ".join(
+                f'{entry.get("line_id", "")}: "{entry.get("text", "")}"' for entry in named
+            )
+        parts.append(line)
     before_map: dict[str, dict[str, Any]] = {}
     after_map: dict[str, dict[str, Any]] = {}
     for frame in frames:
@@ -177,10 +189,16 @@ async def run_revision_compare(
         side = str(frame["side"])
         target = before_map if side == "before" else after_map
         target.setdefault(request_id, frame)
-        parts.append(
+        frame_line = (
             f"{side.upper()} frame {frame['filename']} for request {request_id} at "
             f"{frame['at_ms']} ms"
         )
+        if frame.get("line_id"):
+            frame_line += f" (sentence {frame['line_id']}"
+            if frame.get("sentence"):
+                frame_line += f': "{frame["sentence"]}"'
+            frame_line += ")"
+        parts.append(frame_line)
         parts.append(_png(frame["path"]))
     parts.append(
         "Return RevisionComparison with outcomes in request order, exact quote, status "

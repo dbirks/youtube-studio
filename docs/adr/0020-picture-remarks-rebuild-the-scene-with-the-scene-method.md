@@ -81,3 +81,14 @@ the plan sentence and code.
   (`_build_scene_method` owner block/remarks kwargs, `_scene_remark_judge`,
   `_remark_preference`; first productions pass none of them and are unchanged).
 - `docs/overnight-log.md:205-211` (the failure this answers).
+## Refinement (2026-12-18, after the first live run)
+
+The first live revision under this ADR (0b4aee55) showed two faults: the script step ran on every remark before the
+classification, so four picture remarks rewrote the narration (the request pasted in as a sentence, model names turned
+into "one system"); and the before/after check compared frames at each remark's pinned time (0 ms, an empty frame).
+Now the classification runs in the start step (`creative.revise.start`), before the script step, so the order of
+durable steps is unchanged for workflows already in flight; only `words` remarks reach `revise_script_words`, and with
+none the base script, narration and audio are reused exactly. The before/after check takes frames at the named
+sentences (start + 40 % of each video's own sentence bounds), three spaced frames for a whole-video remark, and the
+pinned time only for `time` targets. The owner block tells the plan writer to read quantities literally ("most" is
+not "all").

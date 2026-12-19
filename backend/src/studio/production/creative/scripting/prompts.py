@@ -319,6 +319,11 @@ def build_word_remark_prompt(*, draft: str, remark: str, guidance: str = "") -> 
         "sentence without that part, or an empty new sentence when whole "
         "sentences go. Change no other word. If no sentence needs to change, "
         "return an empty list."
+        "\n\nThe remark is an instruction about the script, not words to be "
+        "spoken: never paste the remark's own wording into a new sentence. "
+        "Keep every named system or model under its own name; never replace a "
+        "named system with 'one system', 'another system' or a pronoun unless "
+        "the remark asks for it."
     )
 
 

@@ -166,6 +166,22 @@ async def step_start_revise(
             base_input["revision"], str(input_data["candidate_title"])
         )
         manifest = None
+    # ADR 0020: every remark is classified words vs picture before the script
+    # step runs, so only words remarks reach the words edit and a picture
+    # remark never rewrites the narration. The classification is part of this
+    # step's saved output, so a restart repeats no model call.
+    classify_warnings: list[str] = []
+    remark_kinds: dict[str, str] = {}
+    remark_whys: dict[str, str] = {}
+    if requests:
+        remark_kinds, remark_whys = await _classify_remarks(
+            requests=requests,
+            sentences=_sentence_prompt_lines(
+                ScreenScript.model_validate(previous_screen),
+                (manifest or {}).get("line_bounds") or {},
+            ),
+            warnings=classify_warnings,
+        )
     payload = {
         "input": input_data,
         "base_revision_id": base_revision_id_str,
@@ -174,6 +190,9 @@ async def step_start_revise(
         "base_scene_code": scene_code,
         "requests": requests,
         "run_id": run_id_str,
+        "remark_kinds": remark_kinds,
+        "remark_whys": remark_whys,
+        "classify_warnings": classify_warnings,
     }
     # The owner's accepted guidance is read once per run and stored in this
     # step's output, so a restart after a new version was accepted keeps the
@@ -232,18 +251,32 @@ async def step_revise_script(revision_id_str: str, start_json: str) -> str:
         start = json.loads(start_json)
         input_data = start["input"]
         ledger = input_data["claims"]
-        revised = await revise_script_words(
-            screen=ScreenScript.model_validate(start["base_screen"]),
-            requests=start["requests"],
-            ledger=ledger,
-            models_cfg=models_config(),
-            title=str(input_data.get("project_title", "")),
-            guidance=str((start.get("guidance") or {}).get("teaching") or ""),
-        )
-        cached = {
-            "screen": revised["screen"],
-            "usages": revised["usages"],
-        }
+        # Only the remarks that ask for a change in the words reach the words
+        # edit (ADR 0020): a picture remark rebuilds the scene and leaves the
+        # narration untouched. With no words remark the base script is reused
+        # exactly and no model call touches the words. A start payload without
+        # the classification (a revision started before it was recorded) takes
+        # the careful path: every remark is a picture remark.
+        requests = list(start.get("requests") or [])
+        kinds = {str(k): str(v) for k, v in (start.get("remark_kinds") or {}).items()}
+        words_requests = [
+            request for request in requests if kinds.get(str(request["id"])) == "words"
+        ]
+        if words_requests:
+            revised = await revise_script_words(
+                screen=ScreenScript.model_validate(start["base_screen"]),
+                requests=words_requests,
+                ledger=ledger,
+                models_cfg=models_config(),
+                title=str(input_data.get("project_title", "")),
+                guidance=str((start.get("guidance") or {}).get("teaching") or ""),
+            )
+            cached = {
+                "screen": revised["screen"],
+                "usages": revised["usages"],
+            }
+        else:
+            cached = {"screen": start["base_screen"], "usages": []}
         save_checkpoint(workdir, "revise_script", cached)
         save_creative_artifact(
             database_url(),
@@ -519,53 +552,36 @@ def _owner_remark_block(
         "What the owner asked for in this revision (the owner's request wins over the "
         "general craft advice, never over the checked facts):\n" + "\n".join(lines)
     )
+    block += (
+        "\n\nRead the owner's quantities literally: 'drop most of the name tags' "
+        "keeps the few name tags that tell the viewer which thing is which (for "
+        "example, which stack is which model) and removes the rest — most, not "
+        "all."
+    )
     block += "\n\nThe previous plan this revision rebuilds from:\n" + (
         previous_plan or "(no plan stored)"
     )
     return block
 
 
-@DBOS.step(name="creative.revise.remark_plan", preemptible=True)
-async def step_revise_remark_plan(
-    revision_id_str: str,
-    start_json: str,
-    script_out_json: str,
-    timing_json: str,
-) -> str:
-    """Classify every remark (words vs picture) and resolve the picture remarks'
-    quotes to spoken sentence ids before the scene is rebuilt (ADR 0020).
-
-    The quote comes first: a checkpointed text model call returns the script line ids
-    the remark refers to, or the whole video. Only when the quote names nothing does
-    the pinned time decide, through the sentence being spoken at ``at_ms``. The
-    result is recorded in the ``remark_targets`` artifact and this step's checkpoint.
+async def _classify_remarks(
+    *,
+    requests: list[dict[str, Any]],
+    sentences: str,
+    warnings: list[str],
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Classify every remark words or picture (ADR 0020): one checkpointed text
+    call. A remark that could be read either way is a picture remark —
+    rebuilding the scene with the scene method never rewrites words without a
+    words remark — and a failed classification treats every remark as a
+    picture remark (the careful path). Returns ``(kinds, whys)`` per remark id.
     """
-    workdir = workdir_for(revision_id_str)
-    cached = load_checkpoint(workdir, "revise_remark_plan")
-    if cached is not None:
-        return _json(cached)
-    hooks.record_marker("revise.remark_plan", {"revision_id": revision_id_str})
-    hooks.maybe_pause("revise.remark_plan")
-    start = json.loads(start_json)
-    requests = list(start.get("requests") or [])
-    warnings: list[str] = []
-    if not requests:
-        payload = {"requests": [], "picture_requests": [], "warnings": warnings}
-        save_checkpoint(workdir, "revise_remark_plan", payload)
-        return _json(payload)
-    screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
-    timing = json.loads(timing_json)
-    bounds = timing.get("line_bounds") or {}
-    sentences = _sentence_prompt_lines(screen, bounds)
-    model_name = script_model_name(models_config())
-    models_cfg = models_config()
-    remark_lines = "\n".join(
-        f'- id {request["id"]}: "{request.get("quote", "")}"' for request in requests
-    )
-    # 1. Classify: words-only remarks keep today's path; picture remarks rebuild.
     kinds: dict[str, str] = {}
     whys: dict[str, str] = {}
     known_ids = [str(request["id"]) for request in requests]
+    remark_lines = "\n".join(
+        f'- id {request["id"]}: "{request.get("quote", "")}"' for request in requests
+    )
 
     def _validate_classes(out: RemarkClasses) -> None:
         seen = [item.id for item in out.classes]
@@ -578,6 +594,7 @@ async def step_revise_remark_plan(
             )
 
     try:
+        models_cfg = models_config()
         output, _usage = await run_struct_agent(
             system_prompt=_REMARK_CLASS_SYSTEM,
             user_prompt=(
@@ -590,7 +607,7 @@ async def step_revise_remark_plan(
             ),
             schema=RemarkClasses,
             models_cfg=models_cfg,
-            model_name=model_name,
+            model_name=script_model_name(models_cfg),
             step="remark_classify",
             effort="none",
             temperature=0.2,
@@ -605,6 +622,59 @@ async def step_revise_remark_plan(
             "is treated as a picture remark"
         )
         kinds = {request_id: "picture" for request_id in known_ids}
+    return kinds, whys
+
+
+@DBOS.step(name="creative.revise.remark_plan", preemptible=True)
+async def step_revise_remark_plan(
+    revision_id_str: str,
+    start_json: str,
+    script_out_json: str,
+    timing_json: str,
+) -> str:
+    """Resolve the picture remarks' quotes to spoken sentence ids before the
+    scene is rebuilt (ADR 0020).
+
+    The classification itself runs in the start step (before the script step,
+    so only words remarks reach the words edit); a start payload without it is
+    classified here. The quote comes first: a checkpointed text model call
+    returns the script line ids the remark refers to, or the whole video. Only
+    when the quote names nothing does the pinned time decide, through the
+    sentence being spoken at ``at_ms``. The result is recorded in the
+    ``remark_targets`` artifact and this step's checkpoint.
+    """
+    workdir = workdir_for(revision_id_str)
+    cached = load_checkpoint(workdir, "revise_remark_plan")
+    if cached is not None:
+        return _json(cached)
+    hooks.record_marker("revise.remark_plan", {"revision_id": revision_id_str})
+    hooks.maybe_pause("revise.remark_plan")
+    start = json.loads(start_json)
+    requests = list(start.get("requests") or [])
+    warnings: list[str] = list(start.get("classify_warnings") or [])
+    if not requests:
+        payload = {"requests": [], "picture_requests": [], "warnings": warnings}
+        save_checkpoint(workdir, "revise_remark_plan", payload)
+        return _json(payload)
+    screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
+    timing = json.loads(timing_json)
+    bounds = timing.get("line_bounds") or {}
+    sentences = _sentence_prompt_lines(screen, bounds)
+    model_name = script_model_name(models_config())
+    models_cfg = models_config()
+    # 1. Classify: the start step classified every remark before the script
+    # step ran; a start payload without the classification (a revision that
+    # started before it was recorded) is classified here, as before.
+    stored_kinds = {str(k): str(v) for k, v in (start.get("remark_kinds") or {}).items()}
+    if stored_kinds:
+        kinds = dict(stored_kinds)
+        whys = {str(k): str(v) for k, v in (start.get("remark_whys") or {}).items()}
+        for request in requests:
+            kinds.setdefault(str(request["id"]), "picture")
+    else:
+        kinds, whys = await _classify_remarks(
+            requests=requests, sentences=sentences, warnings=warnings
+        )
     # 2. Quote-first target resolution for the picture remarks.
     picture_requests = [
         request for request in requests if kinds.get(str(request["id"]), "picture") == "picture"
@@ -1029,6 +1099,101 @@ def _write_change_summary(revision_id: str, summary: str, cause_quote: str | Non
         append_event_sync(conn, "revision.updated", row["project_id"], uuid.UUID(revision_id))
 
 
+#: The before/after comparison frames follow each remark's resolved target
+#: (ADR 0020 follow-up): a frame inside each named sentence — its start plus
+#: ~40% of its length, where the sentence is fully on screen — taken from each
+#: video's own line bounds; a whole-video remark compares three evenly spaced
+#: frames; a remark pinned to a time, a words remark or an unresolved request
+#: keeps the pinned time on both videos.
+_COMPARE_SENTENCE_OFFSET = 0.4
+_COMPARE_WHOLE_FRACTIONS = (1 / 6, 1 / 2, 5 / 6)
+_COMPARE_MAX_NAMED_SENTENCES = 3
+
+
+def _sentence_frame_ms(bounds: dict[str, Any], line_id: str, fallback_ms: int) -> int:
+    """A frame time inside the sentence *line_id*: its start plus ~40% of its
+    length; *fallback_ms* when this video's bounds do not know the sentence
+    (the new script may differ from the old one)."""
+    done = bounds.get(str(line_id)) or {}
+    start = int(done.get("start_ms", -1))
+    end = int(done.get("end_ms", -1))
+    if start < 0 or end <= start:
+        return fallback_ms
+    return int(start + _COMPARE_SENTENCE_OFFSET * (end - start))
+
+
+def _compare_frame_plan(
+    requests: list[dict[str, Any]],
+    *,
+    base_bounds: dict[str, Any],
+    new_bounds: dict[str, Any],
+    base_duration: int,
+    new_duration: int,
+    base_text: dict[str, str],
+    new_text: dict[str, str],
+) -> list[dict[str, Any]]:
+    """One frame plan per remark: which video, which side, which time (and
+    which named sentence), so the comparison looks at the sentence the remark
+    names instead of only the pinned time (ADR 0020 follow-up)."""
+    plan: list[dict[str, Any]] = []
+    for index, request in enumerate(requests):
+        request_id = str(request.get("id", ""))
+        at_ms = int(request.get("at_ms", 0))
+        kind = str(request.get("kind") or "")
+        target = str(request.get("target") or "")
+        line_ids = [str(line_id) for line_id in request.get("line_ids") or []]
+        named = (
+            line_ids[:_COMPARE_MAX_NAMED_SENTENCES]
+            if kind == "picture" and target == "quote"
+            else []
+        )
+        if named:
+            for slot, line_id in enumerate(named):
+                for side, bounds, text_by_id in (
+                    ("before", base_bounds, base_text),
+                    ("after", new_bounds, new_text),
+                ):
+                    plan.append(
+                        {
+                            "request_id": request_id,
+                            "side": side,
+                            "index": index,
+                            "slot": slot,
+                            "at_ms": _sentence_frame_ms(bounds, line_id, at_ms),
+                            "line_id": line_id,
+                            "sentence": text_by_id.get(line_id, ""),
+                        }
+                    )
+        elif kind == "picture" and target == "whole":
+            for slot, fraction in enumerate(_COMPARE_WHOLE_FRACTIONS):
+                for side, duration in (("before", base_duration), ("after", new_duration)):
+                    plan.append(
+                        {
+                            "request_id": request_id,
+                            "side": side,
+                            "index": index,
+                            "slot": slot,
+                            "at_ms": int(duration * fraction),
+                            "line_id": "",
+                            "sentence": "",
+                        }
+                    )
+        else:
+            for side in ("before", "after"):
+                plan.append(
+                    {
+                        "request_id": request_id,
+                        "side": side,
+                        "index": index,
+                        "slot": 0,
+                        "at_ms": at_ms,
+                        "line_id": "",
+                        "sentence": "",
+                    }
+                )
+    return plan
+
+
 @DBOS.step(name="creative.revise.compare", preemptible=True)
 async def step_revise_compare(
     revision_id_str: str,
@@ -1036,6 +1201,8 @@ async def step_revise_compare(
     start_json: str,
     timing_json: str,
     final_json: str,
+    remark_plan_json: str = "",
+    script_out_json: str = "",
     checkpoint_suffix: str = "",
 ) -> str:
     workdir = workdir_for(revision_id_str)
@@ -1054,6 +1221,42 @@ async def step_revise_compare(
     frames_dir.mkdir(parents=True, exist_ok=True)
     from studio.production.creative.config import override as get_override
 
+    # The resolved targets (ADR 0020): each remark's frames follow the
+    # sentences its quote names, in each video's own line bounds; a start
+    # payload or remark plan without the resolution keeps the pinned time.
+    remark_plan = json.loads(remark_plan_json) if remark_plan_json else {}
+    resolved_by_id = {str(entry.get("id")): entry for entry in remark_plan.get("requests") or []}
+    resolved = [resolved_by_id.get(str(request["id"]), request) for request in requests]
+    base_manifest = start.get("base_manifest") or {}
+    base_bounds = base_manifest.get("line_bounds") or {}
+    base_duration = int(base_manifest.get("duration_ms") or duration)
+    base_screen = start.get("base_screen") or {}
+    base_text = {
+        str(line.get("id")): str(line.get("text", "")) for line in base_screen.get("lines") or []
+    }
+    new_text: dict[str, str] = {}
+    if script_out_json:
+        new_screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
+        new_text = {line.id: line.text for line in new_screen.lines}
+    for entry in resolved:
+        named_ids = [str(x) for x in entry.get("line_ids") or []]
+        if entry.get("kind") == "picture" and entry.get("target") == "quote" and named_ids:
+            entry["named_sentences"] = [
+                {
+                    "line_id": line_id,
+                    "text": new_text.get(line_id) or base_text.get(line_id, ""),
+                }
+                for line_id in named_ids[:_COMPARE_MAX_NAMED_SENTENCES]
+            ]
+    plan = _compare_frame_plan(
+        resolved,
+        base_bounds=base_bounds,
+        new_bounds=timing.get("line_bounds") or {},
+        base_duration=base_duration,
+        new_duration=duration,
+        base_text=base_text,
+        new_text=new_text,
+    )
     custom = get_override("compare_frame")
     frames: list[dict[str, Any]] = []
     before_video = _base_video_path(base_revision_id_str, media_dir())
@@ -1064,42 +1267,35 @@ async def step_revise_compare(
                 "base_revision_id": base_revision_id_str,
                 "before_video": str(before_video),
                 "after_video": str(after_video),
-                "requests": requests,
+                "requests": resolved,
                 "frames_dir": str(frames_dir),
                 "duration_ms": duration,
+                "frame_plan": plan,
             }
         )
         frames = list(custom_frames)
     else:
-        for index, request in enumerate(requests):
-            at_ms = int(request["at_ms"])
-            before_path = frames_dir / f"before-{index:02d}.png"
-            after_path = frames_dir / f"after-{index:02d}.png"
+        for entry in plan:
+            side = str(entry["side"])
+            video = before_video if side == "before" else after_video
+            limit = base_duration if side == "before" else duration
+            target = frames_dir / f"{side}-{int(entry['index']):02d}-{int(entry['slot']):02d}.png"
             await asyncio.to_thread(
-                extract_frame_at, before_video, max(0, min(at_ms, duration - 100)), before_path
+                extract_frame_at, video, max(0, min(int(entry["at_ms"]), limit - 100)), target
             )
-            await asyncio.to_thread(
-                extract_frame_at, after_video, max(0, min(at_ms, duration - 100)), after_path
-            )
-            frames.append(
-                {
-                    "request_id": str(request["id"]),
-                    "side": "before",
-                    "filename": before_path.name,
-                    "path": str(before_path),
-                    "at_ms": at_ms,
-                }
-            )
-            frames.append(
-                {
-                    "request_id": str(request["id"]),
-                    "side": "after",
-                    "filename": after_path.name,
-                    "path": str(after_path),
-                    "at_ms": at_ms,
-                }
-            )
-    comparison, usage = await run_revision_compare(requests, frames, models_config())
+            frame: dict[str, Any] = {
+                "request_id": str(entry["request_id"]),
+                "side": side,
+                "filename": target.name,
+                "path": str(target),
+                "at_ms": int(entry["at_ms"]),
+            }
+            if entry.get("line_id"):
+                frame["line_id"] = str(entry["line_id"])
+                if entry.get("sentence"):
+                    frame["sentence"] = str(entry["sentence"])
+            frames.append(frame)
+    comparison, usage = await run_revision_compare(resolved, frames, models_config())
     labels = {"done": "Done", "partly": "Partly", "not_done": "Not done"}
     lines = [
         f'{labels[outcome.status]}: "{outcome.quote}" at {outcome.at_ms} ms — '
@@ -1108,7 +1304,7 @@ async def step_revise_compare(
     ]
     change_summary = "\n".join(lines) + ("\n" + comparison.summary if comparison.summary else "")
     cause_quote = (
-        str(start.get("note") or requests[0]["quote"]) if requests else str(start.get("note") or "")
+        str(start.get("note") or resolved[0]["quote"]) if resolved else str(start.get("note") or "")
     )
     await asyncio.to_thread(_write_change_summary, revision_id_str, change_summary, cause_quote)
     status = "pass" if all(outcome.status == "done" for outcome in comparison.outcomes) else "warn"
@@ -1119,7 +1315,7 @@ async def step_revise_compare(
         "detail": change_summary,
     }
     payload = {
-        "requests": requests,
+        "requests": resolved,
         "outcomes": [outcome.model_dump() for outcome in comparison.outcomes],
         "change_summary": change_summary,
         "model_summary": comparison.summary,
@@ -1287,6 +1483,8 @@ async def _drive_revise(
         start_json,
         timing_json,
         final_json,
+        remark_plan_json,
+        script_out_json,
     )
     compare = json.loads(compare_json)
     sanity_json = await step_final_sanity(
