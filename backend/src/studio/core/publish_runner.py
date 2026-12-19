@@ -565,6 +565,15 @@ class PublishRunner:
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - watching must not break the run
+                # drain_once() cancels this watcher, then gathers it. A
+                # cancellation that interrupts the SELECT below can surface as
+                # a SQLAlchemy cleanup error (PendingRollbackError) instead of
+                # CancelledError. Swallowing it here would leave the watcher
+                # looping forever while drain_once() waits on the gather, so a
+                # pending cancellation must always win.
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise
                 continue
             if row is None:
                 continue
