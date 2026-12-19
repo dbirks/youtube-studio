@@ -268,21 +268,109 @@ def mark_outbox_state(database_url: str, outbox_id: str | None, state: str) -> N
         )
 
 
-#: Failure summaries are one line for the owner, never a stack trace.
-_MAX_FAILURE_CHARS = 300
+#: Failure summaries are one plain sentence for the owner, never a stack
+#: trace or a server's technical body; the raw text stays in the stored
+#: error/detail fields for debugging.
+_MAX_FAILURE_CHARS = 120
+
+#: Known technical failures map to one plain sentence. Checked on the raw
+#: text before any noise is stripped: a server body's wording is a signal.
+_BUSY_RE = re.compile(
+    r"(?i)backend at capacity|too many requests|rate.?limit|overloaded"
+    r"|modelratelimiterror|modelquotaexceedederror|modeloverloadederror"
+    r"|modelunavailableerror"
+    r"|\b(?:error|status|code|response|http)\D{0,10}(?:429|503)\b"
+    r"|\b(?:429|503)\s*(?:too many|service|unavailable|error|status|rate)"
+)
+_TOKEN_LIMIT_RE = re.compile(r"(?i)outputtokenlimexceeded|output token limit|token limit")
+_TIMEOUT_RE = re.compile(
+    r"(?i)timed?\s*out|timeout|modeltimeouterror|modelrequesttimeout|deadline exceeded"
+)
+_CONNECTION_RE = re.compile(
+    r"(?i)modelconnectionerror|modelconnectionstalled|connectionerror"
+    r"|connection\s+(?:refused|reset|closed|aborted|failed|error)"
+    r"|(?:failed|could ?not|couldn't|unable to)\s+(?:connect|establish)"
+    r"|network\s+(?:error|is\s+(?:unreachable|down))|no route to host"
+    r"|name or service not known"
+)
+#: Technical noise stripped from fallback summaries: "(model=…, elapsed=…)"
+#: tails, server fields, dict/JSON bodies, step ids like "task:Read the docs".
+_NOISE_RES = (
+    re.compile(r"\s*\([^)]*\bmodel\s*=[^)]*\)"),
+    re.compile(r"(?i)\b(?:model_name|status_code|error_type)\s*[:=]\s*[^,;]*[,;]?\s*"),
+    re.compile(r"(?i)\bbody\s*[:=]\s*(?:\{(?:[^{}]|\{[^{}]*\})*\}|\[[^\]]*\])"),
+    re.compile(r"\{(?:[^{}]|\{[^{}]*\})*\}"),
+    re.compile(r"(?i)\b(?:task|step)[:_][\w.-]*"),
+)
+_COULD_NOT_RE = re.compile(r"(?i)^could not\b")
+_EMPTY_SUMMARY = "The server could not finish the transcript."
+
+
+def _first_sentence(text: str) -> str:
+    """The first sentence of *text*; a decimal point never ends one."""
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    return parts[0].strip() if parts else text.strip()
+
+
+def _clip_at_word(text: str) -> str:
+    """*text* bounded to the owner's one-line cap, cut at a word boundary."""
+    if len(text) <= _MAX_FAILURE_CHARS:
+        return text
+    cut = text[:_MAX_FAILURE_CHARS]
+    space = cut.rfind(" ")
+    if space > 0:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:-")
+
+
+def _strip_technical_noise(text: str) -> str:
+    out = text
+    for pattern in _NOISE_RES:
+        out = pattern.sub("", out)
+    return re.sub(r"\s{2,}", " ", out).strip()
 
 
 def failure_summary(text: str) -> str:
-    """The first line of *text*, bounded, for a ``failed`` job's reason."""
-    stripped = text.strip()
-    first = stripped.splitlines()[0].strip() if stripped else ""
-    if not first:
-        first = "The server could not finish the transcript."
-    return first[:_MAX_FAILURE_CHARS]
+    """One plain sentence about a failure, for the owner; never a trace.
+
+    Known technical errors (a busy or unreachable model server, a token
+    limit, a timeout, a model-repair failure) map to plain words; anything
+    else falls back to the first sentence of *text* with the server's
+    technical noise stripped, capped at ~120 chars on a word boundary. The
+    raw text stays in the stored error/detail fields for debugging.
+    """
+    raw = text.strip()
+    if not raw:
+        return _EMPTY_SUMMARY
+    if "Traceback (most recent call last)" in raw:
+        lines = [line.strip() for line in raw.splitlines() if line.strip()]
+        raw = lines[-1] if lines else ""
+        if not raw:
+            return _EMPTY_SUMMARY
+    if _BUSY_RE.search(raw):
+        return "The model server was busy; try again in a few minutes."
+    if _TOKEN_LIMIT_RE.search(raw):
+        return "The model ran out of room to answer; try again."
+    if _CONNECTION_RE.search(raw):
+        return "Couldn't reach the model server."
+    if _TIMEOUT_RE.search(raw):
+        return "The model took too long to answer."
+    cleaned = _strip_technical_noise(raw)
+    if not cleaned:
+        # Everything looked technical (a bare "status_code: 404, body: {…}");
+        # say the server had a problem rather than leak the fields.
+        return "The model server had a problem; try again in a few minutes."
+    summary = _first_sentence(cleaned)
+    if _COULD_NOT_RE.search(summary):
+        # A model-repair failure: "Could not grade X." -> "Couldn't grade X."
+        summary = _COULD_NOT_RE.sub("Couldn't", summary, count=1)
+        if not summary.endswith((".", "!", "?")):
+            summary += "."
+    return _clip_at_word(summary)
 
 
 def exception_summary(exc: BaseException) -> str:
-    """One-line summary of *exc*: its first line, or the class name."""
+    """One plain sentence about *exc*: its failure summary, or the class name."""
     detail = str(exc).strip()
     if not detail:
         return type(exc).__name__[:_MAX_FAILURE_CHARS]

@@ -12,7 +12,7 @@ from sqlalchemy import text
 
 from studio.director.config import load_runtime_config
 from studio.director.db import get_sync_engine
-from studio.director.db_ops import mark_outbox_state
+from studio.director.db_ops import failure_summary, mark_outbox_state
 from studio.director.db_work import update_project_status, update_run_state, update_task_progress
 from studio.director.explore_steps import (
     TASK_QUEUE_NAME,
@@ -76,7 +76,7 @@ async def explore_child_task_workflow(
             cfg.database_url,
             task_id=tid,
             state="failed",
-            error=reason,
+            error=failure_summary(reason),
             detail="Task failed",
         )
         return json.dumps(
@@ -159,7 +159,7 @@ async def _run_task_round(
                     cfg.database_url,
                     task_id=tid,
                     state="failed",
-                    error=reason,
+                    error=failure_summary(reason),
                     detail="Task failed",
                 )
                 outcomes.append(
@@ -214,7 +214,7 @@ async def explore_project_workflow(
                 effect_key=f"explore:refused:{run_id_str}",
                 project_id=pid,
                 state="idle",
-                status_line=plain_style(plan1["refused"]),
+                status_line=failure_summary(plan1["refused"]),
             )
             await asyncio.to_thread(mark_outbox_state, cfg.database_url, outbox_id_str, "failed")
             return json.dumps({"status": "refused", "error": plan1["refused"]})
@@ -266,7 +266,7 @@ async def explore_project_workflow(
             effect_key=f"explore:failed:{run_id_str}",
             project_id=pid,
             state="idle",
-            status_line=f"Research stopped: {reason[:200]}",
+            status_line=f"Research stopped: {failure_summary(reason)}",
         )
         await asyncio.to_thread(mark_outbox_state, cfg.database_url, outbox_id_str, "failed")
         raise
