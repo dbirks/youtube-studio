@@ -1,11 +1,17 @@
 """Offline revise workflow tests: remarks become quoted change requests,
-unchanged segments keep audio, scene edited, before/after vision comparison
-produces change_summary, old revision untouched, failure and retry branches."""
+unchanged segments keep audio, picture remarks rebuild the scene with the scene
+method (ADR 0020) while words-only remarks keep the remark edit, before/after
+vision comparison produces change_summary, old revision untouched, failure and
+retry branches."""
 
 from __future__ import annotations
 
 import json
+import os
+import signal
+import time
 import uuid
+from collections import Counter
 from pathlib import Path
 
 from sqlalchemy import text
@@ -20,6 +26,7 @@ from .helpers import (
     make_run,
     revision_row,
     seed_base,
+    seed_ready_source_revision,
     spawn_worker,
     start_fake_renderer,
     stop_proc,
@@ -199,7 +206,23 @@ def test_revise_from_remark_keeps_old_unchanged_and_unmodified_audio(
     assert statuses["captions"] == "pass"
     assert statuses["caption_text"] == "pass"
     manifest = result["new_artifacts"]["creative_manifest"][0]["content"]
-    assert manifest["scene_plan"].startswith("REVISED PLAN")
+    # A picture remark rebuilds the scene with the whole scene method (ADR 0020).
+    assert manifest["scene_plan"].startswith("## PLAN REWRITTEN")
+    roles = result["roles"]
+    role_counts = Counter(entry["role"] for entry in roles)
+    assert role_counts["creative_scene_plan"] == 4
+    assert role_counts["creative_scene_candidate"] == 4
+    assert role_counts["creative_scene_remark_judge"] == 1
+    assert role_counts["creative_revision_scene"] == 0
+    plan_calls = [entry for entry in roles if entry["role"] == "creative_scene_plan"]
+    assert all(entry["has_owner_block"] for entry in plan_calls)
+    code_calls = [entry for entry in roles if entry["role"] == "creative_scene_candidate"]
+    assert all(entry["has_owner_block"] for entry in code_calls)
+    remark_judge = next(entry for entry in roles if entry["role"] == "creative_scene_remark_judge")
+    assert remark_judge["remark_ids"] == [requests[0]["id"]]
+    assert remark_judge["sheet_ids"]
+    remark_checks = manifest["remark_checks"]
+    assert remark_checks["scores"][remark_checks["chosen_id"]] >= 1
     # Before/after comparison becomes change_summary with status and frames.
     compare = result["new_artifacts"]["revision_compare"][0]["content"]
     outcome = compare["outcomes"][0]
@@ -210,7 +233,40 @@ def test_revise_from_remark_keeps_old_unchanged_and_unmodified_audio(
     assert "Make the 24 rows label bigger" in new["change_summary"]
     assert outcome["after_frame"] in new["change_summary"]
     assert new["change_summary"] == compare["change_summary"]
-    assert "REVISED_SCENE" in result["new_artifacts"]["scene_source"][0]["content"]["scene_ts"]
+    assert "REVISED_SCENE" not in result["new_artifacts"]["scene_source"][0]["content"]["scene_ts"]
+    assert "SCENE_C" in result["new_artifacts"]["scene_source"][0]["content"]["scene_ts"]
+    # The quote resolution is recorded: this remark names the opening sentence.
+    targets = result["new_artifacts"]["remark_targets"][0]["content"]
+    assert targets["requests"][0]["kind"] == "picture"
+    assert targets["requests"][0]["line_ids"] == [new["script"][0]["id"]]
+    assert targets["requests"][0]["target"] == "quote"
+
+
+def test_revise_remark_at_zero_uses_the_sentence_the_quote_names(
+    database_url, tmp_path, dbos_schema
+):
+    # The remark was pinned at 0 ms because the owner spoke before pressing play;
+    # its quote names a later sentence, so that sentence's id is used (ADR 0020).
+    result = _run_revise(
+        database_url,
+        tmp_path,
+        dbos_schema,
+        "revise_happy",
+        [(0, "Show the 264 byte row beside its label.", "Byte row label")],
+    )
+    new = result["new"]
+    assert new["state"] == "ready", new["error"]
+    targets = result["new_artifacts"]["remark_targets"][0]["content"]
+    request = targets["requests"][0]
+    assert request["at_ms"] == 0
+    assert request["kind"] == "picture"
+    # The quote names the fifth sentence (the 264-byte one), not the sentence
+    # being spoken at the pinned 0 ms (the opening line).
+    assert request["line_ids"] == [new["script"][4]["id"]]
+    assert "264 bytes" in new["script"][4]["written"]
+    assert request["target"] == "quote"
+    scene = result["new_artifacts"]["scene_source"][0]["content"]
+    assert scene["remark_checks"]["scores"][scene["remark_checks"]["chosen_id"]] >= 1
 
 
 def test_revise_multiple_remarks_mixed_status_warns_and_quotes_each(
@@ -261,6 +317,15 @@ def test_revise_words_untouched_keeps_text_and_reuses_audio(database_url, tmp_pa
     assert not [entry for entry in result["calls"] if entry.get("kind") == "speech"]
     manifest = result["new_artifacts"]["creative_manifest"][0]["content"]
     assert manifest["scene_plan"].startswith("REVISED PLAN")
+    # A words-only remark keeps today's path: the remark edit, not the scene method.
+    role_counts = Counter(entry["role"] for entry in result["roles"])
+    assert role_counts["creative_revision_scene"] == 1
+    assert role_counts["creative_scene_plan"] == 0
+    assert role_counts["creative_scene_candidate"] == 0
+    assert role_counts["creative_scene_remark_judge"] == 0
+    targets = result["new_artifacts"]["remark_targets"][0]["content"]
+    assert targets["requests"][0]["kind"] == "words"
+    assert targets["picture_requests"] == []
 
 
 def test_revise_scene_compile_error_gets_line_number_feedback(database_url, tmp_path, dbos_schema):
@@ -275,3 +340,106 @@ def test_revise_scene_compile_error_gets_line_number_feedback(database_url, tmp_
     assert new["state"] == "ready", new["error"]
     scene = result["new_artifacts"]["scene_source"][0]["content"]
     assert "SCENE_FIXED_ERROR_1" in scene["scene_ts"]
+
+
+def _wait_pause(hook_dir: Path, step: str, proc, timeout_s: float = 60.0) -> None:
+    target = hook_dir / f"paused_{step.replace('/', '_').replace(':', '_')}.json"
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if target.is_file():
+            return
+        if proc.poll() is not None:
+            raise AssertionError(worker_log_tail(proc))
+        time.sleep(0.05)
+    raise TimeoutError(f"pause marker {target} not seen")
+
+
+def test_revise_scene_method_restart_does_not_repeat_model_calls(
+    database_url, tmp_path, dbos_schema
+):
+    # The scene method is killed once every line checkpoint is saved (the sheet
+    # judge is the first call after the lines finish). The restart must continue
+    # from the saved work: no plan, critic, rewrite or code call runs twice
+    # (ADR 0020; the one durable step pattern).
+    ids = seed_base(database_url)
+    seed_ready_source_revision(database_url, tmp_path / "media", ids)
+    add_remark(
+        database_url,
+        ids["revision_id"],
+        at_ms=20000,
+        body="Make the 24 rows label bigger and keep it beside the row.",
+        short="Bigger rows label",
+    )
+    run_id = make_run(database_url, ids["project_id"], "revise")
+    outbox = add_outbox(
+        database_url,
+        job_type="start_revise",
+        target_id=ids["revision_id"],
+        run_id=run_id,
+        payload={"project_id": ids["project_id"], "revision_id": ids["revision_id"]},
+    )
+    new_id = revise_revision_id(ids["revision_id"], run_id, None)
+    spool = tmp_path / "spool"
+    hook_dir = tmp_path / "hooks"
+    hook_dir.mkdir()
+    model_log = tmp_path / "models.jsonl"
+    renderer = start_fake_renderer(spool)
+    worker = spawn_worker(
+        database_url=database_url,
+        media_dir=tmp_path / "media",
+        work_dir=tmp_path / "work",
+        spool=spool,
+        hook_dir=hook_dir,
+        dbos_schema=dbos_schema,
+        executor_id="revise-scene-method-crash",
+        scenario="revise_happy",
+        pause_step="produce.scene_judge",
+        model_log=model_log,
+        log_path=tmp_path / "w1.log",
+    )
+    worker2 = None
+    try:
+        _wait_pause(hook_dir, "produce.scene_judge", worker)
+        os.kill(worker.pid, signal.SIGKILL)
+        worker.wait(timeout=5)
+        close_worker(worker)
+        (hook_dir / "release_produce.scene_judge").write_text("go", encoding="utf-8")
+        worker2 = spawn_worker(
+            database_url=database_url,
+            media_dir=tmp_path / "media",
+            work_dir=tmp_path / "work",
+            spool=spool,
+            hook_dir=hook_dir,
+            dbos_schema=dbos_schema,
+            executor_id="revise-scene-method-crash",
+            scenario="revise_happy",
+            pause_step="produce.scene_judge",
+            model_log=model_log,
+            log_path=tmp_path / "w2.log",
+        )
+        new_row = wait_state(database_url, new_id, {"ready", "failed"}, timeout_s=120.0)
+        if new_row["state"] == "ready":
+            wait_outbox_state(database_url, outbox, "done")
+        else:
+            wait_outbox_state(database_url, outbox, "failed")
+    except Exception:
+        raise AssertionError(worker_log_tail(worker2 or worker)) from None
+    finally:
+        close_worker(worker)
+        if worker2 is not None:
+            close_worker(worker2)
+        stop_proc(renderer)
+    assert new_row["state"] == "ready", new_row["error"]
+    roles = [
+        json.loads(line) for line in model_log.read_text(encoding="utf-8").splitlines() if line
+    ]
+    counts = Counter(entry["role"] for entry in roles)
+    # Every line finished before the kill; the restart reads their checkpoints.
+    assert counts["creative_scene_plan"] == 4
+    assert counts["creative_scene_plan_viewer"] == 4
+    assert counts["creative_scene_plan_rewrite"] == 4
+    assert counts["creative_scene_candidate"] == 4
+    assert counts["creative_scene_judge"] == 1
+    assert counts["creative_scene_remark_judge"] == 1
+    manifest = _artifacts(database_url, new_id)["creative_manifest"][0]["content"]
+    assert manifest["scene_plan"].startswith("## PLAN REWRITTEN")

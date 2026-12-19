@@ -201,3 +201,12 @@ Decisions made while building without David present, and what was observed. Newe
   it is looked up by; alike-sounding names get a word that tells them apart.
 - Usefulness: status texts go stale ("Waiting for a render slot" on the video that holds the slot, "Running final
   checks" on a ready video, "Waiting for the renderer" during a normal final render longer than 120 s).
+- 2026-12-18 01:00: all four first-round videos finished in Docker (64-81 s, captions, loudness, claims pass). My
+  review: video 3 (off-chip tables, token "the" -> rows #42/#117/#893 prefetched) follows a visible story; videos 2 and
+  4 mostly pile name tags on one stack. The judge rated label-heavy scenes as readable because of the labels; the judge
+  question now ignores name tags (tested on the real sheets: same pick, honest misses).
+- Spoken feedback in the review screen (fake microphone) -> remark "Show read layers" -> revision 9072d5cf in 5 min.
+  The old video still plays. But the new video is almost unchanged and its own check says "Not done": revisions edit
+  scene.ts in one blind call (no plan, preview or judge), and the remark was pinned at 0 ms because the speech started
+  before playback. Briefed: picture remarks rebuild the scene with the scene method, the quote names the sentence.
+- Usefulness: the review panel shows the spoken form "En-gram's" instead of the written "Engram's".

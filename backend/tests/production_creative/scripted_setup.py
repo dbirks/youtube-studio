@@ -41,6 +41,44 @@ PAIR_RE = re.compile(r"(BEFORE|AFTER) frame (\S+) for request (\S+)")
 REVISION_CANDIDATE_RE = re.compile(r"Candidate revision_id=(\S+):")
 EYE_FRAME_RE = re.compile(r"FRAME (\S+) at (\d+) ms")
 SCRIPT_LINE_RE = re.compile(r"^- (\S+) \(([^)]*)\) \[(\S+)\]: (.*)$", re.M)
+REMARK_LINE_RE = re.compile(r'^- id (\S+): "(.*)"$', re.M)
+SENTENCE_TIME_RE = re.compile(r'^- (\S+) \((\d+)-(\d+) ms\): "(.*)"$', re.M)
+REMARK_JUDGE_SHEET_RE = re.compile(r"^SHEET (.+):$", re.M)
+REMARK_JUDGE_REMARK_RE = re.compile(r"^REMARK (.+) at \d+ ms", re.M)
+OWNER_REMARK_MARK = "What the owner asked for in this revision"
+
+#: Scenarios whose remarks are classified as words-only: they keep today's
+#: single-call remark edit of the plan and code (ADR 0020).
+WORDS_ONLY_SCENARIOS = {"revise_words_untouched", "revise_scene_error_once", "revise_words_only"}
+
+
+def scripted_remark_class(prompt: str, scenario: str) -> list[dict[str, Any]]:
+    """The scripted classification: every remark is words-only in the words
+    scenarios, picture in every other scenario."""
+    kind = "words" if scenario in WORDS_ONLY_SCENARIOS else "picture"
+    return [
+        {"id": match.group(1), "kind": kind, "why": "scripted classification"}
+        for match in REMARK_LINE_RE.finditer(prompt)
+    ]
+
+
+def scripted_remark_targets(prompt: str) -> list[dict[str, Any]]:
+    """Quote-first resolution: the remark's words pick the sentence they name.
+    '264' names the 264-byte sentence, 'prefetch' the prefetch sentence, '24 rows'
+    the opening sentence; anything else names no sentence (the whole video)."""
+    sentence_ids = [match.group(1) for match in SENTENCE_TIME_RE.finditer(prompt)]
+    targets: list[dict[str, Any]] = []
+    for match in REMARK_LINE_RE.finditer(prompt):
+        remark_id, quote = match.group(1), match.group(2)
+        line_ids: list[str] = []
+        if "264" in quote and len(sentence_ids) > 4:
+            line_ids = [sentence_ids[4]]
+        elif "prefetch" in quote and len(sentence_ids) > 5:
+            line_ids = [sentence_ids[5]]
+        elif "24 rows" in quote and sentence_ids:
+            line_ids = [sentence_ids[0]]
+        targets.append({"id": remark_id, "line_ids": line_ids})
+    return targets
 
 
 class CreativeFakeInference(FakeInference):
@@ -482,6 +520,21 @@ def make_model_factory(scenario: str = "happy"):
                     entry["has_remark_time"] = "at 20000 ms" in prompt
                     entry["has_frame_image"] = _has_binary_content(messages)
                     entry["has_previous_plan"] = "Current plan:" in prompt
+                if role_hint in (
+                    "creative_scene_plan",
+                    "creative_scene_plan_rewrite",
+                    "creative_scene_candidate",
+                ):
+                    entry["has_owner_block"] = OWNER_REMARK_MARK in prompt
+                if role_hint == "creative_scene_remark_judge":
+                    entry["sheet_ids"] = REMARK_JUDGE_SHEET_RE.findall(prompt)
+                    entry["remark_ids"] = REMARK_JUDGE_REMARK_RE.findall(prompt)
+                if role_hint == "scripting_remark_classify":
+                    entry["kinds"] = [
+                        item["kind"] for item in scripted_remark_class(prompt, scenario)
+                    ]
+                if role_hint == "scripting_remark_targets":
+                    entry["targets"] = scripted_remark_targets(prompt)
                 with open(model_log, "a", encoding="utf-8") as handle:
                     handle.write(json.dumps(entry) + "\n")
 
@@ -615,6 +668,25 @@ def make_model_factory(scenario: str = "happy"):
                         )
                     ]
                 )
+            if role_hint == "creative_scene_remark_judge":
+                sheet_ids = REMARK_JUDGE_SHEET_RE.findall(prompt)
+                remark_ids = REMARK_JUDGE_REMARK_RE.findall(prompt)
+                visible = scenario != "revise_remark_not_visible"
+                sheets = [
+                    {
+                        "sheet_id": sheet_id,
+                        "checks": [
+                            {
+                                "request_id": remark_id,
+                                "visible": visible,
+                                "why": "scripted remark check",
+                            }
+                            for remark_id in remark_ids
+                        ],
+                    }
+                    for sheet_id in sheet_ids
+                ]
+                return ModelResponse(parts=[ToolCallPart(tool_name, {"sheets": sheets})])
             if role_hint == "creative_compare":
                 request_ids = REQUEST_RE.findall(prompt)
                 quotes = QUOTE_RE.findall(prompt)
@@ -774,6 +846,20 @@ def make_model_factory(scenario: str = "happy"):
                                     ]
                                 },
                             )
+                        ]
+                    )
+                if step == "remark_classify":
+                    return ModelResponse(
+                        parts=[
+                            ToolCallPart(
+                                tool_name, {"classes": scripted_remark_class(prompt, scenario)}
+                            )
+                        ]
+                    )
+                if step == "remark_targets":
+                    return ModelResponse(
+                        parts=[
+                            ToolCallPart(tool_name, {"targets": scripted_remark_targets(prompt)})
                         ]
                     )
                 if step in ("check", "check_kind_a"):

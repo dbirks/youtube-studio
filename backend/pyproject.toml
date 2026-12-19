@@ -35,6 +35,10 @@ build-backend = "hatchling.build"
 packages = ["src/studio"]
 
 [tool.pytest.ini_options]
+# A hung test ends its quiet: after 300 s pytest's faulthandler dumps every
+# thread's stack (repeatedly), so a hang is diagnosable from the log instead
+# of the run sitting forever with no output.
+faulthandler_timeout = 300
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]

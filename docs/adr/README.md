@@ -23,6 +23,7 @@ Records agreed product and architectural decisions. Accepted means the owner agr
 | [0017](0017-model-split.md) | Which model does which step, with measured speeds | Built + tested; acceptance proposed, David not confirmed |
 | [0018](0018-claims-checked-against-their-quotes.md) | Every claim is checked against its quote before anything is built on it | Accepted by the orchestrator as a reversible choice; David has not confirmed |
 | [0019](0019-how-scripts-and-scenes-are-written.md) | Scripts and scenes are written from the owner's words, the checked facts and one example — not from pages of rules | Accepted by the orchestrator as a reversible choice; David has not confirmed |
+| [0020](0020-picture-remarks-rebuild-the-scene-with-the-scene-method.md) | A picture remark rebuilds the scene with the scene method; the quote names the sentence | Accepted by the orchestrator as a reversible choice from the owner's brief; David has not confirmed |
 
 Note (2026-12-17): ADR 0011 is built and tested (see the implementation-status note in that
 file); its status change to "accepted by implementation, David has not confirmed" is proposed

@@ -28,8 +28,15 @@ from pathlib import Path
 from typing import Any
 
 from dbos import DBOS
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic_ai import Agent, BinaryContent, ModelRetry, RunContext, UnexpectedModelBehavior
 from sqlalchemy import text
 
+from studio.director.config import (
+    build_chat_model,
+    build_model_settings,
+    structured_output,
+)
 from studio.director.db import get_sync_engine
 from studio.director.policy import plain_style
 from studio.production.creative import common_steps, hooks
@@ -50,11 +57,13 @@ from studio.production.creative.common_steps import (
     workdir_for,
 )
 from studio.production.creative.config import (
+    MODEL_RETRIES,
     creative_settings,
     preview_deadline_s,
     render_poll_interval_s,
     renderer_spool,
     script_model_name,
+    vision_model_name,
 )
 from studio.production.creative.db import (
     save_creative_artifact,
@@ -91,7 +100,7 @@ from studio.production.creative.scene_agents import (
     run_scene_edit,
     scene_candidate_angles,
 )
-from studio.production.creative.schemas import ScreenScript
+from studio.production.creative.schemas import ScreenScript, Usage
 from studio.production.creative.screen_words import (
     run_language_check,
     run_screen_words_check,
@@ -645,8 +654,18 @@ def _screen_json(script_out_json: str) -> str:
     return _json(json.loads(script_out_json)["screen"])
 
 
+def _owner_prefix(speech: str, owner_block: str) -> str:
+    """The revision's owner remark block sits on top of the speech (ADR 0020)."""
+    return f"{owner_block}\n\n{speech}" if owner_block else speech
+
+
 async def _scene_plan(
-    workdir: Path, line_key: str, start_json: str, timing_json: str, script_out_json: str
+    workdir: Path,
+    line_key: str,
+    start_json: str,
+    timing_json: str,
+    script_out_json: str,
+    owner_block: str = "",
 ) -> dict[str, Any]:
     name = f"scene_line_{line_key}_plan"
     cached = load_checkpoint(workdir, name)
@@ -662,7 +681,7 @@ async def _scene_plan(
     index = int(line_key[4:]) - 1
     angle = angles[index % len(angles)]
     plan, usage = await run_plan_initial(
-        speech=speech_prompt(timing, screen),
+        speech=_owner_prefix(speech_prompt(timing, screen), owner_block),
         angle=angle,
         models_cfg=models_config(),
         guidance=str((start.get("guidance") or {}).get("visual") or ""),
@@ -699,6 +718,7 @@ async def _scene_rewrite(
     script_out_json: str,
     initial_plan: str,
     critic: str,
+    owner_block: str = "",
 ) -> dict[str, Any]:
     name = f"scene_line_{line_key}_rewrite"
     cached = load_checkpoint(workdir, name)
@@ -712,7 +732,7 @@ async def _scene_rewrite(
     angle = str(meta.get("angle") or f"angle {line_key}")
     guidance = str((json.loads(start_json).get("guidance") or {}).get("visual") or "")
     plan, usage = await run_plan_rewrite(
-        speech=speech_prompt(timing, screen),
+        speech=_owner_prefix(speech_prompt(timing, screen), owner_block),
         angle=angle,
         initial_plan=initial_plan,
         critic=critic,
@@ -725,7 +745,14 @@ async def _scene_rewrite(
 
 
 async def _scene_code(
-    workdir: Path, line_key: str, start_json: str, timing_json: str, script_out_json: str, plan: str
+    workdir: Path,
+    line_key: str,
+    start_json: str,
+    timing_json: str,
+    script_out_json: str,
+    plan: str,
+    owner_block: str = "",
+    remark_frames: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     name = f"scene_line_{line_key}_code"
     cached = load_checkpoint(workdir, name)
@@ -738,8 +765,20 @@ async def _scene_code(
     meta = load_checkpoint(workdir, f"scene_line_{line_key}_plan") or {}
     angle = str(meta.get("angle") or f"angle {line_key}")
     guidance = str((json.loads(start_json).get("guidance") or {}).get("visual") or "")
+    frame_lines = [
+        f"- {Path(str(frame['path'])).name}: old video at {int(frame['at_ms'])} ms"
+        + (f", sentence {frame['line_id']}" if frame.get("line_id") else "")
+        for frame in remark_frames or []
+    ]
+    speech = speech_prompt(timing, screen)
+    if frame_lines:
+        speech += (
+            "\n\nFrames of the old video at the sentences the owner named (the judge sees "
+            "the pictures; these are the times and files of the old scene the remark is "
+            "about):\n" + "\n".join(frame_lines)
+        )
     code, usage = await run_scene_code_from_plan(
-        speech=speech_prompt(timing, screen),
+        speech=_owner_prefix(speech, owner_block),
         angle=angle,
         plan=plan,
         models_cfg=models_config(),
@@ -1097,6 +1136,193 @@ async def _run_sheet_judge(
     return SceneJudge.model_validate(payload["judgement"])
 
 
+class RemarkSheetCheck(BaseModel):
+    """One owner remark answered for one candidate sheet (ADR 0020)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str = Field(min_length=1)
+    visible: bool
+    why: str = Field(default="", max_length=600)
+
+
+class RemarkSheetJudgement(BaseModel):
+    """Every remark answered for one candidate sheet."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sheet_id: str = Field(min_length=1)
+    checks: list[RemarkSheetCheck] = Field(default_factory=list)
+
+
+class RemarkPreferenceOut(BaseModel):
+    """Per-remark visibility answers for every candidate sheet, in order."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sheets: list[RemarkSheetJudgement] = Field(default_factory=list)
+
+
+def _remark_png(path: str | Path) -> BinaryContent:
+    return BinaryContent(data=Path(path).read_bytes(), media_type="image/png")
+
+
+def _remark_judge_prompt() -> str:
+    return (
+        "You judge finished candidate scenes against the owner's remarks for one revision "
+        "(ADR 0020). For every sheet, answer for each remark whether what the owner asked "
+        "for is now visible in that candidate: look at the three pictures per spoken "
+        "sentence and the sentences printed under them. The frames of the old video show "
+        "what the scene looked like at the sentences the owner named, so the change can "
+        "be compared with the old picture. Answer yes only when the picture itself shows "
+        "the requested change; a name tag alone is not the change. Give one short why per "
+        "remark. Return RemarkPreferenceOut with one entry per sheet, in sheet order, and "
+        "one check per remark, in remark order."
+    )
+
+
+async def _scene_remark_judge(
+    workdir: Path,
+    name: str,
+    sheets: list[dict[str, Any]],
+    remarks: list[dict[str, Any]],
+    old_frames: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    """One vision call: for each candidate sheet, is each owner remark now visible?"""
+    cached = load_checkpoint(workdir, name)
+    if cached is not None:
+        return cached
+    hooks.record_marker("produce.scene_remark_judge", {"name": name})
+    hooks.maybe_pause("produce.scene_remark_judge")
+    model_name = vision_model_name()
+    model = build_chat_model(model_name, models_config(), role_hint="creative_scene_remark_judge")
+    expected_sheets = [str(sheet["id"]) for sheet in sheets]
+    expected_remarks = [str(remark["id"]) for remark in remarks]
+    agent: Agent[None, RemarkPreferenceOut] = Agent(
+        model,
+        name="scene_remark_judge",
+        system_prompt=_remark_judge_prompt(),
+        output_type=structured_output(RemarkPreferenceOut, model),
+        model_settings=build_model_settings(effort="none", max_tokens=8192, timeout_s=300.0),
+        retries=MODEL_RETRIES,
+    )
+    last_bad: list[str] = []
+
+    @agent.output_validator
+    def _check(_ctx: RunContext[None], out: RemarkPreferenceOut) -> RemarkPreferenceOut:
+        answered = [item.sheet_id for item in out.sheets]
+        if answered != expected_sheets:
+            last_bad.append(f"sheets {answered} instead of {expected_sheets}")
+            raise ModelRetry(f"answer for every sheet in this order: {expected_sheets}")
+        for item in out.sheets:
+            remark_ids = [check.request_id for check in item.checks]
+            if remark_ids != expected_remarks:
+                last_bad.append(f"sheet {item.sheet_id} remarks {remark_ids}")
+                raise ModelRetry(
+                    f"sheet {item.sheet_id} must answer every remark in this order: "
+                    f"{expected_remarks}"
+                )
+        return out
+
+    parts: list[Any] = [
+        f"The owner's remarks for this revision ({len(remarks)}). For each sheet, answer "
+        "whether what the owner asked for is now visible."
+    ]
+    for remark in remarks:
+        named = ", ".join(str(line_id) for line_id in remark.get("line_ids") or [])
+        sentences = "; ".join(
+            f'sentence {item["line_id"]}: "{item["text"]}"'
+            for item in remark.get("named_sentences") or []
+        )
+        detail = f"sentences named: {named}" if named else "names no single sentence (whole video)"
+        if sentences:
+            detail += f" ({sentences})"
+        parts.append(
+            f"REMARK {remark['id']} at {int(remark.get('at_ms', 0))} ms, {detail}: "
+            f'"{remark.get("quote", "")}"'
+        )
+    for frame in old_frames or []:
+        parts.append(
+            f"FRAME of the old video for remark {frame['request_id']} at "
+            f"{int(frame['at_ms'])} ms: {Path(str(frame['path'])).name}"
+        )
+        parts.append(_remark_png(frame["path"]))
+    for sheet in sheets:
+        parts.append(f"SHEET {sheet['id']}:")
+        parts.append(_remark_png(sheet["path"]))
+        parts.append("Sentences on this sheet, in order:")
+        for entry in sheet["sentences"]:
+            parts.append(f'- {entry["line_id"]}: "{entry["text"]}"')
+    parts.append(
+        "For every sheet in this order, for every remark in this order: is what the owner "
+        "asked for visible in this sheet's pictures? (visible yes/no and a short why). "
+        "Return RemarkPreferenceOut."
+    )
+
+    async def call() -> tuple[RemarkPreferenceOut, Any]:
+        try:
+            result = await agent.run(parts)
+        except UnexpectedModelBehavior as exc:
+            detail = f"; last problem: {last_bad[-1]}" if last_bad else ""
+            raise RuntimeError("The remark judge returned invalid answers" + detail + ".") from exc
+        return result.output, result.usage
+
+    from studio.production.creative.scripting.retry import retry_call
+
+    output, raw_usage = await retry_call(call, label="scene_remark_judge")
+    usage = Usage(
+        step="scene_remark_judge",
+        model=model_name,
+        requests=int(getattr(raw_usage, "requests", 0) or 0),
+        input_tokens=int(getattr(raw_usage, "input_tokens", 0) or 0),
+        output_tokens=int(getattr(raw_usage, "output_tokens", 0) or 0),
+    )
+    payload = {"judgement": output.model_dump(), "usage": usage.model_dump()}
+    save_checkpoint(workdir, name, payload)
+    return payload
+
+
+async def _remark_preference(
+    revision_id_str: str,
+    judge_key: str,
+    records: list[dict[str, Any]],
+    chosen: dict[str, Any],
+    remarks: list[dict[str, Any]],
+    old_frames: list[dict[str, Any]] | None,
+    usages: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Prefer the candidate that shows what the owner asked for; ties keep the judge's pick."""
+    workdir = workdir_for(revision_id_str)
+    payload = await _scene_remark_judge(
+        workdir,
+        f"scene_remark_judge_{judge_key}",
+        _judge_sheets(records),
+        remarks,
+        old_frames,
+    )
+    usages.append(payload["usage"])
+    judgement = RemarkPreferenceOut.model_validate(payload["judgement"])
+    by_sheet = {item.sheet_id: item for item in judgement.sheets}
+    scores: dict[str, int] = {}
+    for record in records:
+        sheet = by_sheet.get(str(record["id"]))
+        scores[str(record["id"])] = (
+            sum(1 for check in sheet.checks if check.visible) if sheet is not None else 0
+        )
+    best_id = str(chosen["id"])
+    best_score = scores.get(best_id, 0)
+    for record in records:
+        candidate_id = str(record["id"])
+        if scores.get(candidate_id, 0) > best_score:
+            best_score = scores[candidate_id]
+            best_id = candidate_id
+    return {
+        "chosen_id": best_id,
+        "scores": scores,
+        "checks": [item.model_dump() for item in judgement.sheets],
+    }
+
+
 def _findings_from_judgement(judgement: SceneJudge, record: dict[str, Any]) -> list[dict[str, Any]]:
     at_by_line = {str(item["line_id"]): int(item["at_ms"]) for item in record["sentences"]}
     return [
@@ -1148,8 +1374,17 @@ async def _build_scene_method(
     timing_json: str,
     script_out_json: str,
     usages: list[dict[str, Any]],
+    owner_block: str = "",
+    remark_frames: list[dict[str, Any]] | None = None,
+    remarks: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Four independent plan/critic/rewrite/code/preview lines; judge; one correction."""
+    """Four independent plan/critic/rewrite/code/preview lines; judge; one correction.
+
+    ``owner_block``, ``remark_frames`` and ``remarks`` are empty/None for a first
+    production; a revision passes the owner's picture remarks as the block on top of
+    the plan and code prompts, the old video's frames at the named sentences, and the
+    remarks the judge answers per sheet (ADR 0020).
+    """
     workdir = workdir_for(revision_id_str)
     sheet_dir = workdir / "sheets"
     sheet_dir.mkdir(parents=True, exist_ok=True)
@@ -1186,7 +1421,7 @@ async def _build_scene_method(
             line_key = f"line{index}"
             try:
                 plan_payload = await _scene_plan(
-                    workdir, line_key, start_json, timing_json, script_out_json
+                    workdir, line_key, start_json, timing_json, script_out_json, owner_block
                 )
                 usages.append(plan_payload["usage"])
                 critic_payload = await _scene_critic(workdir, line_key, plan_payload["plan"])
@@ -1199,6 +1434,7 @@ async def _build_scene_method(
                     script_out_json,
                     plan_payload["plan"],
                     critic_payload["critic"],
+                    owner_block,
                 )
                 usages.append(rewrite_payload["usage"])
                 code_payload = await _scene_code(
@@ -1208,6 +1444,8 @@ async def _build_scene_method(
                     timing_json,
                     script_out_json,
                     rewrite_payload["plan"],
+                    owner_block,
+                    remark_frames,
                 )
                 usages.append(code_payload["usage"])
                 compiled = await _compile_candidate_preview(
@@ -1287,7 +1525,27 @@ async def _build_scene_method(
     judgement = await _run_sheet_judge(revision_id_str, "initial", records, usages)
     chosen = next(item for item in records if item["id"] == judgement.best)
     chosen = pick_preferred_scene(chosen, records)
+    remark_preference: dict[str, Any] | None = None
+    if remarks:
+        try:
+            remark_preference = await _remark_preference(
+                revision_id_str, "initial", records, chosen, remarks, remark_frames, usages
+            )
+        except Exception as exc:  # noqa: BLE001 - a judge finding warns, never rejects (ADR 0007)
+            remark_preference = {
+                "chosen_id": str(chosen["id"]),
+                "scores": {},
+                "checks": [],
+                "warning": f"the remark judge did not answer ({str(exc)[:160]}); the sheet "
+                "judge's pick stands",
+            }
+        preferred = next(
+            (item for item in records if item["id"] == remark_preference["chosen_id"]), None
+        )
+        if preferred is not None:
+            chosen = preferred
     best = _make_best(chosen, judgement, [chosen["sheet_path"]])
+    best["remark_checks"] = remark_preference
     best["line"] = chosen.get("line", "")
     rounds: list[dict[str, Any]] = []
     misses = [item.model_dump() for item in judgement.misses]

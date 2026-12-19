@@ -270,6 +270,7 @@ def _run_revise_crash(database_url: str, tmp_path: Path, dbos_schema: str, step:
         "revise.script",
         "revise.narrate",
         "revise.time",
+        "revise.remark_plan",
         "revise.scene",
         "revise.preview",
         "revise.final_render",
