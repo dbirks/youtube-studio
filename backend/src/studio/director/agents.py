@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Sequence
 from typing import Any
@@ -45,6 +46,7 @@ from studio.director.schemas import (
     TriagePlan,
     TriageQuestion,
 )
+from studio.voice.glossary import Glossary
 
 logger = logging.getLogger("studio.director.agents")
 
@@ -246,12 +248,74 @@ async def run_agent_timed(
     return res, extract_usage(res, model_name, step_name, elapsed_s=elapsed_s, run_usage=run_usage)
 
 
+def apply_heard_as_replacements(text: str, glossary: Glossary | None) -> str:
+    """Deterministically replace exact ``heard_as`` spellings with the written term.
+
+    Runs before the cleanup model sees the transcript: an exact, whole-phrase,
+    case-insensitive match of a reviewed mishearing (``'in graham'``) is that
+    term (``'Engram'``), so the model cannot 'correct' it into a different
+    known name. A heard_as phrase that is itself another term's written form
+    (``'n-gram'`` is a real term, not a mishearing of Engram) is never
+    replaced. Longer phrases are applied first so a longer hearing wins over
+    one of its own prefixes.
+    """
+    if glossary is None or not text:
+        return text
+    written_forms = {entry.written.strip().casefold() for entry in glossary.entries}
+    pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for entry in glossary.entries:
+        own = entry.written.strip().casefold()
+        for heard in entry.heard_as:
+            phrase = " ".join(heard.split())
+            if not phrase or phrase.casefold() in seen:
+                continue
+            # A heard_as that is another term's written form stays untouched;
+            # the entry's own writing may appear lowercase (ASR writes 'engram').
+            if phrase.casefold() in written_forms and phrase.casefold() != own:
+                continue
+            seen.add(phrase.casefold())
+            pairs.append((phrase, entry.written))
+    pairs.sort(key=lambda pair: (-len(pair[0]), pair[0]))
+    for phrase, written in pairs:
+        pattern = re.compile(
+            r"(?<![\w'\u2019-])" + re.escape(phrase) + r"(?![\w'\u2019-])", re.IGNORECASE
+        )
+        text = pattern.sub(written, text)
+    return text
+
+
+def _clean_user_prompt(raw_text: str, glossary: Glossary | None, project_context: str) -> str:
+    """User prompt for cleanup: vocabulary context first, transcript last."""
+    parts: list[str] = []
+    if glossary is not None and len(glossary):
+        lines = []
+        for entry in glossary.entries:
+            heard = ", ".join(entry.heard_as)
+            suffix = f" (also heard as: {heard})" if heard else ""
+            lines.append(f"- {entry.written}{suffix}")
+        parts.append("Project vocabulary, the terms in force:\n" + "\n".join(lines))
+    context = project_context.strip()
+    if context:
+        parts.append("Context about what the note is about:\n" + context)
+    parts.append(f"Raw voice transcript:\n{raw_text}")
+    return "\n\n".join(parts)
+
+
 async def run_clean_transcript(
     raw_text: str,
     models_cfg: RuntimeModels,
     *,
+    glossary: Glossary | None = None,
+    project_context: str = "",
     failure_ctx: dict[str, Any] | None = None,
 ) -> tuple[CleanTranscriptOut, dict[str, Any]]:
+    """Clean the transcript, keeping the project's words.
+
+    *glossary* terms and *project_context* ride along so the model knows which
+    words this project uses; exact ``heard_as`` mishearings are replaced
+    deterministically before the model call (see :func:`apply_heard_as_replacements`).
+    """
     model_name = models_cfg.task_model
     model = build_chat_model(model_name, models_cfg, role_hint="clean_transcript")
     agent = Agent(
@@ -262,9 +326,10 @@ async def run_clean_transcript(
         model_settings=build_model_settings(effort="low", max_tokens=10240, timeout_s=180.0),
         retries=2,
     )
+    raw_text = apply_heard_as_replacements(raw_text, glossary)
     res, usage = await run_agent_timed(
         agent,
-        f"Raw voice transcript:\n{raw_text}",
+        _clean_user_prompt(raw_text, glossary, project_context),
         step_name="clean_transcript",
         model_name=model_name,
         repair_message="Could not clean the transcript after two attempts.",

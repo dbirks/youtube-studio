@@ -56,6 +56,11 @@ from studio.director.policy import (
 from studio.director.schemas import TriagePlan
 from studio.voice.asr import TranscriptResult, transcribe
 from studio.voice.client import InferenceClient
+from studio.voice.glossary import (
+    Glossary,
+    glossary_with_overrides,
+    load_default_glossary,
+)
 
 _ASR_OVERRIDE: Callable[[Path, str], Awaitable[TranscriptResult]] | None = None
 
@@ -272,6 +277,112 @@ async def step_transcribe_audio(capture_id_str: str, message_id_str: str) -> str
     )
 
 
+#: Cap on the reviewed video's script text in the cleanup context.
+_CLEAN_SCRIPT_CONTEXT_CHARS = 8000
+
+
+def _load_clean_vocabulary(database_url: str, capture_id: uuid.UUID) -> tuple[Glossary, str]:
+    """Vocabulary context for transcript cleanup (loaded inside the step).
+
+    The glossary in force: the shipped default plus the owner-accepted
+    pronunciation glossary from the latest guidance version. The context text:
+    for a review capture, the script of the video being reviewed (the capture's
+    ``playhead`` events carry ``revision_id``; the revision row has
+    ``script_text``); else the studio's project titles and the most recent
+    project's claim texts. Returns ``(glossary, context)``; the context is
+    empty when there is nothing to add.
+    """
+    glossary = load_default_glossary()
+    eng = get_sync_engine(database_url)
+    with eng.connect() as conn:
+        overrides = conn.execute(
+            text(
+                "SELECT pronunciation_glossary FROM guidance_version ORDER BY version DESC LIMIT 1"
+            )
+        ).scalar()
+        events = [
+            dict(row)
+            for row in conn.execute(
+                text(
+                    "SELECT type, payload FROM capture_event "
+                    "WHERE capture_id = :cid ORDER BY at_ms ASC, client_seq ASC"
+                ),
+                {"cid": capture_id},
+            )
+            .mappings()
+            .all()
+        ]
+    if overrides:
+        glossary = glossary_with_overrides(glossary, dict(overrides))
+
+    revision_id: uuid.UUID | None = None
+    for ev in events:
+        raw_rev = (ev.get("payload") or {}).get("revision_id")
+        if raw_rev:
+            try:
+                revision_id = uuid.UUID(str(raw_rev))
+            except ValueError:
+                pass
+
+    context = ""
+    if revision_id is not None:
+        with eng.connect() as conn:
+            rev = (
+                conn.execute(
+                    text("SELECT title, script_text FROM revision WHERE id = :rid"),
+                    {"rid": revision_id},
+                )
+                .mappings()
+                .first()
+            )
+        if rev is not None:
+            script = " ".join((rev["script_text"] or "").split())
+            if len(script) > _CLEAN_SCRIPT_CONTEXT_CHARS:
+                script = script[:_CLEAN_SCRIPT_CONTEXT_CHARS].rstrip()
+            title = (rev["title"] or "").strip()
+            if title:
+                head = f'Script of the video being reviewed ("{title}"):'
+            else:
+                head = "Script of the video being reviewed:"
+            context = f"{head}\n{script}" if script else ""
+
+    if not context:
+        with eng.connect() as conn:
+            projects = [
+                dict(row)
+                for row in conn.execute(
+                    text(
+                        "SELECT id, title FROM project WHERE state <> 'archived' "
+                        "ORDER BY updated_at DESC LIMIT 5"
+                    )
+                )
+                .mappings()
+                .all()
+            ]
+            claims = []
+            if projects:
+                claims = [
+                    dict(row)
+                    for row in conn.execute(
+                        text(
+                            "SELECT text FROM claim WHERE project_id = :pid "
+                            "ORDER BY created_at DESC, id DESC LIMIT 12"
+                        ),
+                        {"pid": projects[0]["id"]},
+                    )
+                    .mappings()
+                    .all()
+                ]
+        if projects:
+            lines = [f"- {p['title']}" for p in projects]
+            context = "Projects in the studio (most recent first):\n" + "\n".join(lines)
+            if claims:
+                top = projects[0]["title"]
+                context += f'\nRecent claims about "{top}":\n'
+                context += "\n".join(f"- {c['text']}" for c in claims)
+    return glossary, context
+
+
 @DBOS.step(name="director.transcribe.clean", preemptible=True)
 async def step_clean_and_interpret(capture_id_str: str, message_id_str: str, raw_text: str) -> str:
     cfg = get_runtime_settings()
@@ -282,7 +393,12 @@ async def step_clean_and_interpret(capture_id_str: str, message_id_str: str, raw
     hooks.maybe_pause("transcribe.before_clean")
 
     if raw_text.strip():
-        cleaned_out, usage = await run_clean_transcript(raw_text, models_cfg)
+        glossary, project_context = await asyncio.to_thread(
+            _load_clean_vocabulary, cfg.database_url, cid
+        )
+        cleaned_out, usage = await run_clean_transcript(
+            raw_text, models_cfg, glossary=glossary, project_context=project_context
+        )
         cleaned_text = cleaned_out.cleaned_text.strip() or raw_text
         interpretation = cleaned_out.interpretation.strip()
     else:

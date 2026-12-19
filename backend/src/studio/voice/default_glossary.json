@@ -3,7 +3,7 @@
  "updated": "2026-12-16",
  "note": "Default written -> spoken pronunciation overrides. Spellings chosen by the live glossary lab (3 sentences x 4 Kokoro voices, each candidate scored by qwen3-asr-1-7b and nemotron-3-5-asr-0-6b; full table in docs/research/2026-12-16-spike-d-voice.md, section 'Word check and caption timing'). heard_as lists reviewed spellings the recognisers write for this term: a difference matching one is a warning, never a silent pass (and never a failure unless fatal).",
  "entries": [
-  {"written": "Engram", "spoken": "En-gram", "note": "Avoids the ASR's 'Ingram' preference. heard_as 'n-gram' is a warning because the two terms mean different things in our videos.", "heard_as": ["n-gram", "Ingram"]},
+  {"written": "Engram", "spoken": "En-gram", "note": "Avoids the ASR's 'Ingram' preference. Real case: qwen3-asr wrote 'in Graham' for 'Engram' and cleanup rewrote it to 'Qwen'. heard_as 'n-gram' is a warning because n-gram is a different term, never a silent replacement target.", "heard_as": ["n-gram", "Ingram", "in graham", "n graham", "engram"]},
   {"written": "PLE", "spoken": "P L E"},
   {"written": "KV", "spoken": "K V", "note": "Spelled out; both recognisers normalise back to 'kv', so no heard_as needed."},
   {"written": "FP8", "spoken": "F P eight", "note": "qwen3-asr perfect; nemotron-0.6b mishears ('FPH') - word check uses qwen3-asr."},
