@@ -49,7 +49,13 @@ OWNER_REMARK_MARK = "What the owner asked for in this revision"
 
 #: Scenarios whose remarks are classified as words-only: they keep today's
 #: single-call remark edit of the plan and code (ADR 0020).
-WORDS_ONLY_SCENARIOS = {"revise_words_untouched", "revise_scene_error_once", "revise_words_only"}
+WORDS_ONLY_SCENARIOS = {
+    "revise_words_untouched",
+    "revise_scene_error_once",
+    "revise_words_only",
+    "revise_reword",
+    "revise_reword_still_fails",
+}
 
 
 def scripted_remark_class(prompt: str, scenario: str) -> list[dict[str, Any]]:
@@ -146,6 +152,11 @@ class CreativeFakeInference(FakeInference):
 MISHEARING_RULES: dict[str, tuple[str, str]] = {
     "narration_reword": ("exactly 264 bytes", "exactly 64 bytes"),
     "narration_reword_still_fails": ("exactly 264 bytes", "exactly 64 bytes"),
+    # The revise reword scenarios: the words remark rephrases the byte-size
+    # sentence, the re-narrated sentence still says "exactly 264 bytes", and
+    # the scripted mishearing fails it after every retake until it is reworded.
+    "revise_reword": ("exactly 264 bytes", "exactly 64 bytes"),
+    "revise_reword_still_fails": ("exactly 264 bytes", "exactly 64 bytes"),
 }
 
 
@@ -790,10 +801,10 @@ def make_model_factory(scenario: str = "happy"):
                     return ModelResponse(parts=[ToolCallPart(tool_name, {"replacements": []})])
                 if step == "narration_reword":
                     # One replacement per unclear sentence the prompt lists;
-                    # the still-failing scenario rewords to a sentence that
+                    # the still-failing scenarios reword to a sentence that
                     # still triggers the scripted mishearing.
                     olds = reword_sentences_from_prompt(prompt)
-                    if scenario == "narration_reword_still_fails":
+                    if scenario in ("narration_reword_still_fails", "revise_reword_still_fails"):
                         new = (
                             "Every retrieved row is exactly 264 bytes of stored "
                             "values; each row scales."
@@ -827,6 +838,32 @@ def make_model_factory(scenario: str = "happy"):
                 if step == "revise_words":
                     if scenario == "revise_words_untouched":
                         return ModelResponse(parts=[ToolCallPart(tool_name, {"replacements": []})])
+                    if scenario in ("revise_reword", "revise_reword_still_fails"):
+                        # The words remark rephrases the byte-size sentence;
+                        # the new wording still says "exactly 264 bytes", so
+                        # the scripted mishearing fails the re-narrated
+                        # sentence after every retake until it is reworded.
+                        return ModelResponse(
+                            parts=[
+                                ToolCallPart(
+                                    tool_name,
+                                    {
+                                        "replacements": [
+                                            {
+                                                "old_sentence": (
+                                                    "Every retrieved row is exactly 264 bytes"
+                                                    " of stored values and scales."
+                                                ),
+                                                "new_sentence": (
+                                                    "Each retrieved row holds exactly 264 bytes"
+                                                    " of stored values and scales."
+                                                ),
+                                            }
+                                        ]
+                                    },
+                                )
+                            ]
+                        )
                     return ModelResponse(
                         parts=[
                             ToolCallPart(

@@ -53,6 +53,7 @@ from studio.production.creative.db import (
     set_revision_guidance_version,
     transition_revision,
 )
+from studio.production.creative.reword import reword_once
 from studio.production.creative.scene import extract_frame_at, scene_context_prompt
 from studio.production.creative.scene_agents import (
     run_revision_scene,
@@ -74,6 +75,11 @@ from studio.production.creative.state import (
     voice_from_script,
 )
 from studio.production.creative.vision_agents import run_revision_compare
+from studio.production.creative.workflows_produce import (
+    _reworded_warning_checks,
+    _unclear_sentences,
+)
+from studio.production.media.narration import renarrate_reworded
 from studio.production.media.script import CheckRow
 from studio.production.media.timing import caption_timing_warning
 from studio.production.media.timing import time as time_stage
@@ -267,10 +273,14 @@ async def step_revise_narrate(revision_id_str: str, start_json: str, script_out_
     hooks.maybe_pause("revise.narrate")
     start = json.loads(start_json)
     input_data = start["input"]
-    screen = ScreenScript.model_validate(json.loads(script_out_json)["screen"])
+    script_out = json.loads(script_out_json)
+    screen = ScreenScript.model_validate(script_out["screen"])
     voice = voice_from_script({"voice": input_data.get("revision", {}).get("voice", {})})
     script = script_from_screen(screen.model_dump(mode="json"), voice)
-    client = make_client(models_config())
+    models_cfg = models_config()
+    client = make_client(models_cfg)
+    reworded: list[dict[str, str]] = []
+    reword: dict[str, Any] | None = None
     try:
         result = await selective_narrate(
             script,
@@ -280,6 +290,31 @@ async def step_revise_narrate(revision_id_str: str, start_json: str, script_out_
             old_manifest=start.get("base_manifest"),
             media_dir=media_dir(),
         )
+        if result.status == "fail":
+            # As in first production: a sentence the voice cannot say clearly
+            # is reworded once (not the end of the revision). The rewording
+            # call is checkpointed, so a restarted step never rewords twice;
+            # only the reworded sentences are re-recorded and every other
+            # segment keeps the take this revision just recorded.
+            reword = await reword_once(
+                workdir,
+                screen=screen,
+                sentences=_unclear_sentences(result),
+                models_cfg=models_cfg,
+                model_name=script_model_name(models_cfg),
+            )
+            hooks.record_marker("revise.reword", {"revision_id": revision_id_str})
+            hooks.maybe_pause("revise.reword")
+            if reword.get("screen") is not None:
+                reworded = list(reword.get("changes") or [])
+                reworded_screen = ScreenScript.model_validate(reword["screen"])
+                result = await renarrate_reworded(
+                    script_from_screen(reworded_screen.model_dump(mode="json"), voice),
+                    result,
+                    client,
+                    glossary=run_glossary(start),
+                    out_dir=workdir / "narration",
+                )
     finally:
         await close_client(client)
     if result.status == "fail":
@@ -289,10 +324,22 @@ async def step_revise_narrate(revision_id_str: str, start_json: str, script_out_
             if segment.check.status == "fail"
             for failure in segment.check.failures
         ]
-        raise RuntimeError(
-            "Revised narration did not match edited script: " + "; ".join(failures[:6])
-        )
+        reason = "Revised narration did not match edited script: " + "; ".join(failures[:6])
+        if reworded:
+            reason += " after one rewording"
+        raise RuntimeError(reason[:900])
     payload = serialize_narration(result)
+    payload["reworded"] = reworded
+    if reworded and reword is not None:
+        # A reworded sentence makes the reworded script the revision's script:
+        # timing, remark plan, scene, captions and checks read it from here on.
+        payload["script_out"] = {
+            **script_out,
+            "screen": reword["screen"],
+            "usages": [*list(script_out.get("usages") or []), *(reword.get("usages") or [])],
+            "reworded": reworded,
+            "reword_warnings": list(reword.get("warnings") or []),
+        }
     save_checkpoint(workdir, "revise_narration", payload)
     return _json(payload)
 
@@ -1123,6 +1170,11 @@ async def _drive_revise(
     revision_id_str = str(start["input"]["revision_id"])
     script_out_json = await step_revise_script(revision_id_str, start_json)
     narration_json = await step_revise_narrate(revision_id_str, start_json, script_out_json)
+    narration_data = json.loads(narration_json)
+    # A reworded sentence makes the reworded script the revision's script:
+    # timing, remark plan, scene, captions and checks read it from here on.
+    if narration_data.get("script_out"):
+        script_out_json = _json(narration_data["script_out"])
     timing_json = await step_revise_time(
         revision_id_str, start_json, script_out_json, narration_json
     )
@@ -1245,6 +1297,7 @@ async def _drive_revise(
         compare["comparison_check"],
         sanity["check"],
         caption_timing_warning(list(timing.get("caption_violations") or [])),
+        *_reworded_warning_checks(list(narration_data.get("reworded") or [])),
     ]
     checks_json = await step_checks(
         revision_id_str,

@@ -209,6 +209,8 @@ def test_revise_from_remark_keeps_old_unchanged_and_unmodified_audio(
     # A picture remark rebuilds the scene with the whole scene method (ADR 0020).
     assert manifest["scene_plan"].startswith("## PLAN REWRITTEN")
     roles = result["roles"]
+    # A narration that passes never calls the rewording.
+    assert not [entry for entry in roles if entry["role"] == "scripting_narration_reword"]
     role_counts = Counter(entry["role"] for entry in roles)
     assert role_counts["creative_scene_plan"] == 4
     assert role_counts["creative_scene_candidate"] == 4
