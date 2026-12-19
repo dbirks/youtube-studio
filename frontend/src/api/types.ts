@@ -95,6 +95,10 @@ export interface RevisionSummary {
   change_summary: string;
   cause_quote: string | null;
   approved_at: string | null;
+  /** True when a queued revision has made no progress for over ten minutes
+   * (its workflow was lost): Retry is offered, as for a failed one. Optional
+   * in fixtures written before the field existed. */
+  stuck_queued?: boolean;
   /** Poster of the finished render, or null until it exists. Thumbnails use
    * this instead of loading the whole revision (contract: RevisionSummary). */
   poster_url: string | null;
@@ -147,6 +151,21 @@ export interface Remark {
   capture_id: string;
 }
 
+/** What one remark named (ADR 0020): the remark_targets artifact entry. */
+export interface RemarkTarget {
+  id: string;
+  at_ms: number;
+  quote: string;
+  short: string;
+  panel: string | null;
+  kind: string;
+  /** The spoken sentence ids the remark's quote refers to. */
+  line_ids: string[];
+  /** "quote" (the quote names sentences), "time" (the pin decides),
+   * "whole" (the whole video) or "" (a words remark). */
+  target: string;
+}
+
 export interface RevisionCheck {
   code: string;
   label: string;
@@ -168,6 +187,10 @@ export interface Revision extends RevisionSummary {
   cues: Cue[];
   claims: Claim[];
   remarks: Remark[];
+  /** What each remark named (the revision's remark_targets artifact): the
+   * sentence ids a remark refers to, or the whole video. Optional in fixtures
+   * written before the field existed. */
+  remark_targets?: RemarkTarget[];
   voice: { model: string; voice: string };
   checks: RevisionCheck[];
   render_sha256: string | null;

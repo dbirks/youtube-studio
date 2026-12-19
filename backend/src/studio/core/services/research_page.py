@@ -129,8 +129,8 @@ def _triage_questions_and_assumptions(
             continue  # answered
         question = item.get("question") if isinstance(item.get("question"), dict) else None
         prompt = question.get("prompt") if question is not None else None
-        if isinstance(prompt, str) and prompt.strip():
-            choices = question.get("choices") if isinstance(question, dict) else None
+        if question is not None and isinstance(prompt, str) and prompt.strip():
+            choices = question.get("choices")
             points.append(
                 {
                     "prompt": prompt.strip(),
@@ -498,7 +498,8 @@ async def get_research_page(session: AsyncSession, project_id: uuid.UUID) -> dic
                 "locator": claim.locator,
                 "source": (
                     {"id": str(source.id), "title": source.title, "url": source.url}
-                    if (source := source_by_id.get(claim.source_id)) is not None
+                    if claim.source_id is not None
+                    and (source := source_by_id.get(claim.source_id)) is not None
                     else None
                 ),
                 "calculation": _claim_calculation(claim, calculations),

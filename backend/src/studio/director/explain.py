@@ -347,26 +347,26 @@ async def _run_text(
     raise RuntimeError("unreachable")  # pragma: no cover
 
 
-async def _run_struct(
+async def _run_struct[T: BaseModel](
     *,
     agent_name: str,
     role_hint: str,
     system_prompt: str,
     user_prompt: str,
-    schema: type[BaseModel],
-    validate: Callable[[Any], None] | None = None,
+    schema: type[T],
+    validate: Callable[[T], None] | None = None,
     effort: str = "low",
     temperature: float = 0.2,
     max_tokens: int = 8192,
     timeout_s: float = 240.0,
     retries: int = 2,
     failure_ctx: dict[str, Any] | None = None,
-) -> tuple[BaseModel, dict[str, Any]]:
+) -> tuple[T, dict[str, Any]]:
     """One typed call; ``validate`` raises ModelRetry to make the model fix itself."""
     models_cfg = _models_cfg()
     model_name = models_cfg.task_model
     model = build_chat_model(model_name, models_cfg, role_hint=role_hint)
-    agent: Agent[Any, BaseModel] = Agent(
+    agent: Agent[Any, T] = Agent(
         model,
         name=agent_name,
         deps_type=Any,
@@ -379,7 +379,7 @@ async def _run_struct(
     )
 
     @agent.output_validator
-    def _check(ctx: RunContext[Any], out: BaseModel) -> BaseModel:
+    def _check(ctx: RunContext[Any], out: T) -> T:
         if validate is not None:
             validate(out)
         return out

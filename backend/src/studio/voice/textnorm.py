@@ -424,7 +424,7 @@ def _stage_number_words(pieces: list[_Piece]) -> list[_Piece]:
             for position, piece in enumerate(rest)
         ]
         numeral, consumed = parse_number_words([piece[0] for piece in rest], breaks)
-        if consumed > 0:
+        if consumed > 0 and numeral is not None:
             chunk = pieces[cursor : cursor + consumed]
             surfaces = tuple(dict.fromkeys(surface for piece in chunk for surface in piece[1]))
             sources = tuple(sorted({source for piece in chunk for source in piece[2]}))

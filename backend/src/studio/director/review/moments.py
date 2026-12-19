@@ -238,7 +238,7 @@ def build_moments(
     segments: list[dict[str, Any]],
     duration_ms: int,
     timeline: ContextTimeline,
-    revision_info: dict[uuid.UUID, dict[str, Any]],
+    revision_info: dict[str, dict[str, Any]],
     candidate_titles: dict[uuid.UUID, str],
     timing_source_override: str = "",
 ) -> list[SentenceMoment]:

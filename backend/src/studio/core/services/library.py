@@ -100,7 +100,7 @@ async def _playlist_names(session: AsyncSession) -> list[str]:
             .order_by(Project.playlist)
         )
     ).all()
-    return [row[0] for row in rows if row[0]]
+    return [playlist for (playlist,) in rows if playlist]
 
 
 async def _project_cards(session: AsyncSession, projects: list[Project]) -> list[dict]:

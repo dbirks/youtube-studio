@@ -9,6 +9,11 @@ export { IconButton, type IconButtonProps } from './IconButton';
 export { MicButton, type MicButtonProps, type MicSize } from './MicButton';
 export { Poster, type PosterProps } from './Poster';
 export { ProgressBar, type ProgressBarProps } from './ProgressBar';
+export {
+  plainFailureSummary,
+  RevisionFailure,
+  type RevisionFailureProps,
+} from './RevisionFailure';
 export { SectionLabel, type SectionLabelProps } from './SectionLabel';
 export { Sheet, type SheetProps } from './Sheet';
 export { Tag, type TagKind, type TagProps } from './Tag';

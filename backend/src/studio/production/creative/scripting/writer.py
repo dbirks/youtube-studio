@@ -69,6 +69,7 @@ from .schemas import (
     FinishedDraft,
     FixedLine,
     QualityReport,
+    SceneGroup,
     SentenceReplacements,
     SplitAnswer,
     SplitOutcome,
@@ -230,7 +231,7 @@ def _sound_fault_sentences(text: str) -> list[CheckFault]:
     return faults
 
 
-def _clamp_scene_groups(groups: list[ScriptSceneSpec]) -> list[ScriptSceneSpec]:
+def _clamp_scene_groups(groups: list[SceneGroup]) -> list[SceneGroup]:
     """ScreenScript allows at most 6 scenes: merge the overflow into scene 6.
 
     A 250-word draft cuts into more lines than the old method's 8 to 10, and

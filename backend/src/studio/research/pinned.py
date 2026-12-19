@@ -55,7 +55,9 @@ class _PinningBackend(httpcore.AsyncNetworkBackend):
 
     def __init__(self, pinned_ip: str) -> None:
         self._pinned_ip = pinned_ip
-        self._inner = httpcore.AnyIOBackend()
+        self._inner: httpcore.AsyncNetworkBackend = typing.cast(
+            httpcore.AsyncNetworkBackend, httpcore.AnyIOBackend()
+        )
 
     async def connect_tcp(
         self,

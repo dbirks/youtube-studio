@@ -779,7 +779,7 @@ def compose_sheet(frames: list[dict[str, Any]], out_path: str | Path) -> Path:
     return target
 
 
-def measure_width_fill(frames: list[dict[str, Any]]) -> dict[str, float]:
+def measure_width_fill(frames: list[dict[str, Any]]) -> dict[str, Any]:
     """Fraction of the usable width covered by visible objects (dense columns only)."""
     import numpy as np
 

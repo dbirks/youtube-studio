@@ -106,7 +106,7 @@ async def get_activity(session: AsyncSession) -> list[dict]:
                 state=task.state,
                 started_at=task.started_at,
                 project_id=task.project_id,
-                project_title=titles.get(task.project_id),
+                project_title=titles.get(task.project_id) if task.project_id is not None else None,
                 task_id=task.id,
                 progress=task.progress,
                 detail=task.detail,

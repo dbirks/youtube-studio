@@ -10,7 +10,7 @@
  */
 
 import { useMemo } from 'react';
-import type { Revision } from '../../api/types';
+import type { RemarkTarget, Revision } from '../../api/types';
 
 export interface TimelineProps {
   revision: Revision;
@@ -21,6 +21,46 @@ export interface TimelineProps {
   openRemarkId: string | null;
   onSeek: (ms: number) => void;
   onOpenRemark: (id: string | null) => void;
+}
+
+/** One remark as the timeline shows it: where it pins and what it is about. */
+interface RemarkPlacement {
+  id: string;
+  atMs: number;
+  /** "about: <sentence start…>" or "whole video"; null when the remark pins
+   * to a real time and nothing re-anchors it. */
+  about: string | null;
+  text: string;
+  short: string;
+  panel: string | null;
+}
+
+/** The start of a sentence, truncated for the "about:" line. */
+function sentenceStart(text: string): string {
+  const trimmed = text.trim();
+  const end = trimmed.search(/[.!?](\s|$)/);
+  const sentence = end >= 0 ? trimmed.slice(0, end + 1) : trimmed;
+  return sentence.length > 64 ? `${sentence.slice(0, 61).trimEnd()}…` : sentence;
+}
+
+/** Where a remark pins: the sentence its target names, its own time, or the
+ * whole video (a remark recorded before pressing play is not about 0:00). */
+function placementFor(
+  atMs: number,
+  target: RemarkTarget | undefined,
+  scriptByLine: Map<string, { start_ms: number; written: string }>,
+): { atMs: number; about: string | null } {
+  if (target !== undefined && target.line_ids.length > 0) {
+    const firstLineId = target.line_ids[0];
+    if (firstLineId !== undefined) {
+      const line = scriptByLine.get(firstLineId);
+      if (line !== undefined) {
+        return { atMs: line.start_ms, about: `about: ${sentenceStart(line.written)}` };
+      }
+    }
+  }
+  if (atMs > 0) return { atMs, about: null };
+  return { atMs: 0, about: 'whole video' };
 }
 
 export function Timeline({
@@ -38,10 +78,46 @@ export function Timeline({
   const widthPct = (startMs: number, endMs: number): number =>
     Math.max(0, toPct(endMs) - toPct(startMs));
 
-  const openRemark = useMemo(
-    () => revision.remarks.find((remark) => remark.id === openRemarkId) ?? null,
-    [revision.remarks, openRemarkId],
-  );
+  /* The remark pins, truthfully placed: a remark row pinned where it was
+     recorded, re-anchored when the revision's remark_targets artifact names a
+     sentence for it; plus the remarks of the revision this one was made from
+     (the revise flow keeps a remark on the old revision, so a new revision
+     shows it through its remark_targets artifact). */
+  const placements = useMemo<RemarkPlacement[]>(() => {
+    const scriptByLine = new Map(
+      revision.script.map((line) => [line.id, { start_ms: line.start_ms, written: line.written }]),
+    );
+    const targetsById = new Map(
+      (revision.remark_targets ?? []).map((target) => [target.id, target]),
+    );
+    const items: RemarkPlacement[] = revision.remarks.map((remark) => {
+      const position = placementFor(remark.at_ms, targetsById.get(remark.id), scriptByLine);
+      return {
+        id: remark.id,
+        atMs: position.atMs,
+        about: position.about,
+        text: remark.text,
+        short: remark.short,
+        panel: remark.panel,
+      };
+    });
+    const rowIds = new Set(revision.remarks.map((remark) => remark.id));
+    for (const target of revision.remark_targets ?? []) {
+      if (rowIds.has(target.id)) continue;
+      const position = placementFor(target.at_ms, target, scriptByLine);
+      items.push({
+        id: target.id,
+        atMs: position.atMs,
+        about: position.about,
+        text: target.quote,
+        short: target.short,
+        panel: target.panel,
+      });
+    }
+    return items;
+  }, [revision]);
+
+  const openRemark = placements.find((remark) => remark.id === openRemarkId) ?? null;
 
   return (
     <div className="timeline" data-testid="timeline">
@@ -87,7 +163,7 @@ export function Timeline({
                 data-testid="tl-line"
                 data-line-id={line.id}
               >
-                {line.spoken}
+                {line.written || line.spoken}
               </span>
             );
           })}
@@ -95,18 +171,18 @@ export function Timeline({
 
         <span className="timeline__label">YOU</span>
         <div className="timeline__track timeline__track--you">
-          {revision.remarks.map((remark) => (
+          {placements.map((remark) => (
             <button
               key={remark.id}
               type="button"
               className="tl-pin"
-              style={{ left: `${toPct(remark.at_ms)}%` }}
+              style={{ left: `${toPct(remark.atMs)}%` }}
               data-testid="remark-pin"
               data-remark-id={remark.id}
-              data-at-ms={remark.at_ms}
-              title={remark.text}
+              data-at-ms={remark.atMs}
+              title={remark.about !== null ? `${remark.about} · ${remark.text}` : remark.text}
               onClick={() => {
-                onSeek(remark.at_ms);
+                onSeek(remark.atMs);
                 onOpenRemark(remark.id);
               }}
             >
@@ -130,6 +206,7 @@ export function Timeline({
           <span className="tl-pin__dot" aria-hidden="true" />
           <span className="timeline__remark-text">
             <strong>{openRemark.short}</strong> — {openRemark.text}
+            {openRemark.about !== null ? ` · ${openRemark.about}` : ''}
             {openRemark.panel !== null ? ` · pinned to the ${openRemark.panel} panel` : ''}
           </span>
           <button

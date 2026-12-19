@@ -85,6 +85,9 @@ class RevisionSummaryOut(BaseModel):
     change_summary: str
     cause_quote: str | None
     approved_at: str | None
+    # True when a queued revision has no workflow progress for over 10 min:
+    # Retry is offered, as for a failed one (serializers.revision_is_stuck_queued).
+    stuck_queued: bool
 
 
 class CandidateOut(BaseModel):
@@ -132,6 +135,21 @@ class RemarkOut(BaseModel):
     capture_id: str | None
 
 
+class RemarkTargetOut(BaseModel):
+    """What one remark named (ADR 0020): the remark_targets artifact entry."""
+
+    id: str
+    at_ms: int
+    quote: str
+    short: str
+    panel: str | None
+    kind: str
+    line_ids: list[str]
+    # "quote" (the quote names sentences), "time" (the pin decides),
+    # "whole" (the whole video) or "" (a words remark).
+    target: str
+
+
 class VoiceOut(BaseModel):
     model: str = ""
     voice: str = ""
@@ -156,6 +174,7 @@ class RevisionOut(RevisionSummaryOut):
     cues: list[CueOut]
     claims: list[ClaimOut]
     remarks: list[RemarkOut]
+    remark_targets: list[RemarkTargetOut]
     voice: VoiceOut
     checks: list[CheckOut]
     render_sha256: str | None

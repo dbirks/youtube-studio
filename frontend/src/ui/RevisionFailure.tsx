@@ -1,0 +1,73 @@
+/**
+ * One plain sentence about why a revision failed, with the full server text
+ * behind a collapsed "Show details" (status truth): raw check output and
+ * exception text are for debugging, never the first line David reads.
+ */
+
+/** Text of a failure that says the renderer itself was unreachable. */
+const RENDERER_UNREACHABLE =
+  /renderer could not be reached|did not finish within|connection (refused|reset)|network (error|is unreachable)|permission denied|operation not permitted|read-only file system/i;
+
+/** "<label> failed: <detail>" is the check ring's own wording; the detail
+ * after it is the plainer sentence ("the voice was unclear in 2 sentences"). */
+const FAILED_LABEL_PREFIX = /^[^:]{1,80} failed:\s*/;
+
+const MAX_SUMMARY_CHARS = 200;
+
+/** The first sentence of *text*, punctuation included. */
+export function firstSentence(text: string): string {
+  const trimmed = text.trim();
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const character = trimmed[index];
+    if (character !== '.' && character !== '!' && character !== '?') continue;
+    const next = trimmed[index + 1];
+    if (next === undefined || /\s/.test(next)) return trimmed.slice(0, index + 1);
+  }
+  return trimmed;
+}
+
+/**
+ * The one-line plain summary of a failed revision's server error: a known
+ * renderer problem names itself, otherwise the first sentence of the error
+ * (with the check ring's "<label> failed: " prefix removed, so "Words
+ * failed: the voice was unclear in 2 sentences." becomes the plain sentence).
+ */
+export function plainFailureSummary(error: string | null | undefined): string {
+  const text = (error ?? '').trim();
+  if (text === '') return 'The render failed. Partial results are kept.';
+  if (RENDERER_UNREACHABLE.test(text)) return 'The renderer could not be reached.';
+  const body = text.replace(FAILED_LABEL_PREFIX, '');
+  const sentence = body === '' ? text : firstSentence(body);
+  const trimmed =
+    sentence.length > MAX_SUMMARY_CHARS
+      ? `${sentence.slice(0, MAX_SUMMARY_CHARS - 1).trimEnd()}…`
+      : sentence;
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+
+export interface RevisionFailureProps {
+  /** The revision's raw server error (Revision.error). */
+  error: string | null | undefined;
+  className?: string;
+}
+
+/**
+ * Failed revision, told truthfully: the plain summary first, the full server
+ * text in a collapsed "Show details" when it adds anything.
+ */
+export function RevisionFailure({ error, className }: RevisionFailureProps) {
+  const text = (error ?? '').trim();
+  const summary = plainFailureSummary(text);
+  const showDetails = text !== '' && text !== summary;
+  return (
+    <span className={className} data-testid="revision-failure">
+      <span className="revision-failure__summary">{summary}</span>
+      {showDetails ? (
+        <details className="revision-failure__details">
+          <summary>Show details</summary>
+          <span className="revision-failure__full">{text}</span>
+        </details>
+      ) : null}
+    </span>
+  );
+}

@@ -299,3 +299,27 @@ button.chip:hover {
     var(--line) 7px
   );
 }
+
+/* RevisionFailure (ui/RevisionFailure.tsx): one plain sentence about a
+   failed revision; the full server text stays behind "Show details". */
+.revision-failure__details {
+  display: inline;
+  margin-inline-start: 0.6em;
+}
+.revision-failure__details > summary {
+  display: inline;
+  cursor: pointer;
+  opacity: 0.72;
+}
+.revision-failure__details > summary:hover,
+.revision-failure__details > summary:focus-visible {
+  opacity: 1;
+}
+.revision-failure__full {
+  display: block;
+  margin-top: 0.3em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.92em;
+  opacity: 0.85;
+}

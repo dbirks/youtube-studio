@@ -11,11 +11,13 @@ gate and the research-to-production handoff.
   unfinished videos of both kinds through DBOS recovery.
 - The scene and render stage is gated by a Postgres advisory lock
   (``STUDIO_RENDER_SLOTS``, default 1 video at a time): scripts and narration
-  run in parallel, renders do not; a waiting revision says so in its detail.
+  run in parallel, renders do not; a waiting revision says so in its detail,
+  and the video that holds the slot shows its stage again as soon as it does.
   The lock lives on a dedicated connection, so a killed worker releases it.
-- After 2 minutes (``STUDIO_RENDERER_WAITING_AFTER_S``, default 120) without a
-  renderer answering, the revision detail says "Waiting for the renderer"
-  instead of staying silent.
+- After 2 minutes (``STUDIO_RENDERER_WAITING_AFTER_S``, default 120) with a
+  submitted job that shows no renderer activity at all, the revision detail
+  says "Waiting for the renderer"; a job the renderer is working on (staging
+  or workspace directory present) is a normal render, however long it takes.
 - When research finishes (an ``explore``/``more`` run marked done with
   treatments), one transaction creates the first revision per picked treatment
   (up to 4) plus its ``start_produce`` outbox row, at most once per run.
@@ -339,8 +341,53 @@ def _try_lock_on_conn(conn: Any, key: int) -> bool:
     return bool(conn.execute("SELECT pg_try_advisory_lock(%s)", (key,)).fetchone()[0])
 
 
+#: The detail a revision gets while it waits for a render slot; the video that
+#: holds the slot must never keep this text (it is no longer waiting).
+_SLOT_WAITING_PREFIX = "Waiting for a render slot"
+
+
+def _revision_state_and_detail(revision_id: str | None) -> tuple[str, str] | None:
+    """(state, detail) of one revision, or None when it cannot be read."""
+    if not revision_id:
+        return None
+    try:
+        rid = uuid.UUID(revision_id)
+        eng = get_sync_engine(_database_url())
+        with eng.connect() as conn:
+            row = conn.execute(
+                text("SELECT state, detail FROM revision WHERE id = :rid"), {"rid": rid}
+            ).first()
+    except Exception:  # noqa: BLE001 - a status read never breaks the gate
+        return None
+    if row is None:
+        return None
+    return str(row[0]), str(row[1] or "")
+
+
+def _restore_stage_detail(revision_id: str | None, before: tuple[str, str] | None) -> None:
+    """Put the pre-wait stage detail back once the video holds the slot.
+
+    The waiting text may still sit on the revision (written by this same wait
+    loop): the video now holds the slot and renders, so it must say what it is
+    doing again, not that it waits for a slot it already has.
+    """
+    if not revision_id or before is None:
+        return
+    state, detail = before
+    if state in ("ready", "failed"):
+        return
+    current = _revision_state_and_detail(revision_id)
+    if current is None or current[0] in ("ready", "failed"):
+        return
+    if current[1].startswith(_SLOT_WAITING_PREFIX) and current[1] != detail:
+        _set_revision_detail(revision_id, detail)
+
+
 async def _acquire_render_slot(revision_id: str | None, limit: int) -> tuple[Any, int]:
     """Hold one advisory lock until released; waiting revisions say so.
+
+    Only a video still waiting writes "Waiting for a render slot"; the moment
+    it holds the slot, its stage detail is put back (:func:`_restore_stage_detail`).
 
     Returns the dedicated connection holding the lock; the caller must pass it
     to :func:`_release_render_slot`. The connection dies with the process, so a
@@ -348,6 +395,9 @@ async def _acquire_render_slot(revision_id: str | None, limit: int) -> tuple[Any
     """
     dsn = sync_dsn(_database_url())
     last_detail = 0.0
+    # The stage detail the video carried before waiting started: the holder
+    # shows what it is doing, never the waiting text.
+    before_waiting = _revision_state_and_detail(revision_id)
     while True:
         for key in range(_RENDER_SLOT_LOCK_KEY, _RENDER_SLOT_LOCK_KEY + limit):
             conn = psycopg.connect(dsn, autocommit=True)
@@ -357,6 +407,7 @@ async def _acquire_render_slot(revision_id: str | None, limit: int) -> tuple[Any
                 await asyncio.to_thread(conn.close)
                 raise RuntimeError(f"the render gate cannot reach the database: {exc}") from exc
             if held:
+                _restore_stage_detail(revision_id, before_waiting)
                 _gate_log("slot_acquired", revision_id, key=key)
                 return conn, key
             await asyncio.to_thread(conn.close)
@@ -364,7 +415,7 @@ async def _acquire_render_slot(revision_id: str | None, limit: int) -> tuple[Any
             last_detail = time.monotonic()
             _set_revision_detail(
                 revision_id,
-                f"Waiting for a render slot: at most {limit} video "
+                f"{_SLOT_WAITING_PREFIX}: at most {limit} video "
                 "at a time in the scene and render stages",
             )
             _gate_log("slot_waiting", revision_id, limit=limit)
@@ -382,21 +433,64 @@ async def _release_render_slot(conn: Any, key: int, revision_id: str | None) -> 
     _gate_log("slot_released", revision_id, key=key)
 
 
-def _spool_has_unanswered_job(spool: str | Path) -> bool:
+def _spool_unanswered_jobs(spool: str | Path) -> list[str]:
+    """Ids of jobs in the spool's in/ without an out/<id>/result.json yet."""
     spool = Path(spool)
     in_dir = spool / "in"
     if not in_dir.is_dir():
-        return False
+        return []
+    pending: list[str] = []
     for entry in in_dir.iterdir():
         if not entry.is_dir() or entry.name.startswith("."):
             continue
         if not (spool / "out" / entry.name / "result.json").exists():
-            return True
+            pending.append(entry.name)
+    return pending
+
+
+def _renderer_worked_on(spool: str | Path, job_id: str) -> bool:
+    """True while the renderer has the job.
+
+    The renderer works on a job inside a hidden staging directory
+    (``out/.tmp-<job>-...``) and a ``.work/<job>-...`` workspace for the whole
+    sandbox run (docs/contracts/renderer.md), so either existing means the job
+    was picked up and is being rendered - however long that takes.
+    """
+    spool = Path(spool)
+    out_dir = spool / "out"
+    try:
+        if out_dir.is_dir():
+            for entry in out_dir.iterdir():
+                if entry.name.startswith(f".tmp-{job_id}-"):
+                    return True
+        work_dir = spool / ".work"
+        if work_dir.is_dir():
+            for entry in work_dir.iterdir():
+                if entry.name.startswith(f"{job_id}-"):
+                    return True
+    except OSError:
+        return False
     return False
 
 
+def _job_mode(spool: str | Path, job_id: str) -> str:
+    """The job's mode ("preview"/"final") from its job.json, or ""."""
+    try:
+        raw = (Path(spool) / "in" / job_id / "job.json").read_text(encoding="utf-8")
+        data = json.loads(raw)
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("mode") or "") if isinstance(data, dict) else ""
+
+
 async def _watch_renderer(spool: str | Path, revision_id: str | None) -> None:
-    """Say "Waiting for the renderer" when a job sits unanswered long enough."""
+    """Say what the renderer is doing while this video holds the render slot.
+
+    "Waiting for the renderer" only when a submitted job shows no renderer
+    activity at all (no staging or workspace directory): a normal final render
+    can take minutes, and during it the revision says "Rendering the final
+    video" (or keeps its stage's own detail for previews).
+    """
     waiting_after = renderer_waiting_after_s()
     started = time.monotonic()
     reported = False
@@ -405,17 +499,26 @@ async def _watch_renderer(spool: str | Path, revision_id: str | None) -> None:
         if time.monotonic() - started < waiting_after:
             continue
         try:
-            pending = await asyncio.to_thread(_spool_has_unanswered_job, spool)
+            pending = await asyncio.to_thread(_spool_unanswered_jobs, spool)
         except OSError:
-            pending = False
-        if pending:
+            pending = []
+        if not pending:
             reported = True
-            _gate_log("renderer_waiting", revision_id, waited_s=round(waiting_after, 1))
-            _set_revision_detail(
-                revision_id,
-                "Waiting for the renderer: the render job was submitted "
-                "but no renderer has answered",
-            )
+            continue
+        active = [job for job in pending if _renderer_worked_on(spool, job)]
+        if active:
+            # The renderer picked the job up: it is rendering, not answering
+            # silence. A final render says so; a preview keeps the stage text.
+            if any(_job_mode(spool, job) == "final" for job in active):
+                _set_revision_detail(revision_id, "Rendering the final video")
+            reported = True
+            continue
+        reported = True
+        _gate_log("renderer_waiting", revision_id, waited_s=round(waiting_after, 1))
+        _set_revision_detail(
+            revision_id,
+            "Waiting for the renderer: the render job was submitted but no renderer has answered",
+        )
 
 
 def _make_gated_render(limit: int, real_render: Any) -> Any:

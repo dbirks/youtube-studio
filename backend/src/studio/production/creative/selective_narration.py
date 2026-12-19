@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -104,7 +105,7 @@ async def selective_narrate(
     }
 
     records: list[_Record] = []
-    reused: dict[str, dict[str, object]] = {}
+    reused: dict[str, dict[str, Any]] = {}
     for segment in script.segments:
         spoken, expansion = _spoken_expansion(segment, glossary)
         old = old_segments.get(segment.id)

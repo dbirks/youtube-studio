@@ -15,6 +15,7 @@ import { type JSX, useCallback, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useParams } from 'react-router';
 import { isLiveState } from '../../capture/states';
+import { RevisionFailure } from '../../ui';
 import { useCaptureController } from '../capture/useCaptureController';
 import { formatAgo, formatTimecode } from '../home/format';
 import { useBodyScreen, useIsPhone, useShellPanelSlot } from '../home/screenHooks';
@@ -311,6 +312,14 @@ export default function ReviewScreen() {
   const main = (
     <div className="review__main">
       {titleRow}
+      {revision.state === 'failed' ? (
+        /* One plain sentence first; the raw server text stays behind
+           "Show details" (the candidate row is a button: it shows the
+           summary only). */
+        <p className="review__failure" data-testid="review-failure">
+          <RevisionFailure error={revision.error} />
+        </p>
+      ) : null}
       <div className="review__stage-row">
         <VideoStage
           revision={revision}

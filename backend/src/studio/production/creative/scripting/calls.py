@@ -82,29 +82,29 @@ async def run_text_agent(
     return await retry_call(call, label=step)
 
 
-async def run_struct_agent(
+async def run_struct_agent[T: BaseModel](
     *,
     system_prompt: str,
     user_prompt: str,
-    schema: type[BaseModel],
+    schema: type[T],
     models_cfg: RuntimeModels,
     model_name: str,
     step: str,
     effort: str = "low",
     temperature: float = 0.2,
     max_tokens: int = MAX_TOKENS,
-    validate: Callable[[Any], None] | None = None,
+    validate: Callable[[T], None] | None = None,
     deps: Any = None,
     retries: int | None = None,
-) -> tuple[BaseModel, Usage]:
+) -> tuple[T, Usage]:
     """One typed call; ``validate`` raises ``ModelRetry`` to make the model fix
     its own output (bounded by the agent's retries)."""
     if retries is None:
         retries = 2 if validate is not None else 0
 
-    async def call() -> tuple[BaseModel, Usage]:
+    async def call() -> tuple[T, Usage]:
         model = build_chat_model(model_name, models_cfg, role_hint=f"scripting_{step}")
-        agent: Agent[Any, BaseModel] = Agent(
+        agent: Agent[Any, T] = Agent(
             model,
             name=f"scripting_{step}",
             deps_type=Any,
@@ -115,7 +115,7 @@ async def run_struct_agent(
         )
 
         @agent.output_validator
-        def _check(ctx: RunContext[Any], out: BaseModel) -> BaseModel:
+        def _check(ctx: RunContext[Any], out: T) -> T:
             if validate is not None:
                 validate(out)
             return out

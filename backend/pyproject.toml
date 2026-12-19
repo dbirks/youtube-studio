@@ -25,6 +25,7 @@ dev = [
     "pytest==9.2.0",
     "ruff==0.17.7",
     "pytest-asyncio==1.4.1",
+    "pyright==1.1.414",
 ]
 
 [build-system]
@@ -63,3 +64,9 @@ select = ["E", "F", "I", "UP", "B", "ASYNC"]
 "src/studio/capture/routes.py" = ["B008"]
 "src/studio/core/routes.py" = ["B008"]
 "src/studio/core/routes_editorial.py" = ["B008"]
+
+[tool.pyright]
+typeCheckingMode = "basic"
+pythonVersion = "3.13"
+include = ["src"]
+exclude = ["tests"]

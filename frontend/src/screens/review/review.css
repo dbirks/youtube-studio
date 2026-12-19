@@ -15,6 +15,10 @@
 .review__error-text {
   max-width: 480px;
 }
+.review__failure {
+  margin: 8px 0 0;
+  font-size: 14px;
+}
 .review__task {
   font-size: 13px;
 }

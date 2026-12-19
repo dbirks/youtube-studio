@@ -272,7 +272,8 @@ class DirectorWorker:
         key = _executor_liveness_lock_key(self.executor_id)
         conn = psycopg.connect(dsn, autocommit=True)
         try:
-            held = bool(conn.execute("SELECT pg_try_advisory_lock(%s)", (key,)).fetchone()[0])
+            row = conn.execute("SELECT pg_try_advisory_lock(%s)", (key,)).fetchone()
+            held = bool(row and row[0])
         except psycopg.Error:
             conn.close()
             raise
@@ -330,11 +331,10 @@ class DirectorWorker:
         dsn = sync_dsn(self.settings.database_url)
         conn = psycopg.connect(dsn, autocommit=True)
         try:
-            held = bool(
-                conn.execute(
-                    "SELECT pg_try_advisory_lock(%s)", (_executor_liveness_lock_key(executor_id),)
-                ).fetchone()[0]
-            )
+            row = conn.execute(
+                "SELECT pg_try_advisory_lock(%s)", (_executor_liveness_lock_key(executor_id),)
+            ).fetchone()
+            held = bool(row and row[0])
         finally:
             conn.close()
         return held

@@ -18,7 +18,7 @@ import re
 import threading
 import uuid
 import zipfile
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 from fastapi.responses import StreamingResponse
@@ -81,6 +81,8 @@ async def _sources_for(session: AsyncSession, rev: Revision) -> list[Source]:
     ordered: list[Source] = []
     seen: set = set()
     for source_id in source_ids:
+        if source_id is None:
+            continue
         source = by_id.get(source_id)
         if source is not None and source.id not in seen:
             seen.add(source.id)
@@ -90,7 +92,7 @@ async def _sources_for(session: AsyncSession, rev: Revision) -> list[Source]:
 
 def _stream_zip(
     entries: list[tuple[str, Path]], details_name: str, details_text: str
-) -> Iterator[bytes]:
+) -> AsyncIterator[bytes]:
     """Yield the zip bytes as the producer thread writes them into a pipe."""
     read_fd, write_fd = os.pipe()
     errors: list[BaseException] = []
@@ -113,7 +115,7 @@ def _stream_zip(
     thread = threading.Thread(target=produce, name="export-zip", daemon=True)
     thread.start()
 
-    async def chunks() -> Iterator[bytes]:
+    async def chunks() -> AsyncIterator[bytes]:
         loop = asyncio.get_running_loop()
         try:
             while True:

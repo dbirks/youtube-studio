@@ -89,7 +89,8 @@ class BulkReport:
 
 
 def _snippet_of(video: dict[str, Any]) -> dict[str, Any]:
-    snippet = video.get("snippet") if isinstance(video.get("snippet"), dict) else {}
+    raw = video.get("snippet")
+    snippet: dict[str, Any] = raw if isinstance(raw, dict) else {}
     return {
         "title": snippet.get("title"),
         "description": snippet.get("description"),

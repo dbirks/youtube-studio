@@ -72,7 +72,9 @@ async def append(
     entity_id: uuid.UUID,
 ) -> None:
     """Report an event with the caller's transaction (see :func:`record`)."""
-    record((await session.connection()).sync_connection, name, project_id, entity_id)
+    conn = (await session.connection()).sync_connection
+    assert conn is not None
+    record(conn, name, project_id, entity_id)
 
 
 def format_sse_event(ev: Event) -> str:

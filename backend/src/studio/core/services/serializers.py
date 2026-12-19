@@ -17,6 +17,9 @@ from studio.core.models import (
     Task,
 )
 
+#: A queued revision with no progress for this long has a lost workflow.
+STUCK_QUEUED_AFTER_S = 600.0
+
 
 def rfc3339(dt: datetime) -> str:
     return dt.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -94,6 +97,22 @@ def message_dict(msg: Message, cards: list[Card] | None = None) -> dict:
     }
 
 
+def revision_is_stuck_queued(rev: Revision, *, now: datetime | None = None) -> bool:
+    """True when a queued revision has made no progress for over ten minutes.
+
+    ``updated_at`` moves on every transition and progress note, so a queued
+    revision whose ``updated_at`` is old means its workflow never started (or
+    died before the first note): the owner gets a Retry, as for a failed one.
+    """
+    if rev.state != "queued" or rev.updated_at is None:
+        return False
+    updated = rev.updated_at
+    if updated.tzinfo is None:
+        updated = updated.replace(tzinfo=UTC)
+    moment = now or datetime.now(UTC)
+    return (moment - updated).total_seconds() > STUCK_QUEUED_AFTER_S
+
+
 def revision_summary_dict(rev: Revision) -> dict:
     return {
         "id": str(rev.id),
@@ -111,6 +130,7 @@ def revision_summary_dict(rev: Revision) -> dict:
         "change_summary": rev.change_summary,
         "cause_quote": rev.cause_quote,
         "approved_at": opt_rfc3339(rev.approved_at),
+        "stuck_queued": revision_is_stuck_queued(rev),
     }
 
 

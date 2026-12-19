@@ -72,7 +72,9 @@ export function PanelScriptBody({
           className={`panel-script-line${line.id === activeLineId ? ' panel-script-line--active' : ''}`}
         >
           <span className="panel-script-line__time mono">{formatTimecode(line.start_ms)}</span>
-          <span className="panel-script-line__text">{line.spoken}</span>
+          {/* The written script is what the page shows; the spoken form
+              (glossary rewrites like "En-gram's") is for the voice only. */}
+          <span className="panel-script-line__text">{line.written || line.spoken}</span>
         </div>
       ))}
     </>
@@ -228,7 +230,7 @@ export function SidePanel({
           <div className="panel-block">
             <span className="section-label">SAYING</span>
             <p className="panel-saying" data-testid="panel-saying">
-              {activeLine !== null ? `“${activeLine.spoken}”` : '—'}
+              {activeLine !== null ? `“${activeLine.written || activeLine.spoken}”` : '—'}
             </p>
           </div>
           {activeScene !== null ? (

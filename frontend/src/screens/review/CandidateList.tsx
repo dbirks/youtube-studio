@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import { useRevisionRetry, useRevisionStop } from '../../api/queries';
 import type { Candidate, RevisionSummary } from '../../api/types';
-import { Poster } from '../../ui';
+import { Poster, plainFailureSummary } from '../../ui';
 import { formatTimecode } from '../home/format';
 import { isStoppableRevision, isStoppedRevision } from './stop';
 
@@ -104,6 +104,9 @@ export function CandidateList({ candidates, selectedId, onSelect }: CandidateLis
         }
         const newest = newestRevision(candidate);
         const failed = newest?.state === 'failed';
+        /* A queued revision with no workflow progress for over ten minutes
+           (its workflow was lost) gets the same Retry as a failed one. */
+        const stuckQueued = newest?.state === 'queued' && newest.stuck_queued === true;
         const stopped = newest !== null && isStoppedRevision(newest);
         const percent =
           newest?.progress !== null && newest?.progress !== undefined
@@ -133,8 +136,11 @@ export function CandidateList({ candidates, selectedId, onSelect }: CandidateLis
                 {stopped ? (
                   <span className="candidate__meta mono">Stopped</span>
                 ) : failed ? (
+                  /* One plain sentence first; the raw check output stays on
+                     the phone review and the versions screen behind
+                     "Show details" (the row is a button: no details here). */
                   <span className="candidate__meta candidate__meta--failed">
-                    {newest?.error ?? 'render failed'}
+                    {newest !== undefined ? plainFailureSummary(newest.error) : 'render failed'}
                   </span>
                 ) : (
                   <span className="candidate__meta mono">
@@ -144,7 +150,7 @@ export function CandidateList({ candidates, selectedId, onSelect }: CandidateLis
                 )}
               </span>
             </button>
-            {failed && newest !== null ? (
+            {(failed || stuckQueued) && newest !== null ? (
               <CandidateRetry revision={newest} />
             ) : newest !== null && isStoppableRevision(newest) ? (
               <CandidateStop revision={newest} />

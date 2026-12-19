@@ -575,7 +575,7 @@ async def run_explore_synthesis(
     )
 
     @agent.output_validator
-    def _check_brief(ctx: RunContext[None], out: SynthesisClaims) -> SynthesisClaims:
+    def _check_brief(out: SynthesisClaims) -> SynthesisClaims:
         texts: list[str] = []
         if out.summary_reply is not None:
             reply_words = len(out.summary_reply.split())
@@ -916,7 +916,7 @@ async def run_repair_grounding(
     )
 
     @agent.output_validator
-    def _check_repaired(ctx: RunContext[None], out: GroundingRepairOut) -> GroundingRepairOut:
+    def _check_repaired(out: GroundingRepairOut) -> GroundingRepairOut:
         if len(out.treatments) != 4:
             raise ModelRetry("Exactly 4 treatments are required.")
         texts = _mental_object_texts(out.mental_object)
@@ -1057,7 +1057,7 @@ async def run_rewrite_mental_object(
     )
 
     @agent.output_validator
-    def _check_mo(ctx: RunContext[None], out: MentalObjectRewrite) -> MentalObjectRewrite:
+    def _check_mo(out: MentalObjectRewrite) -> MentalObjectRewrite:
         meta = find_meta_work_text(_mental_object_texts(out.mental_object))
         if meta:
             raise ModelRetry("Remove meta-work/planning text: " + "; ".join(meta))

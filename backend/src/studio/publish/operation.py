@@ -159,6 +159,29 @@ class OperationStore(Protocol):
 
     def save(self, operation_id: str, state: dict[str, Any]) -> None: ...
 
+    def claim(
+        self,
+        intent_digest: str,
+        operation_id: str,
+        *,
+        fresh: bool = False,
+        video_id: str | None = None,
+        completed: bool = False,
+        channel_id: str | None = None,
+        render_sha256: str | None = None,
+        allow_duplicate_render: bool = False,
+    ) -> dict[str, Any]: ...
+
+    def acquire_lease(
+        self, operation_id: str, holder: str, ttl_s: float = DEFAULT_LEASE_TTL_S
+    ) -> bool: ...
+
+    def renew_lease(
+        self, operation_id: str, holder: str, ttl_s: float = DEFAULT_LEASE_TTL_S
+    ) -> bool: ...
+
+    def release_lease(self, operation_id: str, holder: str) -> None: ...
+
 
 #: Sentinel: a claim/lease file exists but cannot be read as JSON.
 _CORRUPT_CLAIM = object()
@@ -322,14 +345,15 @@ class JsonFileStore:
         with open(path.with_suffix(".lock"), "a+", encoding="utf-8") as lock_file:
             fcntl.flock(lock_file, fcntl.LOCK_EX)
             try:
-                existing = self._read_claim(path)
-                corrupt = existing is _CORRUPT_CLAIM
-                if corrupt:
-                    # Half-written or tampered record. This code only ever
-                    # links complete files into place, so a corrupt file
-                    # means a crashed or foreign writer: recover by
-                    # replacing it instead of bricking the owning operation.
-                    existing = None
+                raw_existing = self._read_claim(path)
+                corrupt = raw_existing is _CORRUPT_CLAIM
+                # Half-written or tampered record. This code only ever
+                # links complete files into place, so a corrupt file
+                # means a crashed or foreign writer: recover by
+                # replacing it instead of bricking the owning operation.
+                existing: dict[str, Any] | None = (
+                    raw_existing if isinstance(raw_existing, dict) else None
+                )
                 if existing is None:
                     payload: dict[str, Any] = {
                         "operation_id": operation_id,
@@ -345,7 +369,7 @@ class JsonFileStore:
                 holder = existing.get("operation_id")
                 prior = self._prior_link(existing)
                 if holder != operation_id:
-                    if not self._can_hand_over(holder):
+                    if not isinstance(holder, str) or not self._can_hand_over(holder):
                         raise ClaimConflict(
                             f"{what} ({what_label}…) is already claimed by operation "
                             f"{holder!r}{'; earlier upload: ' + prior if prior else ''}; "
@@ -1317,6 +1341,7 @@ class PublishOperation:
                     self._give_up(state, problem)
                     return "done"
             try:
+                assert state.session_uri is not None
                 status = self.client.put_chunk(state.session_uri, chunk, start, total)
             except YouTubeAPIError as exc:
                 if exc.reason == "notFound":
@@ -1423,6 +1448,7 @@ class PublishOperation:
             self._save(state)
         for attempt in range(1, self.max_polls + 1):
             try:
+                assert state.video_id is not None
                 items = self.client.videos_list("id,status,processingDetails", id=state.video_id)
             except YouTubeAPIError as exc:
                 if exc.retriable and attempt <= self.max_retries:
@@ -1525,6 +1551,7 @@ class PublishOperation:
         self._save(state)
 
     def _caption_track_exists(self, video_id: str | None) -> bool:
+        assert video_id is not None
         for track in self.client.captions_list(video_id):
             snippet = track.get("snippet", {}) if isinstance(track, dict) else {}
             if (
@@ -1555,6 +1582,7 @@ class PublishOperation:
         self._save(state)
 
     def _insert_playlist(self, state: OperationState, playlist_id: str) -> bool:
+        assert state.video_id is not None
         for attempt in range(1, self.max_retries + 2):
             try:
                 self.client.playlist_items_insert(playlist_id, state.video_id)
@@ -1612,10 +1640,10 @@ class PublishOperation:
 
     def _complete(self, state: OperationState) -> None:
         state.pending_step = "complete"
+        video_id = state.video_id
+        assert video_id is not None
         try:
-            items = self._list_items(
-                lambda: self.client.videos_list("id,status", id=state.video_id)
-            )
+            items = self._list_items(lambda: self.client.videos_list("id,status", id=video_id))
         except YouTubeAPIError as exc:
             self._halt(state, "failed", f"final status check failed: {exc.reason}")
             return
@@ -1688,6 +1716,7 @@ class PublishOperation:
         something resume() assumes.
         """
         error = state.error or "privacy mismatch; refusing to continue"
+        assert state.video_id is not None
         try:
             items = self.client.videos_list("id,status", id=state.video_id)
         except (YouTubeAPIError, httpx.TransportError) as exc:

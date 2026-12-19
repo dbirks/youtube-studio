@@ -5,8 +5,9 @@ import hashlib
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 
-from sqlalchemy import func, select
+from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from studio.core import events
@@ -24,7 +25,12 @@ from studio.core.models import (
     Run,
     Source,
 )
-from studio.core.services.serializers import claim_dict, remark_dict, revision_summary_dict
+from studio.core.services.serializers import (
+    claim_dict,
+    remark_dict,
+    revision_is_stuck_queued,
+    revision_summary_dict,
+)
 from studio.errors import ApiError
 
 #: Allowed state transitions for a revision. Ready is strictly terminal/immutable.
@@ -105,6 +111,35 @@ async def get_revision(session: AsyncSession, revision_id: uuid.UUID) -> dict:
             if c is not None:
                 src = sources_by_id.get(c.source_id) if c.source_id else None
                 claims_out.append(claim_dict(c, src))
+    if not claims_out:
+        # Truth in the panel: a revision that cites no claim of this project
+        # (cited ids that no longer resolve, a script made before the ledger)
+        # shows the project's claims instead of an empty list while the
+        # project has them - the videos are made from this ledger.
+        fallback_rows = (
+            (
+                await session.execute(
+                    select(Claim)
+                    .where(Claim.project_id == rev.project_id)
+                    .order_by(Claim.created_at.asc(), Claim.id.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        fallback_source_ids = [c.source_id for c in fallback_rows if c.source_id is not None]
+        fallback_sources: dict[uuid.UUID, Source] = {}
+        if fallback_source_ids:
+            fallback_src_rows = (
+                (await session.execute(select(Source).where(Source.id.in_(fallback_source_ids))))
+                .scalars()
+                .all()
+            )
+            fallback_sources = {s.id: s for s in fallback_src_rows}
+        for c in fallback_rows:
+            claims_out.append(
+                claim_dict(c, fallback_sources.get(c.source_id) if c.source_id else None)
+            )
 
     remarks = (
         (
@@ -115,6 +150,40 @@ async def get_revision(session: AsyncSession, revision_id: uuid.UUID) -> dict:
         .scalars()
         .all()
     )
+
+    # What each remark named (ADR 0020): the remark_targets artifact of this
+    # revision. The review screen places a remark at the sentence its quote
+    # names, or says "whole video" instead of a misleading 0:00 pin.
+    targets_art = (
+        (
+            await session.execute(
+                select(Artifact)
+                .where(Artifact.revision_id == rev.id, Artifact.kind == "remark_targets")
+                .order_by(Artifact.created_at.desc(), Artifact.id.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    remark_targets: list[dict] = []
+    if targets_art is not None and isinstance(targets_art.content, dict):
+        for item in targets_art.content.get("requests") or []:
+            if not isinstance(item, dict):
+                continue
+            panel = item.get("panel")
+            remark_targets.append(
+                {
+                    "id": str(item.get("id", "")),
+                    "at_ms": int(item.get("at_ms") or 0),
+                    "quote": str(item.get("quote", "")),
+                    "short": str(item.get("short", "")),
+                    "panel": panel if isinstance(panel, str) else None,
+                    "kind": str(item.get("kind", "")),
+                    "line_ids": [str(x) for x in (item.get("line_ids") or [])],
+                    "target": str(item.get("target", "")),
+                }
+            )
 
     summary = revision_summary_dict(rev)
     mo = dict(rev.mental_object or {})
@@ -139,6 +208,7 @@ async def get_revision(session: AsyncSession, revision_id: uuid.UUID) -> dict:
         "cues": list(rev.cues or []),
         "claims": claims_out,
         "remarks": [remark_dict(r) for r in remarks],
+        "remark_targets": remark_targets,
         "voice": {"model": voice.get("model", ""), "voice": voice.get("voice", "")},
         "checks": list(rev.checks or []),
         "render_sha256": rev.render_sha256,
@@ -197,6 +267,10 @@ async def transition_revision(
     if target_state == "ready":
         rev.ready_at = now
         rev.progress = 1.0
+        if detail is None:
+            # A finished video says so; the last stage text ("Running final
+            # checks") must not stay on the record (truth in the status).
+            rev.detail = "Ready"
         cand = (
             await session.execute(
                 select(Candidate).where(Candidate.id == rev.candidate_id).with_for_update()
@@ -228,11 +302,37 @@ async def _next_revision_number(session: AsyncSession, candidate_id: uuid.UUID) 
     return int(max_num) + 1
 
 
+async def _cancel_pending_production_jobs(session: AsyncSession, revision_id: uuid.UUID) -> int:
+    """Pull the pending produce/retry outbox rows of one revision (Retry on a
+    stuck queued revision: a row the claim loop never dispatched must not also
+    start once it recovers)."""
+    result = await session.execute(
+        update(JobOutbox)
+        .where(
+            JobOutbox.state == "pending",
+            JobOutbox.target_id == revision_id,
+            JobOutbox.job_type.in_(("start_produce", "start_revise", "retry_revision")),
+        )
+        .values(state="failed")
+    )
+    return int(cast(CursorResult[Any], result).rowcount or 0)
+
+
 async def retry_revision(
     session: AsyncSession, launcher: JobLauncher, revision_id: uuid.UUID
 ) -> dict:
-    """Queue a failed revision again; the worker continues from its saved work."""
+    """Queue a failed revision again; the worker continues from its saved work.
+
+    A revision queued with no workflow progress for over ten minutes (its
+    workflow was lost with a dead worker) gets the same Retry: pending start
+    rows are pulled and a fresh retry job is queued. Its state stays "queued"
+    (queued -> queued is not a transition).
+    """
     rev = await session.get(Revision, revision_id)
+    if rev is not None and rev.state == "queued" and revision_is_stuck_queued(rev):
+        await _cancel_pending_production_jobs(session, revision_id)
+        await launcher.retry_revision(session, revision_id)
+        return revision_summary_dict(rev)
     if rev is not None and rev.state != "failed":
         raise ApiError(
             409, "invalid_state", f"cannot retry revision in state {rev.state!r}", state=rev.state

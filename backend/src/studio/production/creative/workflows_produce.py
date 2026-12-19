@@ -29,7 +29,7 @@ from typing import Any
 
 from dbos import DBOS
 from pydantic import BaseModel, ConfigDict, Field
-from pydantic_ai import Agent, BinaryContent, ModelRetry, RunContext, UnexpectedModelBehavior
+from pydantic_ai import Agent, BinaryContent, ModelRetry, UnexpectedModelBehavior
 from sqlalchemy import text
 
 from studio.director.config import (
@@ -1209,7 +1209,7 @@ async def _scene_remark_judge(
     last_bad: list[str] = []
 
     @agent.output_validator
-    def _check(_ctx: RunContext[None], out: RemarkPreferenceOut) -> RemarkPreferenceOut:
+    def _check(out: RemarkPreferenceOut) -> RemarkPreferenceOut:
         answered = [item.sheet_id for item in out.sheets]
         if answered != expected_sheets:
             last_bad.append(f"sheets {answered} instead of {expected_sheets}")
@@ -1520,6 +1520,11 @@ async def _build_scene_method(
             details = "; ".join(
                 f"line {item['candidate']}: {item.get('error')}" for item in attempts
             )
+            from studio.production.creative.common_steps import renderer_unreachable_summary
+
+            unreachable = renderer_unreachable_summary([item.get("error") for item in attempts])
+            if unreachable is not None:
+                raise RuntimeError(unreachable)
             raise RuntimeError(f"No scene line compiled: {details[:900]}")
 
     judgement = await _run_sheet_judge(revision_id_str, "initial", records, usages)

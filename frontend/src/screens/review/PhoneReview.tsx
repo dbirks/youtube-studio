@@ -12,8 +12,9 @@ import { Link, useParams } from 'react-router';
 import { useRevisionRetry, useRevisionStop } from '../../api/queries';
 import type { CaptureController, CaptureSnapshot } from '../../capture/controller';
 import { CaptureStateBanners } from '../../capture/states';
+import { RevisionFailure } from '../../ui';
 import { formatClock } from '../capture/useCaptureController';
-import { formatTimecode, formatTimecodeRange, stripRenderFailedPrefix } from '../home/format';
+import { formatTimecode, formatTimecodeRange } from '../home/format';
 import { MissingVideo } from './MissingVideo';
 import { Scrubber } from './Scrubber';
 import { PanelClaimsBody, PanelDirectorBody, PanelModelBody, PanelScriptBody } from './SidePanel';
@@ -203,9 +204,9 @@ export function PhoneReview({
               ) : (
                 <span className="phone-review__static-fail">
                   <span className="phone-review__static-title">Render failed</span>
-                  <span className="phone-review__static-reason">
-                    {stripRenderFailedPrefix(revision.error)}
-                  </span>
+                  {/* One plain sentence first; the raw server text stays
+                      behind "Show details". */}
+                  <RevisionFailure error={revision.error} />
                 </span>
               )
             ) : isStoppableRevision(revision) ? (
@@ -217,17 +218,31 @@ export function PhoneReview({
                       ? 'queued'
                       : revision.state}
                 </span>
-                <button
-                  type="button"
-                  className="btn btn--md btn--secondary phone-review__stop"
-                  data-testid="revision-stop"
-                  disabled={stopping}
-                  onClick={() =>
-                    stop.mutate(revision.id, { onSuccess: () => setStopRequested(true) })
-                  }
-                >
-                  {stopping ? 'Stopping…' : 'Stop'}
-                </button>
+                {revision.state === 'queued' && revision.stuck_queued === true ? (
+                  /* Queued with no workflow progress for over ten minutes:
+                     the same Retry a failed revision gets. */
+                  <button
+                    type="button"
+                    className="btn btn--md btn--secondary phone-review__stop"
+                    data-testid="revision-retry"
+                    disabled={retry.isPending}
+                    onClick={() => retry.mutate(revision.id)}
+                  >
+                    {retry.isPending ? 'Retrying…' : 'Retry'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn--md btn--secondary phone-review__stop"
+                    data-testid="revision-stop"
+                    disabled={stopping}
+                    onClick={() =>
+                      stop.mutate(revision.id, { onSuccess: () => setStopRequested(true) })
+                    }
+                  >
+                    {stopping ? 'Stopping…' : 'Stop'}
+                  </button>
+                )}
                 {stop.isError ? (
                   <span className="phone-review__static-reason">
                     Stop could not be posted; press it again.
@@ -319,7 +334,7 @@ export function PhoneReview({
                   <div className="panel-block">
                     <span className="section-label">SAYING</span>
                     <p className="phone-sheet__saying">
-                      {activeLine !== null ? `“${activeLine.spoken}”` : '—'}
+                      {activeLine !== null ? `“${activeLine.written || activeLine.spoken}”` : '—'}
                     </p>
                   </div>
                   {activeScene !== null ? (

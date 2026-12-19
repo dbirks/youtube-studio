@@ -10,6 +10,7 @@ ids under the revision, so restarts never create duplicates.
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,8 @@ from studio.director.db import (
 from studio.director.db_work import update_run_state
 from studio.errors import ApiError
 
+logger = logging.getLogger(__name__)
+
 REVISION_TRANSITIONS: dict[str, frozenset[str]] = {
     "queued": frozenset({"scripting", "failed"}),
     "scripting": frozenset({"voicing", "failed"}),
@@ -45,6 +48,65 @@ CREATIVE_MANIFEST_KIND = "creative_manifest"
 VISUAL_REVIEW_KIND = "visual_review"
 REVISION_COMPARE_KIND = "revision_compare"
 
+#: Revision states in which a video is still being made.
+IN_FLIGHT_REVISION_STATES = (
+    "queued",
+    "scripting",
+    "voicing",
+    "animating",
+    "rendering",
+    "checking",
+)
+
+
+def _finished_videos_line(ready: int, failed: int) -> str:
+    """The plain count line a finished project's status becomes."""
+    videos = "video" if ready == 1 else "videos"
+    if ready and failed:
+        return f"{ready} {videos} ready, {failed} failed"
+    if ready:
+        return f"{ready} {videos} ready"
+    return f"No videos ready, {failed} failed"
+
+
+def refresh_project_status_line(database_url: str, project_id: uuid.UUID) -> None:
+    """When none of a project's videos is being made, say how many finished.
+
+    The handoff line "Producing the videos from the research treatments" must
+    not stay on after every video is ready or failed: the project then says
+    e.g. "3 videos ready, 1 failed" (latest revision per candidate). A project
+    with work still running keeps its current line, and a failure here never
+    breaks the workflow that called it.
+    """
+    try:
+        eng = get_sync_engine(database_url)
+        with eng.begin() as conn:
+            rows = conn.execute(
+                text(
+                    "WITH latest AS (SELECT DISTINCT ON (candidate_id) state FROM revision "
+                    "WHERE project_id = :pid ORDER BY candidate_id, number DESC) "
+                    "SELECT state, count(*) AS n FROM latest GROUP BY state"
+                ),
+                {"pid": project_id},
+            ).all()
+            counts = {str(state): int(n) for state, n in rows}
+            if any(state in IN_FLIGHT_REVISION_STATES for state in counts):
+                return
+            ready = counts.get("ready", 0)
+            failed = counts.get("failed", 0)
+            if ready + failed == 0:
+                return
+            conn.execute(
+                text("UPDATE project SET status_line = :line, updated_at = :now WHERE id = :pid"),
+                {
+                    "line": _finished_videos_line(ready, failed),
+                    "now": utcnow(),
+                    "pid": project_id,
+                },
+            )
+    except Exception as exc:  # noqa: BLE001 - the status line never breaks a workflow
+        logger.warning("project status refresh failed for %s: %s", project_id, exc)
+
 
 def transition_revision(
     database_url: str,
@@ -57,6 +119,8 @@ def transition_revision(
 ) -> dict[str, Any]:
     """Move a revision to *target* if allowed; no-op/one event if already there."""
     eng = get_sync_engine(database_url)
+    result: dict[str, Any]
+    settled_project: uuid.UUID | None = None
     with eng.begin() as conn:
         row = (
             conn.execute(
@@ -79,7 +143,7 @@ def transition_revision(
                     ),
                     {"detail": detail, "progress": progress, "now": utcnow(), "id": revision_id},
                 )
-            return {"state": current, "unchanged": True}
+            result = {"state": current, "unchanged": True}
         allowed = REVISION_TRANSITIONS.get(current, frozenset())
         if target not in allowed:
             raise ApiError(
@@ -109,7 +173,13 @@ def transition_revision(
             },
         )
         append_event_sync(conn, "revision.updated", row["project_id"], revision_id)
-        return {"state": target, "unchanged": False}
+        result = {"state": target, "unchanged": False}
+        if target in ("ready", "failed"):
+            settled_project = row["project_id"]
+    if settled_project is not None:
+        # After the commit: the refresh must see the settled revision.
+        refresh_project_status_line(database_url, settled_project)
+    return result
 
 
 def note_progress(
@@ -154,6 +224,7 @@ def fail_revision(
     detail: str = "Stopped with a reason",
 ) -> None:
     eng = get_sync_engine(database_url)
+    settled_project: uuid.UUID | None = None
     with eng.begin() as conn:
         row = (
             conn.execute(
@@ -182,6 +253,10 @@ def fail_revision(
             {"err": error, "d": detail, "now": utcnow(), "id": revision_id},
         )
         append_event_sync(conn, "revision.updated", row["project_id"], revision_id)
+        settled_project = row["project_id"]
+    if settled_project is not None:
+        # After the commit: the refresh must see the failed revision.
+        refresh_project_status_line(database_url, settled_project)
 
 
 def _load_artifact_content(conn: Connection, revision_id: uuid.UUID, kind: str) -> dict | None:

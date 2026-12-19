@@ -14,7 +14,7 @@ import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../api/client';
 import { useProject, useRevision } from '../../api/queries';
 import type { Candidate, RevisionSummary } from '../../api/types';
-import { Button, Poster, SectionLabel } from '../../ui';
+import { Button, Poster, RevisionFailure, SectionLabel } from '../../ui';
 import { MissingVideo } from '../review/MissingVideo';
 import { formatRevisionDate, isRevisionRunning, revisionStatus } from './format';
 import { useRestoreRevision } from './queries';
@@ -297,8 +297,10 @@ export default function VersionsScreen() {
                 ) : selected.state === 'failed' ? (
                   <>
                     <span className="versions__preview-failed-title">Render failed</span>
+                    {/* One plain sentence first; the raw server text stays
+                        behind "Show details". */}
                     <span className="versions__preview-failed-reason">
-                      {selected.error ?? 'The render failed. Partial results are kept.'}
+                      <RevisionFailure error={selected.error} />
                     </span>
                   </>
                 ) : selectedRevision.isPending ? (

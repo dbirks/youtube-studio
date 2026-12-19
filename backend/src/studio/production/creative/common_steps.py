@@ -448,6 +448,40 @@ def _check_plain_failure(rows: list[CheckRow]) -> str:
     return "; ".join(parts) or "checks failed"
 
 
+#: Text of a render failure that says the renderer itself was unreachable (no
+#: answer, refused connection, unwritable spool) - nothing about the video.
+_RENDERER_UNREACHABLE_MARKERS = (
+    "did not finish within",  # RenderDeadlineError: the renderer did not answer in time
+    "connection refused",
+    "connection reset",
+    "network error",
+    "network is unreachable",
+    "permission denied",
+    "operation not permitted",
+    "read-only file system",
+    "no renderer",
+)
+
+
+def renderer_unreachable_summary(errors: list[str | None]) -> str | None:
+    """The plain reason when every render failure is an unreachable renderer.
+
+    Lines that failed because the renderer did not answer, refused the
+    connection or could not write the spool say nothing about the video: the
+    whole failure is the renderer. Returns None when any failure looks like a
+    real scene problem (compile errors, layout, ...), so the caller keeps its
+    detailed reason.
+    """
+    real = [str(error).strip() for error in errors if error and str(error).strip()]
+    if not real:
+        return None
+    for error in real:
+        lowered = error.lower()
+        if not any(marker in lowered for marker in _RENDERER_UNREACHABLE_MARKERS):
+            return None
+    return f"The renderer could not be reached: {real[0][:300]}"
+
+
 @DBOS.step(name="creative.store", preemptible=True)
 async def step_store_revision(
     revision_id_str: str,
@@ -530,6 +564,15 @@ async def step_store_revision(
             await session.commit()
     finally:
         await engine.dispose()
+    from studio.production.creative.db import refresh_project_status_line
+
+    # The project's status line must not keep saying "Producing the videos
+    # from the research treatments" once this finished video settles it.
+    await asyncio.to_thread(
+        refresh_project_status_line,
+        database_url(),
+        uuid.UUID(str(input_data["project_id"])),
+    )
     await asyncio.to_thread(
         _save_revision_extras,
         revision_id_str,

@@ -90,7 +90,7 @@ class InferenceClient:
         Retries after the first attempt on retryable failures (429, 5xx, connection,
         timeout). ``max_retries=0`` disables retrying.
     transport:
-        Optional ``httpx.BaseTransport`` (used by tests to avoid the network).
+        Optional ``httpx.AsyncBaseTransport`` (used by tests to avoid the network).
     """
 
     def __init__(
@@ -103,7 +103,7 @@ class InferenceClient:
         max_retries: int = 3,
         backoff_base_s: float = 0.5,
         backoff_max_s: float = 8.0,
-        transport: httpx.BaseTransport | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         if max_retries < 0:
             raise ValueError("max_retries must be >= 0")
