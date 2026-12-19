@@ -1,6 +1,6 @@
 # ADR 0016: Narration in the owner's own voice, recorded line by line
 
-- Status: Server side built and tested; frontend wiring in progress; acceptance proposed — accepted by implementation, David has not confirmed
+- Status: Built + tested (backend narration routes/checks and frontend Narrate screen + E2E tests committed and passing offline); acceptance proposed, David not confirmed
 - Date: 2026-12-17
 - Refines: [0006](0006-narration-and-captions.md) (synthetic narration stays the default)
 

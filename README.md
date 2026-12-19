@@ -4,10 +4,17 @@ A private, single-owner learning studio: talk about a topic, and a director agen
 drafts narrated Three.js Shorts, and — only with your explicit approval — publishes them to
 YouTube. It exists to build a better mental model for its owner, not to farm content.
 
-Status (2026-12-17): backend, frontend and renderer are implemented and tested offline.
-Decisions are recorded in [ADRs](docs/adr/README.md); what the code actually does per ADR is in
-the [audit table](docs/research/2026-12-17-adr-code-audit.md); open concerns are in
-[docs/research/README.md](docs/research/README.md).
+Status (2026-12-18): backend, frontend and renderer are implemented and tested offline,
+with live Docker Compose end-to-end runs producing videos from spoken notes on 2026-12-17/18
+(see [docs/overnight-log.md](docs/overnight-log.md)). Decisions are recorded in
+[ADRs](docs/adr/README.md) (through ADR 0021: claim quote-checking, script/scene method,
+picture-remark rebuilds, and `qwen4-35b-a3b` as the single text/vision model default).
+An earlier 2026-12-17 code audit lives in
+[docs/research/2026-12-17-adr-code-audit.md](docs/research/2026-12-17-adr-code-audit.md)
+and open concerns in [docs/research/README.md](docs/research/README.md) (both predate
+2026-12-18 additions such as `backend/src/studio/director/guidance_learning.py`,
+`backend/src/studio/director/review/`, `frontend/src/screens/narrate/`, and in-image CI
+attack verification).
 
 ## Requirements
 
@@ -60,7 +67,7 @@ server with `STUDIO_ROLES=api`).
   — backlog and open concerns; [docs/overnight-log.md](docs/overnight-log.md) — build log.
 - [design/](design/) — design handoff briefs.
 - [Dockerfile](Dockerfile), [docker/](docker/), [compose.yaml](compose.yaml),
-  [.github/workflows/ci.yml](.github/workflows/ci.yml) — image builds and CI (GHCR, main only).
+  [.github/workflows/ci.yml](.github/workflows/ci.yml) — image builds and CI (GHCR push on `main` only; GitHub Actions currently does not run due to an account Actions billing block — see [docs/deployment.md](docs/deployment.md)).
 
 ## What is NOT tested
 
@@ -68,8 +75,12 @@ server with `STUDIO_ROLES=api`).
 - **Real YouTube.** The publisher was tested only against a fake server; the Google API has
   never been called. No publish has ever happened.
 - **Kubernetes / Tailnet.** The owner handles deployment; the renderer container needs
-  unprivileged user namespaces on the cluster, which is untested there. The app, director and database containers were run locally
-  with Docker Compose on 2026-12-17, with a spoken note and real models.
+  unprivileged user namespaces on the cluster, which is untested there. The app, director,
+  renderer, and database containers were run locally with Docker Compose on 2026-12-17/18,
+  with spoken notes and real models.
+- **GitHub Actions CI.** `.github/workflows/ci.yml` is defined and validated with `actionlint`,
+  and the `attack` image stage was verified locally, but GitHub Actions has not executed
+  remotely because the account's Actions billing is blocked.
 - **Voices.** Nobody has listened to the default voice; pronunciation gaps are listed in
   [docs/research/README.md](docs/research/README.md).
 

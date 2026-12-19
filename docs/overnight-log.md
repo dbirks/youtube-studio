@@ -213,3 +213,16 @@ Decisions made while building without David present, and what was observed. Newe
 - 2026-12-18 21:40: the model endpoint no longer serves deepseek-v4-1-flash (404); a spoken review remark stalled in the
   director. Qwen4 reads images correctly (tested on a real frame), so the director and vision defaults are now
   qwen4-35b-a3b (ADR 0021, reversible through settings). The pi DeepSeek worker lane also points at Qwen4 until it returns.
+- 2026-12-18 21:50, usefulness pass 2 (Docker app, Qwen4 director):
+  - Spoken feedback on "One Layer or Two" now rebuilds the scene with the scene method: the name-tag piles are gone and
+    the stack lights two bands at "two designated layers" and one at "a single layer is sufficient". But the script
+    step still rewrote the words for picture-only remarks (the request pasted into the first sentence, model names
+    replaced by "one system"), all tags were dropped where "most" was asked, and the before/after check compared
+    frames at 0 ms (empty) and said "Not done". Briefed: classify before the script step, compare at the named sentences.
+  - The cleanup turned the recogniser's "in Graham" into "Qwen" (should be Engram); briefed: cleanup gets the project's
+    vocabulary and glossary heard_as.
+  - A voice note that failed (model 404) left "still finishing the transcript" forever with no retry; briefed.
+  - A new-topic note from Home ("a second try… short videos, about a minute each") was turned into review remarks on an
+    existing video and started a revision of it (stopped). Briefed: a non-review note is review feedback only when it
+    clearly refers to an existing video.
+  - Home: the poster box is empty, "1 running" with nothing visibly running, five unexplained Retry buttons.

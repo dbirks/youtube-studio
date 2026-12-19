@@ -1,6 +1,6 @@
 # ADR 0011: Isolate generated code and deliver container images
 
-- Status: Proposed
+- Status: Built + tested (OCI images and in-image attack suite verified locally; CI wired; source fetch runs in-process with SSRF guard; cluster deployment untested); acceptance proposed, David not confirmed
 - Date: 2026-12-16
 
 ## Context

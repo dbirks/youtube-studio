@@ -14,22 +14,23 @@ Records agreed product and architectural decisions. Accepted means the owner agr
 | [0008](0008-pydantic-ai-dbos.md) | Pydantic AI Harness and DBOS | Accepted |
 | [0009](0009-publishing-boundaries.md) | Single channel, playlists, explicit publishing approval | Accepted |
 | [0010](0010-living-editorial-guidance.md) | Living teaching and visual guidance | Accepted |
-| [0011](0011-isolation-and-delivery.md) | Isolate generated code and deliver container images | Proposed |
+| [0011](0011-isolation-and-delivery.md) | Isolate generated code and deliver container images | Built + tested (in-image attack verified locally; cluster untested); acceptance proposed, David not confirmed |
 | [0012](0012-durable-dispatch.md) | Plain DBOS child workflows for agent tasks | Accepted |
 | [0013](0013-render-isolation.md) | Separate renderer process, one bubblewrap sandbox per job | Accepted |
 | [0014](0014-one-upload-per-approval.md) | One upload per approval, claimed on the database clock | Built + tested; acceptance proposed, David not confirmed |
 | [0015](0015-renderer-skips-unchanged-frames.md) | Renderer skips frames whose state did not change | Built + tested; acceptance proposed, David not confirmed |
-| [0016](0016-narration-in-owners-voice.md) | Narration in the owner's own voice, line by line | Server built + tested; acceptance proposed, David not confirmed |
+| [0016](0016-narration-in-owners-voice.md) | Narration in the owner's own voice, line by line | Built + tested (backend + frontend Narrate screen + offline tests); acceptance proposed, David not confirmed |
 | [0017](0017-model-split.md) | Which model does which step, with measured speeds | Built + tested; director/vision models superseded by [0021](0021-one-model-after-deepseek-left-the-endpoint.md); David not confirmed |
 | [0018](0018-claims-checked-against-their-quotes.md) | Every claim is checked against its quote before anything is built on it | Accepted by the orchestrator as a reversible choice; David has not confirmed |
 | [0019](0019-how-scripts-and-scenes-are-written.md) | Scripts and scenes are written from the owner's words, the checked facts and one example — not from pages of rules | Accepted by the orchestrator as a reversible choice; David has not confirmed |
 | [0020](0020-picture-remarks-rebuild-the-scene-with-the-scene-method.md) | A picture remark rebuilds the scene with the scene method; the quote names the sentence | Accepted by the orchestrator as a reversible choice from the owner's brief; David has not confirmed |
 | [0021](0021-one-model-after-deepseek-left-the-endpoint.md) | One model for every text and image step after DeepSeek left the endpoint | Accepted by the orchestrator as a reversible choice; David has not confirmed |
 
-Note (2026-12-17): ADR 0011 is built and tested (see the implementation-status note in that
-file); its status change to "accepted by implementation, David has not confirmed" is proposed
-there, pending David's confirmation. A code-vs-ADR audit table lives in
-[docs/research/2026-12-17-adr-code-audit.md](../research/2026-12-17-adr-code-audit.md).
+Note (2026-12-18): ADR 0011 and ADR 0016 were updated from observed code and local verification
+(in-image attack suite in `docker/renderer.Dockerfile` and committed `frontend/src/screens/narrate/`),
+pending David's confirmation. An earlier code-vs-ADR audit table lives in
+[docs/research/2026-12-17-adr-code-audit.md](../research/2026-12-17-adr-code-audit.md) (predates
+2026-12-18 additions including ADRs 0018–0021, guidance learning, and review-to-remarks).
 
 ## Template
 
