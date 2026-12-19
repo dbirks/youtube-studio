@@ -1,6 +1,6 @@
 # ADR 0017: Which model does which step, with measured speeds
 
-- Status: Built and tested; acceptance proposed — accepted by implementation, David has not confirmed
+- Status: Built and tested; the director and image/vision model choice is superseded by [0021](0021-one-model-after-deepseek-left-the-endpoint.md); David has not confirmed
 - Date: 2026-12-17
 - Refines: [0006](0006-narration-and-captions.md) (model/aligner selection was open), [0008](0008-pydantic-ai-dbos.md) (model choice per step)
 

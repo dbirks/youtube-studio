@@ -16,8 +16,8 @@ from sqlalchemy import create_engine, text
 from studio.config import Settings
 from studio.core.inference import dev_fallback_base_url as _dev_fallback_base_url
 
-DEFAULT_DIRECTOR_MODEL = "deepseek-v4-1-flash"
-DEFAULT_IMAGE_MODEL = "deepseek-v4-1-flash"
+DEFAULT_DIRECTOR_MODEL = "qwen4-35b-a3b"
+DEFAULT_IMAGE_MODEL = "qwen4-35b-a3b"
 DEFAULT_TASK_MODEL = "qwen4-35b-a3b"
 DEFAULT_DBOS_SCHEMA = "dbos_director"
 

@@ -210,3 +210,6 @@ Decisions made while building without David present, and what was observed. Newe
   scene.ts in one blind call (no plan, preview or judge), and the remark was pinned at 0 ms because the speech started
   before playback. Briefed: picture remarks rebuild the scene with the scene method, the quote names the sentence.
 - Usefulness: the review panel shows the spoken form "En-gram's" instead of the written "Engram's".
+- 2026-12-18 21:40: the model endpoint no longer serves deepseek-v4-1-flash (404); a spoken review remark stalled in the
+  director. Qwen4 reads images correctly (tested on a real frame), so the director and vision defaults are now
+  qwen4-35b-a3b (ADR 0021, reversible through settings). The pi DeepSeek worker lane also points at Qwen4 until it returns.

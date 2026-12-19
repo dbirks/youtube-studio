@@ -74,8 +74,8 @@ def test_capability_and_depth_policy():
 
 def test_models_from_settings_table(director_settings: Settings):
     models_cfg, limits = load_runtime_config(director_settings)
-    assert models_cfg.director_model == "deepseek-v4-1-flash"
-    assert models_cfg.image_model == "deepseek-v4-1-flash"
+    assert models_cfg.director_model == "qwen4-35b-a3b"
+    assert models_cfg.image_model == "qwen4-35b-a3b"
     assert models_cfg.task_model == "qwen4-35b-a3b"
     assert limits.max_concurrent_tasks == 3
     assert limits.max_depth == 2
@@ -96,7 +96,7 @@ def test_models_from_settings_table(director_settings: Settings):
         needs_images=False,
         expected_artifact="notes",
     )
-    assert resolve_task_model(img_task, models_cfg) == "deepseek-v4-1-flash"
+    assert resolve_task_model(img_task, models_cfg) == "qwen4-35b-a3b"
     assert resolve_task_model(txt_task, models_cfg) == "qwen4-35b-a3b"
 
     eng = create_engine(director_settings.database_url)

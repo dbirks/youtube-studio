@@ -17,7 +17,7 @@ from typing import Any
 # Model defaults, updated from live evidence (script / scene code comparisons).
 DEFAULT_SCRIPT_MODEL = "qwen4-35b-a3b"
 DEFAULT_SCENE_MODEL = "qwen4-35b-a3b"
-DEFAULT_VISION_MODEL = "deepseek-v4-1-flash"
+DEFAULT_VISION_MODEL = "qwen4-35b-a3b"
 
 #: Scripts target measured narration duration in these bounds (seconds).
 MIN_DURATION_S = 45.0
