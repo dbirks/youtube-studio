@@ -1436,19 +1436,27 @@ def test_revise_words_commitment_only_replacement_keeps_the_previous_text():
 
 
 def test_apply_candidate_titles_stores_the_title_where_the_app_reads_it(database_url):
-    """The division's title lands in candidate.title (12:38 fault 1)."""
+    """The division's title lands in candidate.title (12:38 fault 1).
+
+    Division items are positional (one per video, in angle order), so each
+    item titles the project's candidate at that position - read from the
+    stored rows, never a recomputed id (a second research round adds its own
+    candidates with run-scoped ids; tests/production_creative/
+    test_round_two_titles.py and tests/director/test_round_two_candidates.py
+    cover that)."""
     import uuid
 
     from sqlalchemy import text
 
-    from studio.director.db import det_uuid, get_sync_engine, utcnow
+    from studio.director.db import get_sync_engine, utcnow
     from studio.production.creative.scripting.owner import apply_candidate_titles
 
     from .helpers import seed_base
 
     seeded = seed_base(database_url)
     project_id = uuid.UUID(seeded["project_id"])
-    cand_id = det_uuid(f"candidate:{project_id}:0")
+    first_id = uuid.UUID(seeded["candidate_id"])
+    second_id = uuid.uuid4()
     eng = get_sync_engine(database_url)
     with eng.begin() as conn:
         conn.execute(
@@ -1457,25 +1465,28 @@ def test_apply_candidate_titles_stores_the_title_where_the_app_reads_it(database
                 "updated_at) VALUES (:id, :pid, :title, :idea, :pos, :now, :now)"
             ),
             {
-                "id": cand_id,
+                "id": second_id,
                 "pid": project_id,
                 "title": "Old title",
                 "idea": "idea",
-                "pos": 0,
+                "pos": 1,
                 "now": utcnow(),
             },
         )
     apply_candidate_titles(
         database_url,
         project_id,
-        {"items": [{"title": "The table beside the stack"}, {"title": ""}]},
+        {"items": [{"title": "The table beside the stack"}, {"title": "The conveyor"}]},
     )
     with eng.begin() as conn:
-        row = conn.execute(
-            text("SELECT title FROM candidate WHERE id = :cid"), {"cid": cand_id}
-        ).first()
-    assert row is not None
-    assert row[0] == "The table beside the stack"
+        rows = dict(
+            conn.execute(
+                text("SELECT id, title FROM candidate WHERE project_id = :pid"),
+                {"pid": project_id},
+            ).all()
+        )
+    assert rows[first_id] == "The table beside the stack"
+    assert rows[second_id] == "The conveyor"
 
 
 def test_load_sibling_videos_lists_the_other_candidates(database_url):

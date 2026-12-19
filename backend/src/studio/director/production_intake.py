@@ -20,7 +20,11 @@ gate and the research-to-production handoff.
   or workspace directory present) is a normal render, however long it takes.
 - When research finishes (an ``explore``/``more`` run marked done with
   treatments), one transaction creates the first revision per picked treatment
-  (up to 4) plus its ``start_produce`` outbox row, at most once per run.
+  (up to 4) plus its ``start_produce`` outbox row, at most once per run. When
+  one owner note started several research runs, the handoff waits until every
+  sibling ended and then takes up to 4 treatments across the finished ones
+  (round-robin in run creation order, near-duplicate titles dropped), so one
+  note never queues more than four new videos.
 """
 
 from __future__ import annotations
@@ -49,7 +53,7 @@ from studio.director.db import (
     run_idempotent_effect,
     utcnow,
 )
-from studio.director.explore_steps import get_runtime_settings
+from studio.director.explore_steps import candidate_slots, get_runtime_settings
 from studio.director.policy import plain_style
 from studio.production.creative import retry_revision, start_produce, start_revise
 from studio.production.creative.config import creative_settings
@@ -563,6 +567,11 @@ def _make_gated_render(limit: int, real_render: Any) -> Any:
 
 MAX_TREATMENTS = 4  # contract: research writes up to 4 treatments
 
+#: Project status lines around the research handoff.
+READY_LINE = "Research brief and four treatments ready"
+WAITING_LINE = "Waiting for the other research on this note"
+PRODUCING_LINE = "Producing the videos from the research treatments"
+
 
 def _default_voice(conn: Connection) -> dict[str, str]:
     row = conn.execute(text("SELECT data FROM setting WHERE section = 'voices'")).first()
@@ -585,7 +594,11 @@ def _load_mental_object(conn: Connection, project_id: uuid.UUID) -> dict[str, An
 
 
 def _treatments_for_run(
-    conn: Connection, run_id: uuid.UUID, project_id: uuid.UUID
+    conn: Connection,
+    run_id: uuid.UUID,
+    project_id: uuid.UUID,
+    *,
+    allow_project_fallback: bool = True,
 ) -> list[dict[str, Any]]:
     row = conn.execute(
         text(
@@ -594,7 +607,7 @@ def _treatments_for_run(
         ),
         {"rid": run_id},
     ).first()
-    if row is None:
+    if row is None and allow_project_fallback:
         row = conn.execute(
             text(
                 "SELECT content FROM artifact WHERE kind = 'treatments' "
@@ -618,18 +631,211 @@ def _candidate_idea(treatment: dict[str, Any]) -> str:
     )
 
 
+def _norm_note(note: str | None) -> str:
+    return " ".join((note or "").split()).casefold()
+
+
+def _note_group(
+    conn: Connection, run_row: dict[str, Any], project_id: uuid.UUID
+) -> list[dict[str, Any]]:
+    """The research runs of one owner note, in run creation order.
+
+    Two runs belong to the same note when they carry the same note text
+    (triage copies the item's goal/quote onto every run it starts) or when
+    the same triage message started them: the triage effect keys
+    (``triage:addition:<message>:<idx>`` and friends) carry the message id
+    and their stored results carry the run ids (``triage_steps.py``).
+    """
+    rows = (
+        conn.execute(
+            text(
+                "SELECT id, state, note, created_at FROM run "
+                "WHERE project_id = :pid AND kind IN ('explore', 'more') "
+                "ORDER BY created_at, id"
+            ),
+            {"pid": project_id},
+        )
+        .mappings()
+        .all()
+    )
+    members = {str(r["id"]): dict(r) for r in rows}
+    if str(run_row["id"]) not in members:
+        members[str(run_row["id"])] = dict(run_row)
+    wanted = {str(run_row["id"])}
+    note_key = _norm_note(run_row.get("note"))
+    if note_key:
+        for rid, member in members.items():
+            if _norm_note(member.get("note")) == note_key:
+                wanted.add(rid)
+    effect_rows = (
+        conn.execute(
+            text(
+                "SELECT key, result FROM director_effect "
+                "WHERE key ~ '^triage:(new_project|fallback_project|addition):'"
+            )
+        )
+        .mappings()
+        .all()
+    )
+    message_ids: set[str] = set()
+    for effect_row in effect_rows:
+        result = effect_row["result"]
+        if not isinstance(result, dict):
+            continue
+        if str(result.get("run_id") or "") == str(run_row["id"]):
+            parts = str(effect_row["key"]).split(":")
+            if len(parts) == 4:
+                message_ids.add(parts[2])
+    if message_ids:
+        for effect_row in effect_rows:
+            parts = str(effect_row["key"]).split(":")
+            if len(parts) != 4 or parts[2] not in message_ids:
+                continue
+            result = effect_row["result"]
+            if isinstance(result, dict) and str(result.get("run_id") or "") in members:
+                wanted.add(str(result["run_id"]))
+    return [
+        members[rid]
+        for rid in sorted(wanted, key=lambda r: (members[r]["created_at"], str(members[r]["id"])))
+    ]
+
+
+def _group_has_active(group: list[dict[str, Any]]) -> bool:
+    return any(member["state"] in ("queued", "running") for member in group)
+
+
+def _stored_candidate_slots(
+    conn: Connection, *, project_id: uuid.UUID, run_id: uuid.UUID, count: int
+) -> list[tuple[uuid.UUID, int]]:
+    """The candidate slots of a research run, in treatment order.
+
+    The persist step stores the ids it wrote (``candidates:<run>`` effect
+    result); they are used when they agree with the deterministic scheme.
+    A result that disagrees is from the collision bug (later runs stored the
+    legacy project+position ids) or incomplete, so the deterministic scheme
+    is recomputed instead - which gives the first research run its legacy
+    ids and every later run run-scoped ids.
+    """
+    computed = candidate_slots(conn, project_id=project_id, run_id=run_id, count=count)
+    row = conn.execute(
+        text("SELECT result FROM director_effect WHERE key = :k"),
+        {"k": f"candidates:{run_id}"},
+    ).first()
+    result = dict(row[0]) if row and isinstance(row[0], dict) else {}
+    ids = [str(i) for i in (result.get("candidate_ids") or [])]
+    positions: list[Any] = list(result.get("positions") or [])
+    if count == 0 or len(ids) != count:
+        return computed
+    try:
+        stored = [uuid.UUID(i) for i in ids]
+    except ValueError:
+        return computed
+    if stored != [cid for cid, _ in computed]:
+        return computed
+    slots: list[tuple[uuid.UUID, int]] = []
+    for pos, (cid, default_position) in enumerate(computed):
+        position = positions[pos] if pos < len(positions) else None
+        if position is None:
+            position = conn.execute(
+                text("SELECT position FROM candidate WHERE id = :cid"),
+                {"cid": cid},
+            ).scalar_one_or_none()
+        slots.append((cid, int(position) if position is not None else default_position))
+    return slots
+
+
+def _title_key(treatment: dict[str, Any]) -> str:
+    """Near-duplicate test for treatment titles: same words, any case or spacing."""
+    title = " ".join(str(treatment.get("title") or "").split()).casefold()
+    return re.sub(r"[^\w\s]", "", title).strip()
+
+
+def _pick_group_treatments(
+    conn: Connection, group: list[dict[str, Any]], project_id: uuid.UUID
+) -> list[dict[str, Any]]:
+    """Up to MAX_TREATMENTS treatments across the finished siblings of one note.
+
+    Round-robin in run creation order, dropping near-duplicate titles, so
+    several runs started by one note never queue more than four new videos.
+    Deterministic, no model call: the same group always picks the same
+    treatments. A single-run group keeps the legacy fallback to the project's
+    newest treatments artifact; siblings never borrow each other's.
+    """
+    single = len(group) == 1
+    # str(run id) -> [run id, treatments, next index]; insertion order is the
+    # group order (run creation order), which the round-robin follows.
+    runs_data: dict[str, list[Any]] = {}
+    for run_row in group:
+        if run_row["state"] != "done":
+            continue
+        rid = uuid.UUID(str(run_row["id"]))
+        treatments = _treatments_for_run(conn, rid, project_id, allow_project_fallback=single)
+        if treatments:
+            runs_data[str(rid)] = [rid, treatments, 0]
+    slots_by_run = {
+        key: _stored_candidate_slots(
+            conn, project_id=project_id, run_id=entry[0], count=len(entry[1])
+        )
+        for key, entry in runs_data.items()
+    }
+    picks: list[dict[str, Any]] = []
+    seen_titles: set[str] = set()
+    while len(picks) < MAX_TREATMENTS:
+        progressed = False
+        for key, entry in runs_data.items():
+            rid, treatments, idx = entry
+            if idx >= len(treatments) or len(picks) >= MAX_TREATMENTS:
+                continue
+            progressed = True
+            entry[2] = idx + 1
+            treatment = treatments[idx]
+            key_title = _title_key(treatment)
+            if not key_title or key_title in seen_titles:
+                continue
+            seen_titles.add(key_title)
+            candidate_id, position = slots_by_run[key][idx]
+            picks.append(
+                {
+                    "run_id": rid,
+                    "candidate_id": candidate_id,
+                    "position": position,
+                    "treatment": treatment,
+                }
+            )
+        if not progressed:
+            break
+    return picks
+
+
 def _handoff_run(conn: Connection, run_id: uuid.UUID, project_id: uuid.UUID) -> dict[str, Any]:
-    """One transaction: the first revision per picked treatment plus its
-    start_produce outbox row. Candidates already produced elsewhere are skipped,
-    so a project is never produced twice for the same treatment."""
-    treatments = _treatments_for_run(conn, run_id, project_id)
+    """One transaction: the note's new videos and their start_produce outbox rows.
+
+    Candidates belong to the research run that wrote them, so a second note
+    adds new candidates instead of renaming the first round's; a candidate
+    that already has a revision is never produced again. When one note
+    started several research runs, the picks are taken across all finished
+    siblings (round-robin, at most MAX_TREATMENTS new videos).
+    """
+    run_row = (
+        conn.execute(
+            text("SELECT id, state, note, created_at FROM run WHERE id = :id"), {"id": run_id}
+        )
+        .mappings()
+        .first()
+    )
+    if run_row is None:
+        return {"created": 0, "run_id": str(run_id), "project_id": str(project_id)}
+    group = _note_group(conn, dict(run_row), project_id)
+    picks = _pick_group_treatments(conn, group, project_id)
     mental_object = _load_mental_object(conn, project_id)
     voice = _default_voice(conn)
     now = utcnow()
     created = 0
-    for pos, treatment in enumerate(treatments):
-        candidate_id = det_uuid(f"candidate:{project_id}:{pos}")
-        title = plain_style(str(treatment.get("title") or f"Candidate {pos + 1}"), max_len=250)
+    for pick in picks:
+        treatment = pick["treatment"]
+        candidate_id = pick["candidate_id"]
+        position = pick["position"]
+        title = plain_style(str(treatment.get("title") or f"Candidate {position + 1}"), max_len=250)
         conn.execute(
             text(
                 """
@@ -645,7 +851,7 @@ def _handoff_run(conn: Connection, run_id: uuid.UUID, project_id: uuid.UUID) -> 
                 "pid": project_id,
                 "title": title,
                 "idea": plain_style(_candidate_idea(treatment), max_len=4000),
-                "pos": pos,
+                "pos": position,
                 "now": now,
             },
         )
@@ -734,12 +940,51 @@ def _handoff_run(conn: Connection, run_id: uuid.UUID, project_id: uuid.UUID) -> 
                 "status_line = :line, updated_at = :now WHERE id = :pid"
             ),
             {
-                "line": "Producing the videos from the research treatments",
+                "line": PRODUCING_LINE,
                 "now": now,
                 "pid": project_id,
             },
         )
+    else:
+        row = conn.execute(
+            text("SELECT status_line FROM project WHERE id = :pid"), {"pid": project_id}
+        ).first()
+        if row is not None and str(row[0] or "") == WAITING_LINE:
+            # Nothing new to make (this note's videos are already queued):
+            # the project reads as ready again, not as waiting.
+            conn.execute(
+                text(
+                    "UPDATE project SET state = 'idle', "
+                    "status_line = :line, updated_at = :now WHERE id = :pid"
+                ),
+                {
+                    "line": READY_LINE,
+                    "now": now,
+                    "pid": project_id,
+                },
+            )
     return {"created": created, "run_id": str(run_id), "project_id": str(project_id)}
+
+
+def _mark_waiting_if_ready(conn: Connection, project_id: uuid.UUID) -> None:
+    """One plain line while the note's other research runs are still going.
+
+    Only the research-ready line is replaced, so newer work (another note,
+    a failure, production) is never overwritten by a waiting marker.
+    """
+    proj = conn.execute(
+        text("SELECT state, status_line FROM project WHERE id = :pid"), {"pid": project_id}
+    ).first()
+    if proj is None:
+        return
+    state, line = str(proj[0] or ""), str(proj[1] or "")
+    if line == WAITING_LINE or line != READY_LINE or state not in ("idle", "researching"):
+        return
+    conn.execute(
+        text("UPDATE project SET status_line = :line, updated_at = :now WHERE id = :pid"),
+        {"line": WAITING_LINE, "now": utcnow(), "pid": project_id},
+    )
+    append_event_sync(conn, "project.updated", project_id, project_id)
 
 
 def sweep_research_handoffs(database_url: str) -> int:
@@ -747,14 +992,18 @@ def sweep_research_handoffs(database_url: str) -> int:
 
     A run is handed off at most once (a ``director_effect`` row plus
     deterministic ids), in one transaction per run: candidate, first revision,
-    produce run and start_produce outbox row together.
+    produce run and start_produce outbox row together. When the run's note
+    started several research runs, the handoff waits until all of them ended
+    and then takes up to MAX_TREATMENTS treatments across the finished ones;
+    while a sibling still runs, the project says it is waiting for the other
+    research on this note.
     """
     eng = get_sync_engine(database_url)
     with eng.connect() as conn:
         rows = (
             conn.execute(
                 text(
-                    "SELECT r.id, r.project_id FROM run r "
+                    "SELECT r.id, r.project_id, r.note FROM run r "
                     "WHERE r.kind IN ('explore', 'more') AND r.state = 'done' "
                     "AND NOT EXISTS (SELECT 1 FROM director_effect de "
                     "WHERE de.key = 'produce_handoff:' || r.id::text) "
@@ -769,6 +1018,11 @@ def sweep_research_handoffs(database_url: str) -> int:
         run_id = row["id"]
         project_id = row["project_id"]
         try:
+            with eng.begin() as conn:
+                group = _note_group(conn, dict(row), project_id)
+                if _group_has_active(group):
+                    _mark_waiting_if_ready(conn, project_id)
+                    continue
             result = run_idempotent_effect(
                 database_url,
                 f"produce_handoff:{run_id}",

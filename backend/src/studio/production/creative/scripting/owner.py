@@ -276,20 +276,32 @@ def apply_candidate_titles(database_url: str, project_id: uuid.UUID, plan: dict[
 
     The app shows ``candidate.title`` (``serializers.candidate_dict``). The
     division is made once per project and stored, so re-applying it writes the
-    same titles: the result is the same after a crash. Candidates are found by
-    their deterministic id ``candidate:<project>:<position>`` (the order the
-    division was made in), so a missing candidate is simply skipped.
+    same titles: the result is the same after a crash. Division items are in
+    the order the candidates were made in, so item *i* titles the project's
+    candidate at position *i* - read from the stored candidate rows, never
+    recomputed from a deterministic id (a second research round adds its own
+    candidates with run-scoped ids; seen live 2026-12-19). Candidates beyond
+    the plan keep the title the research wrote them.
     """
     items = plan.get("items") or []
     eng = get_sync_engine(database_url)
     now = utcnow()
     with eng.begin() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT id FROM candidate WHERE project_id = :pid "
+                "ORDER BY position ASC, created_at ASC"
+            ),
+            {"pid": project_id},
+        ).all()
+        cand_ids = [row[0] for row in rows]
         for pos, item in enumerate(items):
             title = str(item.get("title") or "").strip()
             if not title:
                 continue
-            cand_id = det_uuid(f"candidate:{project_id}:{pos}")
+            if pos >= len(cand_ids):
+                break
             conn.execute(
                 text("UPDATE candidate SET title = :title, updated_at = :now WHERE id = :cid"),
-                {"title": title, "now": now, "cid": cand_id},
+                {"title": title, "now": now, "cid": cand_ids[pos]},
             )

@@ -159,6 +159,28 @@ One append-only table with a monotonic `seq`. Each event has `id: <seq>` and an 
   `project.updated`, `message.created` and `message.updated` events refetch the page so parts appear
   as the director writes them.
 
+## Research handoff
+When a research run (`explore`/`more`) finishes, the director's sweep queues its first videos: one `candidate`
+per treatment (at most `MAX_TREATMENTS` = 4), its first `revision` (`queued`), its `produce` run and its
+`start_produce` outbox row, in one transaction per run with deterministic ids, so a worker restart never queues
+a video twice.
+
+- Candidates belong to the research run that wrote them. A project's very first research run keeps the historic
+  ids `candidate:<project>:<position>`; every later run writes `candidate:<project>:<run>:<position>` with
+  positions continuing after the project's current maximum, so a second note adds new candidates instead of
+  renaming the first round's (seen live 2026-12-19). The run's candidate ids are stored in the
+  `candidates:<run>` effect result and the handoff and `apply_candidate_titles` read the stored ids instead of
+  recomputing them. A candidate that already has a revision is never overwritten and never queued again.
+- One owner note produces at most 4 new videos. When triage starts several research runs from one note (runs
+  carrying the same note text, or started by the same triage message), the handoff waits until every sibling
+  run has ended (`done`/`failed`/`cancelled`) and then takes up to 4 treatments across the finished siblings -
+  round-robin in run creation order, dropping near-duplicate titles - deterministically, with no model call.
+  While a sibling still runs, the project status line reads "Waiting for the other research on this note";
+  once the handoff queues videos it reads "Producing the videos from the research treatments".
+- Migration 0012 repairs the pre-fix state generically: produced candidates whose words a later run overwrote
+  get their first revision's title and the earliest treatments artifact's idea back, and the zero-creation
+  `produce_handoff` effects of finished runs are cleared so the sweep hands them off again under these rules.
+
 ## Voices
 
 The owner tries voices and picks one. The inference endpoint has no voices-listing

@@ -1990,6 +1990,45 @@ async def step_synthesize_and_judge(
     )
 
 
+def candidate_slots(
+    conn: Connection, *, project_id: uuid.UUID, run_id: uuid.UUID, count: int
+) -> list[tuple[uuid.UUID, int]]:
+    """The (id, position) a research run gives its *count* candidates.
+
+    A project's very first research run keeps the legacy scheme
+    (``candidate:<project>:<pos>``) so the rows already stored keep their
+    ids; every later run is scoped to itself (``candidate:<project>:<run>:
+    <pos>``) and its positions continue after the project's current maximum,
+    so a second note adds new candidates instead of renaming the first
+    round's (seen live 2026-12-19). Callers store the returned ids (the
+    ``candidates:<run>`` effect result); the handoff and the title step read
+    them from there instead of recomputing from position.
+    """
+    run_row = conn.execute(
+        text("SELECT created_at FROM run WHERE id = :id"), {"id": run_id}
+    ).first()
+    first = run_row is None
+    if run_row is not None:
+        earlier = conn.execute(
+            text(
+                "SELECT 1 FROM run WHERE project_id = :pid "
+                "AND kind IN ('explore', 'more') "
+                "AND (created_at, id) < (:created, :rid) LIMIT 1"
+            ),
+            {"pid": project_id, "created": run_row[0], "rid": run_id},
+        ).first()
+        first = earlier is None
+    if first:
+        return [(det_uuid(f"candidate:{project_id}:{pos}"), pos) for pos in range(count)]
+    base = conn.execute(
+        text("SELECT COALESCE(MAX(position), -1) + 1 FROM candidate WHERE project_id = :pid"),
+        {"pid": project_id},
+    ).scalar_one()
+    return [
+        (det_uuid(f"candidate:{project_id}:{run_id}:{pos}"), base + pos) for pos in range(count)
+    ]
+
+
 @DBOS.step(name="director.explore.persist")
 async def step_persist_explore_outputs(
     project_id_str: str,
@@ -2095,10 +2134,14 @@ async def step_persist_explore_outputs(
             )
 
         def _upsert_candidates(conn: Connection) -> dict[str, Any]:
+            # Candidates belong to this run (the first research run of a
+            # project keeps the legacy ids); a candidate that already has a
+            # revision is never overwritten.
             now = utcnow()
+            slots = candidate_slots(conn, project_id=pid, run_id=rid, count=len(treatments))
             cand_ids: list[str] = []
-            for pos, tr in enumerate(treatments):
-                cid = det_uuid(f"candidate:{project_id_str}:{pos}")
+            positions: list[int] = []
+            for (cid, position), tr in zip(slots, treatments, strict=True):
                 idea_text = (
                     f"Mental model: {tr.mental_model}\n"
                     f"Spatial representation: {tr.spatial_representation}\n"
@@ -2117,6 +2160,9 @@ async def step_persist_explore_outputs(
                             title = EXCLUDED.title,
                             idea = EXCLUDED.idea,
                             updated_at = EXCLUDED.updated_at
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM revision WHERE revision.candidate_id = candidate.id
+                        )
                         """
                     ),
                     {
@@ -2124,12 +2170,13 @@ async def step_persist_explore_outputs(
                         "pid": pid,
                         "title": plain_style(tr.title, max_len=250),
                         "idea": plain_style(idea_text),
-                        "pos": pos,
+                        "pos": position,
                         "now": now,
                     },
                 )
                 cand_ids.append(str(cid))
-            return {"candidate_ids": cand_ids}
+                positions.append(position)
+            return {"candidate_ids": cand_ids, "positions": positions}
 
         run_idempotent_effect(cfg.database_url, f"candidates:{run_id_str}", _upsert_candidates)
 

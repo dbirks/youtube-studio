@@ -240,3 +240,28 @@ Decisions made while building without David present, and what was observed. Newe
   many clients already" (100) and failed 20 + 17 durable tests that pass alone. Raised the dev test container to
   max_connections=300 (ALTER SYSTEM + restart; local dev container only). The tests-under-load task makes the suite
   itself use fewer connections and wait on progress rather than fixed timeouts.
+- 2026-12-19 08:10, usefulness pass 3 (round-2 note from Home, Docker app on main 77e209c): the note was routed as new
+  work (three research runs on the lookup-table project), not as feedback on an old video (the note-routing fix holds);
+  the Sent page showed the transcript while the director worked. Seen and briefed: a stopped video's run stays
+  "running" forever, so the header says "1 running" and Home lists the project as "producing · 3 h 53 min in"
+  (stop-settles); failed research questions show the raw failure as orange paragraphs, the ready card's thumbnail is
+  an empty box, "N to start" opens Capture without starting (home-truth). Not briefed yet: the cleanup turned "DeepSeek's
+  Engram and Qwen's" into "DeepSeek's, Engram's, and Qwen's" (one system became two).
+- 2026-12-19 10:00: round 2 found a design flaw: candidates were keyed by project + position, so a second research pass
+  on the same project overwrote round 1's candidate titles and ideas, and the handoff produced nothing (the candidates
+  already had videos). One note also started three research runs, two of which wrote 4 treatments each. Briefed
+  round-two (run-scoped candidates, at most 4 new videos per note, repair of the overwritten rows).
+- 2026-12-19 11:30, round-two implemented (backend): candidates are now scoped to the research run that wrote them
+  (the project's first research run keeps the legacy `candidate:<project>:<pos>` ids for existing data; later runs
+  write `candidate:<project>:<run>:<pos>` with positions continuing after the current max), the run's ids are stored
+  in the `candidates:<run>` effect, and the handoff / `apply_candidate_titles` read the stored ids. A candidate with
+  a revision is never overwritten. One owner note -> at most 4 new videos: sibling runs (same note text or same
+  triage message) are waited on until all ended, then up to 4 treatments are taken round-robin in creation order,
+  near-duplicate titles dropped (deterministic, no model call). Status: "Waiting for the other research on this
+  note" while siblings run. Migration 0012 (idempotent, generic) restores overwritten produced candidates from
+  their first revision + the earliest treatments artifact and clears the zero-creation `produce_handoff` effects so
+  the sweep re-hands-off. Reversible choices: run-scoped ids keep the legacy scheme for first runs so no migration
+  of ids is needed; the note-group link is note text + triage effect keys (if triage ever stops copying the note,
+  siblings fall back to per-run handoffs - still never overwriting); near-duplicate titles are compared on case- and
+  punctuation-folded words (a title reworded beyond that produces a second video). Tests: tests/director/
+  test_round_two_candidates.py, tests/production_creative/test_round_two_titles.py.
