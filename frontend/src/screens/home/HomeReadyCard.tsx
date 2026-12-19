@@ -6,8 +6,9 @@
 
 import { useNavigate } from 'react-router';
 import type { Candidate, HomeReady as HomeReadyData, RevisionSummary } from '../../api/types';
-import { Poster, SectionLabel } from '../../ui';
+import { SectionLabel } from '../../ui';
 import { formatTimecode } from './format';
+import { ReadyPoster } from './ReadyPoster';
 
 /** The newest ready revision summary across candidates (poster source). */
 function latestReadyRevision(candidates: Candidate[]): RevisionSummary | null {
@@ -115,7 +116,7 @@ export function HomeReadyCard({ ready }: { ready: HomeReadyData }) {
   return (
     <div className="ready-card" data-testid="ready-card">
       <div className="ready-card__thumb">
-        <Poster src={posterRevision?.poster_url ?? null} alt="" />
+        <ReadyPoster revision={posterRevision} />
       </div>
       <div className="ready-card__body">
         <SectionLabel>READY FOR YOU</SectionLabel>

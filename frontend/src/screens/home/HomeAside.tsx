@@ -15,7 +15,14 @@ import { useNavigate } from 'react-router';
 import { useCaptureRetry, useTaskRetry, useTaskStop } from '../../api/queries';
 import type { ActivityItem, Card, HomeBanner, Message, Task } from '../../api/types';
 import { CardView, fallbackText } from '../../cards';
-import { Button, MicButton, ProgressBar, SectionLabel, Banner as WarnBanner } from '../../ui';
+import {
+  Button,
+  MicButton,
+  ProgressBar,
+  RevisionFailure,
+  SectionLabel,
+  Banner as WarnBanner,
+} from '../../ui';
 import { activityFor } from './activity';
 import { formatClock, formatElapsed, formatSpoken } from './format';
 import { useNowTick } from './screenHooks';
@@ -198,6 +205,16 @@ function ActivityRow({ item, now }: { item: ActivityItem; now: number }) {
   );
 }
 
+/** The plain summary of a failed research question stays this short: the
+ * raw failure runs to paragraphs and belongs behind "Show details"
+ * (home-truth: Home says only true, short things). */
+const FAILED_TASK_MAX_CHARS = 90;
+
+/**
+ * A failed research question: one plain muted line (the first sentence of
+ * the server error, capped), the full text behind "Show details" — the same
+ * pattern as RevisionFailure — and the Retry that re-queues the task.
+ */
 function FailedTaskRow({ task }: { task: Task }) {
   const retry = useTaskRetry();
   return (
@@ -213,9 +230,15 @@ function FailedTaskRow({ task }: { task: Task }) {
           Retry
         </button>
       </div>
-      <span className="working__detail working__detail--failed">
-        {task.error ?? 'The task failed.'}
-      </span>
+      {(task.error ?? '').trim() === '' ? (
+        <span className="working__detail">The task failed.</span>
+      ) : (
+        <RevisionFailure
+          error={task.error}
+          maxSummaryChars={FAILED_TASK_MAX_CHARS}
+          className="working__detail"
+        />
+      )}
     </div>
   );
 }

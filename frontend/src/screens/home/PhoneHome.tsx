@@ -11,14 +11,15 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Candidate, Card, HomeResponse, RevisionSummary } from '../../api/types';
 import { CardView, fallbackText, validateCard } from '../../cards';
-import { MicButton, Poster, SectionLabel, Sheet } from '../../ui';
+import { MicButton, SectionLabel, Sheet } from '../../ui';
+import { ReadyPoster } from './ReadyPoster';
 
 export interface PhoneHomeProps {
   data: HomeResponse;
 }
 
 /** The revision whose poster represents the ready project: suggested, else latest ready. */
-function posterRevision(ready: HomeResponse['ready']): RevisionSummary | null {
+function posterRevisionOf(ready: HomeResponse['ready']): RevisionSummary | null {
   if (ready === null) return null;
   const suggested = ready.project.suggested_revision_id;
   if (suggested !== null) {
@@ -104,7 +105,7 @@ export function PhoneHome({ data }: PhoneHomeProps) {
   const [sheetCard, setSheetCard] = useState<Card | null>(null);
   const firstQuestion = data.questions[0];
   const firstIdea = data.ideas[0];
-  const posterUrl = posterRevision(ready)?.poster_url ?? null;
+  const posterRevision = posterRevisionOf(ready);
 
   const lastDirectorMessage = [...data.messages]
     .reverse()
@@ -147,7 +148,7 @@ export function PhoneHome({ data }: PhoneHomeProps) {
         onClick={() => navigate(`/projects/${ready.project.id}/review`)}
       >
         <span className="phone-ready__thumb" aria-hidden="true">
-          <Poster src={posterUrl} alt="" />
+          <ReadyPoster revision={posterRevision} />
         </span>
         <span className="phone-ready__body">
           <SectionLabel>READY FOR YOU</SectionLabel>

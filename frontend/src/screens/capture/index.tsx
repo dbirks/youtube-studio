@@ -9,6 +9,7 @@ import type { CaptureSnapshot } from '../../capture/controller';
 import { CaptureLiveBanners, CaptureSessionBanners } from '../../capture/states';
 import { Icon } from '../../ui';
 import { SentFollowUp } from './SentFollowUp';
+import { requestStartTalk, takeStartTalkRequest } from './startTalk';
 import { Waveform } from './Waveform';
 import './capture.css';
 import {
@@ -34,7 +35,7 @@ declare global {
 // A tap on the Home mic means "start talking"; starting once the capture
 // screen mounts avoids a second tap and works even when the connection
 // dropped while Home was open (this module is loaded eagerly at app start).
-let pendingHomeTalk = false;
+// The N shortcut raises the same request from anywhere (startTalk.ts).
 if (typeof document !== 'undefined') {
   document.addEventListener(
     'click',
@@ -44,17 +45,11 @@ if (typeof document !== 'undefined') {
         target instanceof Element &&
         target.closest('button[aria-label="New voice note"]') !== null
       ) {
-        pendingHomeTalk = true;
+        requestStartTalk();
       }
     },
     true,
   );
-}
-
-function takeHomeTalkRequest(): boolean {
-  const pending = pendingHomeTalk;
-  pendingHomeTalk = false;
-  return pending;
 }
 
 export default function CaptureScreen() {
@@ -78,7 +73,10 @@ export default function CaptureScreen() {
   }, [controller]);
 
   useEffect(() => {
-    if (takeHomeTalkRequest()) void controller.start();
+    /* A pending start request (Home/phone mic click) starts the recording
+       when this screen mounts: the tap was the user gesture, so there is no
+       second tap. The N shortcut starts the controller before it mounts. */
+    if (takeStartTalkRequest()) void controller.start();
   }, [controller]);
 
   const live =

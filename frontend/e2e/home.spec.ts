@@ -236,6 +236,23 @@ test.describe('home: ready', () => {
   });
 });
 
+test.describe('home: N starts talking', () => {
+  test('N opens capture and starts right away, without a second tap', async ({ page }) => {
+    await openHome(page, 'ready', { width: 1440, height: 900 });
+    await page.keyboard.press('n');
+    await page.waitForURL('**/capture');
+    const capture = page.getByTestId('capture-screen');
+    await expect(capture).toBeVisible();
+    /* The key press is the user gesture: the screen must not sit on the
+       idle "Tap to talk" state waiting for another tap (home-truth item
+       3). In the headless browser with no microphone the start attempt
+       ends in the error state; with one it records. Either way it left
+       idle without a tap. */
+    await expect(capture).not.toHaveAttribute('data-state', 'idle');
+    await page.screenshot({ path: `${SCREENSHOTS}/home-n-shortcut-1440x900.png` });
+  });
+});
+
 test.describe('home: partial', () => {
   test('rendering candidate dashed with %, queued work, endpoint banner', async ({ page }) => {
     await openHome(page, 'partial', { width: 1440, height: 900 });

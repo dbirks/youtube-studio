@@ -32,15 +32,18 @@ export function firstSentence(text: string): string {
  * (with the check ring's "<label> failed: " prefix removed, so "Words
  * failed: the voice was unclear in 2 sentences." becomes the plain sentence).
  */
-export function plainFailureSummary(error: string | null | undefined): string {
+export function plainFailureSummary(
+  error: string | null | undefined,
+  maxSummaryChars: number = MAX_SUMMARY_CHARS,
+): string {
   const text = (error ?? '').trim();
   if (text === '') return 'The render failed. Partial results are kept.';
   if (RENDERER_UNREACHABLE.test(text)) return 'The renderer could not be reached.';
   const body = text.replace(FAILED_LABEL_PREFIX, '');
   const sentence = body === '' ? text : firstSentence(body);
   const trimmed =
-    sentence.length > MAX_SUMMARY_CHARS
-      ? `${sentence.slice(0, MAX_SUMMARY_CHARS - 1).trimEnd()}…`
+    sentence.length > maxSummaryChars
+      ? `${sentence.slice(0, maxSummaryChars - 1).trimEnd()}…`
       : sentence;
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
@@ -49,15 +52,18 @@ export interface RevisionFailureProps {
   /** The revision's raw server error (Revision.error). */
   error: string | null | undefined;
   className?: string;
+  /** Cap on the plain summary; the default keeps the check ring's longer
+   * one-liners, tighter screens (Home's failed work rows) ask for less. */
+  maxSummaryChars?: number;
 }
 
 /**
  * Failed revision, told truthfully: the plain summary first, the full server
  * text in a collapsed "Show details" when it adds anything.
  */
-export function RevisionFailure({ error, className }: RevisionFailureProps) {
+export function RevisionFailure({ error, className, maxSummaryChars }: RevisionFailureProps) {
   const text = (error ?? '').trim();
-  const summary = plainFailureSummary(text);
+  const summary = plainFailureSummary(text, maxSummaryChars);
   const showDetails = text !== '' && text !== summary;
   return (
     <span className={className} data-testid="revision-failure">

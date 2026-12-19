@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { startTalkNow } from '../screens/capture/startTalk';
 import { type Shortcut, ShortcutRegistry } from './shortcuts';
 
 /**
  * Wires the registry to window keydown and owns the "?" overlay state.
- * N navigates to /capture (handoff keyboard map).
+ * N starts the recording through the shared capture controller and navigates
+ * to /capture (handoff keyboard map): the key press is the user gesture, so
+ * recording starts in this task instead of waiting for a second tap
+ * (home-truth item 3).
  */
 export function useShortcuts(): {
   registry: ShortcutRegistry;
@@ -20,8 +24,14 @@ export function useShortcuts(): {
     const shortcuts: Shortcut[] = [
       {
         key: 'n',
-        description: 'New note — go to capture',
-        handler: () => navigate('/capture'),
+        description: 'New note — start recording',
+        handler: () => {
+          /* The key press is the user gesture: start the shared controller
+             in this very task — the recording must not wait for the Capture
+             screen to mount — then show it (home-truth item 3). */
+          startTalkNow();
+          navigate('/capture');
+        },
       },
       {
         key: '?',
