@@ -528,7 +528,10 @@ async def step_store_revision(
     from studio.production.media.store import ArtifactBundle, RevisionContent
 
     content = RevisionContent(
-        title=str(screen["title"]),
+        # The video's own title (the candidate), not the project's: the screen
+        # script's title is the topic the writer was given (seen 2026-12-18: four
+        # videos all stored as "Lookup tables in DeepSeek and Qwen models").
+        title=str(input_data.get("candidate_title") or screen["title"]),
         mental_object=dict(input_data.get("mental_object") or {}),
         script_rows=script_rows(screen, narration, timing),
         scene_rows=scene_rows(screen, timing),

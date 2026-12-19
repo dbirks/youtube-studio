@@ -108,6 +108,32 @@ async def _seed_ready_revision(
     return rev, source, claim
 
 
+async def _seed_project_with_revisions(session, revisions: list[tuple[int, str]]) -> list[Revision]:
+    """One project with several ready revisions carrying the given titles."""
+    project = Project(slug=f"export-{uuid.uuid4().hex[:8]}", title="Export test")
+    session.add(project)
+    await session.flush()
+    candidate = Candidate(project_id=project.id, title="Export test")
+    session.add(candidate)
+    await session.flush()
+    revs: list[Revision] = []
+    for number, title in revisions:
+        rev = Revision(
+            candidate_id=candidate.id,
+            project_id=project.id,
+            number=number,
+            state="ready",
+            duration_ms=4000,
+            title=title,
+            mental_object={"summary": "A shelf with one row per token."},
+            script_text="Real allocators reserve blocks of sixteen tokens.",
+        )
+        session.add(rev)
+        await session.flush()
+        revs.append(rev)
+    return revs
+
+
 async def _attach_files(session, media_dir: Path, rev: Revision) -> tuple[bytes, bytes, bytes]:
     mp4_bytes = _make_mp4(media_dir.parent / "clip.mp4")
     video_blob = store_bytes(media_dir, mp4_bytes)
@@ -217,6 +243,66 @@ async def test_export_unsafe_title_is_sanitized(core_client, core_settings, db_s
         assert re.fullmatch(r"[A-Za-z0-9._-]+", name), name
         assert ".." not in name and "/" not in name
     assert any(name.endswith("-video.mp4") for name in names)
+
+
+async def test_export_duplicate_titles_get_version_names(core_client, core_settings, db_session):
+    # Re-renders of one script can share a title; each export must still have
+    # its own file names, versioned by the revision number.
+    title = "Lookup tables in DeepSeek and Qwen models"
+    revs = await _seed_project_with_revisions(db_session, [(1, title), (2, title)])
+    await db_session.commit()
+    for rev in revs:
+        await _attach_files(db_session, core_settings.media_dir, rev)
+    await db_session.commit()
+
+    bases: list[str] = []
+    for rev in revs:
+        response = await core_client.get(f"/api/revisions/{rev.id}/export")
+        assert response.status_code == 200, response.text
+        names = zipfile.ZipFile(io.BytesIO(response.content)).namelist()
+        assert len(names) == 4
+        base = f"Lookup-tables-in-DeepSeek-and-Qwen-models-v{rev.number}"
+        expected = [
+            f"{base}-video.mp4",
+            f"{base}-captions.srt",
+            f"{base}-captions.vtt",
+            f"{base}-details.txt",
+        ]
+        assert sorted(names) == sorted(expected)
+        for name in names:
+            assert re.fullmatch(r"[A-Za-z0-9._-]+", name), name
+            assert ".." not in name and "/" not in name
+        assert response.headers["content-disposition"] == f'attachment; filename="{base}.zip"'
+        bases.append(base)
+    assert bases[0] != bases[1]
+
+
+async def test_export_same_title_in_different_projects_is_not_versioned(
+    core_client, core_settings, db_session
+):
+    # The version suffix only disambiguates within a project; a lone revision
+    # keeps the plain title even when another project repeats it.
+    title = "Why the Biggest Tables Live Off-Chip"
+    revs_a = await _seed_project_with_revisions(db_session, [(1, title)])
+    revs_b = await _seed_project_with_revisions(db_session, [(1, title)])
+    await db_session.commit()
+    for rev in [*revs_a, *revs_b]:
+        await _attach_files(db_session, core_settings.media_dir, rev)
+    await db_session.commit()
+
+    base = "Why-the-Biggest-Tables-Live-Off-Chip"
+    for rev in [*revs_a, *revs_b]:
+        response = await core_client.get(f"/api/revisions/{rev.id}/export")
+        assert response.status_code == 200, response.text
+        names = zipfile.ZipFile(io.BytesIO(response.content)).namelist()
+        expected = [
+            f"{base}-video.mp4",
+            f"{base}-captions.srt",
+            f"{base}-captions.vtt",
+            f"{base}-details.txt",
+        ]
+        assert sorted(names) == sorted(expected)
+        assert response.headers["content-disposition"] == f'attachment; filename="{base}.zip"'
 
 
 async def test_export_refuses_not_ready_revision(core_client, core_settings, db_session):

@@ -6,6 +6,7 @@ import pytest
 
 from studio.voice.align import TimedWrittenWord
 from studio.voice.captions import (
+    _wrap,
     build_cues,
     export_srt,
     export_vtt,
@@ -66,6 +67,59 @@ def test_lines_respect_width_and_count():
         assert len(cue.lines) <= 2
         for line in cue.lines:
             assert len(line) <= 32
+
+
+# --- two-line balance: wrapping never strands one word on its own line -------------
+
+
+def test_wrap_balances_the_observed_lone_last_word_cue():
+    # The real SRT stranded the final word: "that is far larger than what\nfits".
+    # Greedy wrapping fills the first line to the budget; the balanced split
+    # keeps both lines readable and within the same 32-char limit.
+    lines = _wrap("that is far larger than what fits", 32)
+    assert lines == ["that is far larger", "than what fits"]
+    assert all(len(line) <= 32 for line in lines)
+    assert min(map(len, lines)) * 3 >= max(map(len, lines))  # no line under 1/3
+    assert all(len(line.split()) > 1 for line in lines)  # no lone short word
+
+
+def test_wrap_keeps_single_lines_and_already_balanced_pairs():
+    # Balancing only touches skewed two-line splits; nothing else changes.
+    assert _wrap("that is far larger", 32) == ["that is far larger"]
+    assert _wrap("Modern GPUs make paging far simpler now", 32) == [
+        "Modern GPUs make paging far",
+        "simpler now",
+    ]
+
+
+def test_wrap_hard_cut_of_one_long_word_is_left_alone():
+    # A single over-long word is cut mid-word; there is no word boundary to
+    # rebalance around, so the greedy result stands.
+    text = "x" * 40 + " fits"
+    assert _wrap(text, 32) == ["x" * 32, "x" * 8 + " fits"]
+
+
+def test_build_cues_balance_a_wrapped_cue_no_lone_word():
+    # End to end: a six-word cue whose last word overflows the first line must
+    # not end up as "...is very / now"; the split is balanced instead.
+    words = _words(
+        [
+            ("Serving", 0.0, 0.2),
+            ("many", 0.2, 0.4),
+            ("concurrent", 0.4, 0.7),
+            ("is", 0.7, 0.85),
+            ("very", 0.85, 1.05),
+            ("now", 1.05, 1.25),
+        ]
+    )
+    cues = build_cues(words, audio_end_s=1.5)
+    assert len(cues) == 1
+    lines = cues[0].lines
+    assert len(lines) == 2
+    assert all(len(line) <= 32 for line in lines)
+    assert all(len(line.split()) >= 2 for line in lines)
+    assert min(map(len, lines)) * 3 >= max(map(len, lines))
+    assert validate_cues(cues, audio_duration_s=1.5) == []
 
 
 def test_minimum_duration_enforced_by_extending_into_gap():

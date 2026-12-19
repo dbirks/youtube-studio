@@ -113,6 +113,12 @@ export function findScriptLine(script: ScriptLine[], timeMs: number): ScriptLine
   for (const line of script) {
     if (timeMs >= line.start_ms && timeMs < line.end_ms) return line;
   }
+  // When the first spoken line starts within the first second, keep it active
+  // from 0:00 so SAYING doesn't show "—" during the opening breath.
+  const first = script[0];
+  if (first !== undefined && timeMs >= 0 && timeMs < first.start_ms && first.start_ms <= 1000) {
+    return first;
+  }
   return null;
 }
 
@@ -240,10 +246,15 @@ export function useReviewModel(projectId: string): ReviewModel {
     () => (revision === null ? null : findScene(revision.scenes, timeMs)),
     [revision, timeMs],
   );
-  const activeLine = useMemo(
-    () => (revision === null ? null : findScriptLine(revision.script, timeMs)),
-    [revision, timeMs],
-  );
+  const activeLine = useMemo(() => {
+    if (revision === null) return null;
+    const match = findScriptLine(revision.script, timeMs);
+    if (match !== null) return match;
+    if (!playing && timeMs === 0 && revision.script.length > 0) {
+      return revision.script[0] ?? null;
+    }
+    return null;
+  }, [revision, timeMs, playing]);
 
   const selectNeighbor = useCallback(
     (delta: number) => {

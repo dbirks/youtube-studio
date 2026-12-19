@@ -3,15 +3,10 @@
  * the script panel and in "Saying", and the claims the revision stands on.
  */
 
-import { render, screen } from '@testing-library/react';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import type { Revision } from '../../api/types';
-import { SidePanel } from './SidePanel';
-
-// jsdom has no scrollIntoView; the panel scrolls the active section into view.
-beforeAll(() => {
-  Element.prototype.scrollIntoView = vi.fn();
-});
+import { formatSourceLinkLabel, SidePanel } from './SidePanel';
 
 const CLAIMS = [
   {
@@ -130,5 +125,73 @@ describe('SidePanel', () => {
     expect(screen.getAllByText(/CLAIMS · 2/).length).toBeGreaterThan(0);
     expect(screen.getAllByText('One K and V row per token per layer.').length).toBeGreaterThan(0);
     expect(screen.getAllByText('The cache reads the table in blocks.').length).toBeGreaterThan(0);
+  });
+
+  it('formats claim URLs as short site name + title instead of raw URLs', () => {
+    expect(
+      formatSourceLinkLabel({
+        id: 's1',
+        title: 'https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/raw/main/config.json',
+        url: 'https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/raw/main/config.json',
+        retrieved_at: '2026-12-18T01:16:09Z',
+      }),
+    ).toBe('Hugging Face · DeepSeek-V4.1-Flash-1214/config.json');
+
+    expect(
+      formatSourceLinkLabel({
+        id: 's2',
+        title:
+          'https://raw.githubusercontent.com/huggingface/transformers/main/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py',
+        url: 'https://raw.githubusercontent.com/huggingface/transformers/main/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py',
+        retrieved_at: '2026-12-18T01:16:21Z',
+      }),
+    ).toBe('GitHub · transformers/modeling_qwen4_moe.py');
+
+    expect(
+      formatSourceLinkLabel({
+        id: 's3',
+        title:
+          '[2601.07372] Conditional Memory via Scalable Lookup: A New Axis of Sparsity for Large Language Models',
+        url: 'https://arxiv.org/abs/2601.07372',
+        retrieved_at: '2026-12-18T01:12:11Z',
+      }),
+    ).toMatch(/^arXiv · Conditional Memory via Scalable/);
+  });
+
+  it('renders short link text for claims without raw https URLs and scrolls internally', () => {
+    const scrollIntoViewSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoViewSpy;
+    const rawUrlClaim = {
+      id: 'cl-raw',
+      text: 'Config lists two engram tables.',
+      status: 'sourced' as const,
+      quote: null,
+      quote_verified: true,
+      locator: null,
+      source: {
+        id: 'src-hf',
+        title: 'https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/raw/main/config.json',
+        url: 'https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/raw/main/config.json',
+        retrieved_at: '2026-12-18T01:16:09Z',
+      },
+    };
+    const revWithUrlClaim: Revision = {
+      ...revision,
+      claims: [rawUrlClaim],
+      script: [{ ...LINE, claim_ids: ['cl-raw'] }],
+    };
+    renderPanel({ revision: revWithUrlClaim });
+
+    const links = screen.getAllByRole('link', {
+      name: 'Hugging Face · DeepSeek-V4.1-Flash-1214/config.json',
+    });
+    expect(links.length).toBeGreaterThan(0);
+    expect(links[0]?.getAttribute('href')).toBe(
+      'https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/raw/main/config.json',
+    );
+    expect(screen.queryByText(/https:\/\//)).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Claims' }));
+    expect(scrollIntoViewSpy).not.toHaveBeenCalled();
   });
 });

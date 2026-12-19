@@ -334,7 +334,9 @@ export function PhoneReview({
                   <div className="panel-block">
                     <span className="section-label">SAYING</span>
                     <p className="phone-sheet__saying">
-                      {activeLine !== null ? `“${activeLine.written || activeLine.spoken}”` : '—'}
+                      {activeLine !== null
+                        ? `“${(activeLine.written || activeLine.spoken).trim()}”`
+                        : '—'}
                     </p>
                   </div>
                   {activeScene !== null ? (

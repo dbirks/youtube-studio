@@ -48,6 +48,35 @@ def safe_name(text: str | None, fallback: str) -> str:
     return cleaned or fallback
 
 
+async def _export_base_name(session: AsyncSession, rev: Revision) -> str:
+    """The export basename: the revision title, versioned when it repeats.
+
+    Several revisions of one project can share a title (re-renders of the same
+    script); identical basenames would make their exports indistinguishable
+    and their downloads overwrite one another. When another revision of the
+    same project sanitizes to the same name, the revision number is appended
+    as a version (``Title-v2``). The result stays within the same length cap
+    and character set as :func:`safe_name`.
+    """
+    base = safe_name(rev.title, fallback=f"revision-{rev.number}")
+    others = (
+        await session.execute(
+            select(Revision.number, Revision.title).where(
+                Revision.project_id == rev.project_id, Revision.id != rev.id
+            )
+        )
+    ).all()
+    repeated = any(
+        safe_name(title, fallback=f"revision-{number}") == base for number, title in others
+    )
+    if not repeated:
+        return base
+    suffix = f"-v{rev.number}"
+    # Keep the same total length cap safe_name enforces.
+    trimmed = base[: 64 - len(suffix)].strip("-")
+    return f"{trimmed}{suffix}"
+
+
 def _details_text(rev: Revision, sources: list[Source]) -> str:
     mental = dict(rev.mental_object or {})
     description = str(mental.get("summary") or rev.script_text or "").strip()
@@ -171,7 +200,7 @@ async def build_export(session: AsyncSession, revision_id, media_dir: Path) -> S
             )
         paths.append((suffix, resolve_artifact_path(media_dir, artifact.path)))
 
-    base = safe_name(rev.title, fallback=f"revision-{rev.number}")
+    base = await _export_base_name(session, rev)
     entries = [(f"{base}-{suffix}", path) for suffix, path in paths]
     details_name = f"{base}-details.txt"
     details_text = _details_text(rev, await _sources_for(session, rev))

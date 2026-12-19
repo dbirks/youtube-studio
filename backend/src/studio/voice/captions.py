@@ -1,10 +1,10 @@
 """Calm phrase captions from verified, aligned written text.
 
 Cues group approved-script words into phrases of 2 to 7 words broken at natural
-boundaries (punctuation first, then clause edges), wrap to at most 2 lines of
-32 characters, last at least 0.8 s each and never overlap. The displayed text
-is always the approved written text; timings come from the spoken-word
-alignment projected through the glossary span map.
+boundaries (punctuation first, then clause edges), wrap to at most 2 balanced
+lines of 32 characters, last at least 0.8 s each and never overlap. The
+displayed text is always the approved written text; timings come from the
+spoken-word alignment projected through the glossary span map.
 
 Export: SRT and WebVTT from the same cue model (docs/media-pipeline.md step 5).
 """
@@ -21,6 +21,9 @@ MAX_WORDS_PER_CUE = 7
 MIN_WORDS_PER_CUE = 2
 MAX_CHARS_PER_LINE = 32
 MAX_LINES_PER_CUE = 2
+#: A line that is a single word of at most this many characters is "short":
+#: greedy wrapping must not strand one alone ("... than what / fits").
+_LONE_WORD_MAX_CHARS = 5
 MIN_CUE_DURATION_S = 0.8
 #: A caption may appear at most this many seconds early, and never late
 #: (relative to the energy onset of its first word's segment position).
@@ -143,7 +146,7 @@ def _end_score(words: list[TimedWrittenWord]) -> int:
     return 0
 
 
-def _wrap(text: str, max_chars: int) -> list[str]:
+def _greedy_wrap(text: str, max_chars: int) -> list[str]:
     lines: list[str] = []
     current = ""
     for word in text.split(" "):
@@ -159,6 +162,53 @@ def _wrap(text: str, max_chars: int) -> list[str]:
             current = current[max_chars:]
     if current:
         lines.append(current)
+    return lines
+
+
+def _needs_balancing(lines: list[str]) -> bool:
+    """True when a two-line split strands a word or badly skews the lines.
+
+    Greedy wrapping fills the first line to the budget, so the second line can
+    end up far below a third of the first (``"... than what / fits"``) or hold
+    a single short word alone.
+    """
+    first_len, second_len = len(lines[0]), len(lines[1])
+    if min(first_len, second_len) * 3 < max(first_len, second_len):
+        return True
+    return any(len(line.split(" ")) == 1 and len(line) <= _LONE_WORD_MAX_CHARS for line in lines)
+
+
+def _best_two_line_split(text: str, max_chars: int) -> list[str] | None:
+    """The most balanced two-line split of ``text``, or None when impossible.
+
+    Considers every word boundary; a split is valid only when both lines fit
+    the budget. Minimising the length difference never strands a word and
+    keeps lines as equal as the budget allows.
+    """
+    words = text.split(" ")
+    if len(words) < 2:
+        return None
+    best: tuple[int, int] | None = None  # (imbalance, split index)
+    for split in range(1, len(words)):
+        first = " ".join(words[:split])
+        second = " ".join(words[split:])
+        if len(first) > max_chars or len(second) > max_chars:
+            continue
+        imbalance = abs(len(first) - len(second))
+        if best is None or imbalance < best[0]:
+            best = (imbalance, split)
+    if best is None:
+        return None
+    split = best[1]
+    return [" ".join(words[:split]), " ".join(words[split:])]
+
+
+def _wrap(text: str, max_chars: int) -> list[str]:
+    lines = _greedy_wrap(text, max_chars)
+    if len(lines) == 2 and _needs_balancing(lines):
+        balanced = _best_two_line_split(text, max_chars)
+        if balanced is not None:
+            lines = balanced
     return lines
 
 

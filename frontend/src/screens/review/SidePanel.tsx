@@ -6,7 +6,15 @@
  */
 
 import { type UIEvent, useEffect, useRef } from 'react';
-import type { Card, Claim, Message, Revision, Scene, ScriptLine } from '../../api/types';
+import type {
+  Card,
+  Claim,
+  ClaimSource,
+  Message,
+  Revision,
+  Scene,
+  ScriptLine,
+} from '../../api/types';
 import { CardView } from '../../cards';
 import { formatTimecode } from '../home/format';
 import { PANEL_SECTIONS, type PanelSection } from './useReview';
@@ -101,23 +109,117 @@ export function PanelDirectorBody({ cards, messages }: { cards: Card[]; messages
   );
 }
 
+const SITE_LABELS: Record<string, string> = {
+  'huggingface.co': 'Hugging Face',
+  'github.com': 'GitHub',
+  'raw.githubusercontent.com': 'GitHub',
+  'arxiv.org': 'arXiv',
+  'docs.vllm.ai': 'vLLM',
+  'vllm.ai': 'vLLM',
+};
+
+function truncateText(text: string, maxLen: number): string {
+  const clean = text.trim().replace(/\s+/g, ' ');
+  if (clean.length <= maxLen) return clean;
+  const cut = clean.slice(0, maxLen - 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  const boundary = lastSpace > Math.floor(maxLen * 0.55) ? cut.slice(0, lastSpace) : cut;
+  return `${boundary.trimEnd()}…`;
+}
+
+function titleFromUrlPath(url: URL, host: string): string {
+  const parts = url.pathname
+    .split('/')
+    .filter(Boolean)
+    .map((part) => {
+      try {
+        return decodeURIComponent(part);
+      } catch {
+        return part;
+      }
+    });
+  if (parts.length === 0) return '';
+  if (host === 'huggingface.co' && parts.length >= 2) {
+    const repo = parts[1];
+    const last = parts[parts.length - 1];
+    if (parts.length >= 5 && ['raw', 'blob', 'resolve', 'tree'].includes(parts[2] ?? '')) {
+      return `${repo}/${last}`;
+    }
+    return parts.slice(0, 2).join('/');
+  }
+  if (host === 'raw.githubusercontent.com' && parts.length >= 4) {
+    return `${parts[1]}/${parts[parts.length - 1]}`;
+  }
+  if (host === 'github.com' && parts.length >= 2) {
+    const repo = parts[1];
+    const last = parts[parts.length - 1];
+    if (parts.length >= 5 && ['blob', 'tree', 'raw'].includes(parts[2] ?? '')) {
+      return `${repo}/${last}`;
+    }
+    return `${parts[0]}/${repo}`;
+  }
+  if (host === 'arxiv.org' && parts.length >= 2) {
+    return parts[parts.length - 1] ?? '';
+  }
+  return parts.slice(-2).join('/');
+}
+
+/** Short human link text (site name + concise title), never a raw URL. */
+export function formatSourceLinkLabel(source: ClaimSource): string {
+  let site = '';
+  let urlObj: URL | null = null;
+  let host = '';
+  try {
+    urlObj = new URL(source.url);
+    host = urlObj.hostname.replace(/^www\./, '').toLowerCase();
+    site = SITE_LABELS[host] ?? host;
+  } catch {
+    urlObj = null;
+  }
+
+  const rawTitle = source.title.trim();
+  const titleIsUrl = /^https?:\/\//i.test(rawTitle);
+  let shortTitle = '';
+  if (!titleIsUrl && rawTitle !== '') {
+    const cleaned =
+      site === 'arXiv' ? rawTitle.replace(/^\[[0-9]{4}\.[0-9]{4,5}(?:v\d+)?\]\s*/i, '') : rawTitle;
+    shortTitle = truncateText(cleaned, 46);
+  } else if (urlObj !== null) {
+    shortTitle = truncateText(titleFromUrlPath(urlObj, host), 46);
+  }
+
+  if (site === '') return shortTitle || 'Source';
+  if (shortTitle === '') return site;
+  if (shortTitle.toLowerCase().startsWith(site.toLowerCase())) return shortTitle;
+  return `${site} · ${shortTitle}`;
+}
+
 function ClaimRow({ claim }: { claim: Claim }) {
   const tagKind = claim.status === 'sourced' || claim.status === 'measured' ? 'source' : 'assumed';
+  const source = claim.source;
+  const sourceLabel = source !== null ? formatSourceLinkLabel(source) : '';
+  const sourceTooltip =
+    source !== null
+      ? source.title && !/^https?:\/\//i.test(source.title.trim())
+        ? `${source.title} — ${source.url}`
+        : source.url
+      : '';
   return (
     <div className="panel-claim">
       <span className={`tag tag--${tagKind}`}>{claim.status}</span>
       <span className="panel-claim__text">
         {claim.text}
-        {claim.source !== null ? (
+        {source !== null ? (
           <>
             {' '}
             <a
               className="panel-claim__source"
-              href={claim.source.url}
+              href={source.url}
+              title={sourceTooltip}
               target="_blank"
               rel="noreferrer"
             >
-              {claim.source.title}
+              {sourceLabel}
             </a>
           </>
         ) : null}
@@ -160,10 +262,13 @@ export function SidePanel({
   }
 
   const scrollToSection = (section: PanelSection): void => {
+    const container = scrollRef.current;
     const el = sectionRefs.current[section];
-    if (el === null || el === undefined) return;
+    if (container === null || el === null || el === undefined) return;
     programmaticScroll.current = true;
-    el.scrollIntoView({ block: 'start', behavior: 'auto' });
+    // Scroll only the panel's internal container — never scrollIntoView, which
+    // also scrolls window/document ancestors.
+    container.scrollTop = Math.max(0, el.offsetTop - 18);
   };
 
   const handleChipClick = (section: PanelSection): void => {
@@ -183,10 +288,10 @@ export function SidePanel({
   useEffect(() => {
     if (panelSection !== 'now' || activeScene === null) return;
     if (Date.now() - lastUserScrollAt.current < 8000) return;
-    const el = sectionRefs.current.now;
-    if (el !== null && el !== undefined) {
+    const container = scrollRef.current;
+    if (container !== null && container.scrollTop > 0) {
       programmaticScroll.current = true;
-      el.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+      container.scrollTop = 0;
     }
   }, [activeScene, panelSection]);
 
@@ -230,7 +335,7 @@ export function SidePanel({
           <div className="panel-block">
             <span className="section-label">SAYING</span>
             <p className="panel-saying" data-testid="panel-saying">
-              {activeLine !== null ? `“${activeLine.written || activeLine.spoken}”` : '—'}
+              {activeLine !== null ? `“${(activeLine.written || activeLine.spoken).trim()}”` : '—'}
             </p>
           </div>
           {activeScene !== null ? (

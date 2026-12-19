@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlalchemy import create_engine, text
+
 from .test_scene_method import _count_roles, _run_produce
 
 
@@ -14,6 +16,16 @@ def test_compile_error_feedback_then_success(database_url, tmp_path, dbos_schema
     manifest = artifacts["creative_manifest"][0]["content"]
     assert any(attempt.get("compile_fix_count") == 1 for attempt in manifest["candidate_attempts"])
     assert row["render_sha256"]
+    # The video is stored under its own title (the candidate's), not the project's.
+    engine = create_engine(database_url)
+    try:
+        with engine.connect() as conn:
+            title = conn.execute(
+                text("SELECT title FROM revision WHERE id = :id"), {"id": row["id"]}
+            ).scalar_one()
+    finally:
+        engine.dispose()
+    assert title == "Stack with side tables"
 
 
 def test_scene_stops_after_three_compile_fixes_per_candidate(database_url, tmp_path, dbos_schema):

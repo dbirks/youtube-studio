@@ -64,8 +64,51 @@ describe('timeline helpers', () => {
   });
 
   it('finds the script line containing a time', () => {
+    expect(findScriptLine(script, 0)?.id).toBe('l1');
     expect(findScriptLine(script, 100)?.id).toBe('l1');
     expect(findScriptLine(script, 1000)).toBeNull();
+    expect(findScriptLine(script, 1400)?.id).toBe('l2');
     expect(findScriptLine(script, 1500)?.id).toBe('l2');
+  });
+
+  it('shows the first line at 0:00 when it starts within the first second', () => {
+    const delayedStart: ScriptLine[] = [
+      {
+        id: 'l1',
+        written: 'Hello',
+        spoken: 'Hello',
+        start_ms: 350,
+        end_ms: 2500,
+        scene_id: 's1',
+        claim_ids: [],
+      },
+      {
+        id: 'l2',
+        written: 'Next',
+        spoken: 'Next',
+        start_ms: 3000,
+        end_ms: 5000,
+        scene_id: 's2',
+        claim_ids: [],
+      },
+    ];
+    expect(findScriptLine(delayedStart, 0)?.id).toBe('l1');
+    expect(findScriptLine(delayedStart, 200)?.id).toBe('l1');
+    expect(findScriptLine(delayedStart, 2700)).toBeNull();
+  });
+
+  it('returns null during a long opening gap over 1s', () => {
+    const lateStart: ScriptLine[] = [
+      {
+        id: 'l1',
+        written: 'Late',
+        spoken: 'Late',
+        start_ms: 2500,
+        end_ms: 5000,
+        scene_id: 's1',
+        claim_ids: [],
+      },
+    ];
+    expect(findScriptLine(lateStart, 500)).toBeNull();
   });
 });

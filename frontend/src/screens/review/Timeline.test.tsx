@@ -178,6 +178,33 @@ describe('remark placement', () => {
     fireEvent.click(pin as Element);
     expect(onOpenRemark).toHaveBeenCalledWith('remark-1');
   });
+  it('clusters remarks closer than a label width into one count pin that opens a list', () => {
+    const clusteredRemarks: Remark[] = [
+      { ...remarkRow, id: 'r1', at_ms: 0, short: 'claim not visible', text: 'First remark' },
+      { ...remarkRow, id: 'r2', at_ms: 0, short: 'highlight read layers', text: 'Second remark' },
+      { ...remarkRow, id: 'r3', at_ms: 100, short: 'one Qwen, two DeepSeek', text: 'Third remark' },
+      { ...remarkRow, id: 'r4', at_ms: 200, short: 'drop most name tags', text: 'Fourth remark' },
+      { ...remarkRow, id: 'r5', at_ms: 6000, short: 'good ending', text: 'Far remark' },
+    ];
+    const { onOpenRemark } = renderTimeline({
+      revision: { ...revision, remarks: clusteredRemarks, remark_targets: [] },
+      openRemarkId: 'r1',
+    });
+    const pins = screen.getAllByTestId('remark-pin');
+    expect(pins).toHaveLength(2);
+    expect(pins[0]?.textContent).toBe('4 remarks');
+    expect(pins[0]?.getAttribute('data-remark-cluster')).toBe('true');
+    expect(pins[1]?.textContent).toBe('good ending');
+
+    const list = screen.getByTestId('remark-cluster-list');
+    expect(list.textContent).toContain('claim not visible — First remark');
+    expect(list.textContent).toContain('highlight read layers — Second remark');
+    expect(list.textContent).toContain('one Qwen, two DeepSeek — Third remark');
+    expect(list.textContent).toContain('drop most name tags — Fourth remark');
+
+    fireEvent.click(pins[0] as Element);
+    expect(onOpenRemark).toHaveBeenCalledWith(null);
+  });
 });
 
 describe('the script track', () => {

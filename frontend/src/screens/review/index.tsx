@@ -257,10 +257,16 @@ export default function ReviewScreen() {
     }
   }
 
+  const projectTitle = projectData?.project?.title ?? null;
+  const videoTitle =
+    candidate?.title ||
+    (revision?.title && revision.title !== projectTitle ? revision.title : null) ||
+    'Review';
+
   const titleRow = (
     <div className="review__title-row">
       <div className="review__title-copy">
-        <h1>{revision?.title ?? candidate?.title ?? 'Review'}</h1>
+        <h1>{videoTitle}</h1>
         {metaParts.length > 0 ? (
           <span className="review__meta mono" data-testid="revision-meta">
             {metaParts.join(' · ')}
@@ -290,7 +296,7 @@ export default function ReviewScreen() {
         <div className="review__main">
           <div className="review__title-row">
             <div className="review__title-copy">
-              <h1>{candidate?.title ?? projectData?.project?.title ?? 'Review'}</h1>
+              <h1>{candidate?.title || 'Review'}</h1>
             </div>
             <div className="review__title-actions">
               <Link to={`/projects/${projectId}/versions`} className="btn btn--md btn--secondary">
