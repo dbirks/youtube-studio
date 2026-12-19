@@ -119,11 +119,13 @@ async def test_global_written_spans_maps_words_to_tokens(tmp_path):
     written = "The PLE is small. It works.".split()
     assert len(spans) == len(written)
     ple_span = spans[1]
-    assert (ple_span.spoken_start, ple_span.spoken_end) == (1, 4)  # P L E
-    # Second segment offsets: spoken tokens of segment 1 = The P L E is small. -> 6
+    assert (ple_span.spoken_start, ple_span.spoken_end) == (1, 4)  # P L E -> one "ple"
+    # Second segment offsets by segment 1's CANONICAL token count: "The P L E
+    # is small." normalizes to the(0) ple(1..3) is(2) small(3) -> 4 tokens, so
+    # segment 2's "works." sits at canonical source index 4 + 1 = 5.
     works_span = spans[-1]
     assert works_span.written_surface == "works."
-    assert works_span.spoken_start == 6 + 1  # segment 2 "It" at index 6, "works." at 7
+    assert works_span.spoken_start == 4 + 1
 
 
 async def test_empty_segments_rejected(tmp_path):

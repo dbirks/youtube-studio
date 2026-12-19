@@ -22,11 +22,14 @@ to the full written word (``Qwen's``).
 
 from __future__ import annotations
 
+import bisect
 import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+
+from studio.voice.textnorm import tokenize_with_positions
 
 
 @dataclass(frozen=True)
@@ -44,11 +47,21 @@ class GlossaryEntry:
 
 @dataclass(frozen=True)
 class WrittenSpan:
-    """Where one written word's spoken form lives in the spoken token list."""
+    """Where one written word's spoken form lives in the spoken token list.
+
+    ``spoken_start``/``spoken_end`` index the spoken-token source positions -
+    the space of ``studio.voice.textnorm.normalize``'s ``source_indices``,
+    the aligner's token space - so spans and alignment never disagree about
+    token indices even though normalization drops punctuation-only tokens and
+    merges surface tokens (``P L E`` -> one canonical token). A written word
+    whose spoken form is entirely dropped (a lone punctuation word, e.g.
+    ``—``) gets a zero-width span: ``spoken_end == spoken_start`` at the
+    insertion point where it would sit.
+    """
 
     written_index: int
     written_surface: str
-    spoken_start: int  # inclusive, index into spoken whitespace tokens
+    spoken_start: int  # inclusive, spoken-token source index
     spoken_end: int  # exclusive
     matched_entry: str | None = None  # glossary written form, if this word was part of a match
 
@@ -57,9 +70,10 @@ class WrittenSpan:
 class SpokenExpansion:
     spoken_text: str
     #: Exactly one entry per written whitespace token (punctuation stays attached).
-    #: ``spoken_start``/``spoken_end`` are the spoken token indices covering the
-    #: written word; for multi-word glossary matches the spoken tokens are split
-    #: as evenly as possible across the matched written words.
+    #: ``spoken_start``/``spoken_end`` are spoken-token source indices (see
+    #: :class:`WrittenSpan`), not raw whitespace-token positions; for
+    #: multi-word glossary matches the spoken tokens are split as evenly as
+    #: possible across the matched written words.
     spans: list[WrittenSpan]
     #: Written tokens that were part of a glossary match.
     matched_written_indices: frozenset[int]
@@ -103,6 +117,72 @@ def _word_parts(word: str) -> tuple[str, str, str, str]:
             trailing = _bare(core[match.end() :])
             return prefix, base, inflection, trailing + wrap_suffix
     return prefix, _bare(core), "", wrap_suffix
+
+
+def canonical_token_coverage(text: str) -> list[tuple[int, int]]:
+    """Spoken-token coverage of every raw whitespace token of ``text``.
+
+    ``result[i]`` is a half-open ``(start, end)`` range of spoken-token source
+    indices for the i-th ``\\S+`` token: the indices in the space of
+    ``normalize``'s ``source_indices`` (the aligner's token space). A kept
+    token covers exactly its own source index; a token normalization drops
+    (punctuation-only, e.g. a lone ``—``) gets a zero-width range at the
+    insertion point where it would sit, so callers can tell "said but silent"
+    from a real spoken word.
+    """
+    kept = tokenize_with_positions(text)
+    raw_to_kept = {position: index for index, (_token, position) in enumerate(kept)}
+    kept_positions = [position for _token, position in kept]
+    coverage: list[tuple[int, int]] = []
+    for position in range(len(text.split())):
+        kept_index = raw_to_kept.get(position)
+        if kept_index is None:
+            point = bisect.bisect_left(kept_positions, position)
+            coverage.append((point, point))
+        else:
+            coverage.append((kept_index, kept_index + 1))
+    return coverage
+
+
+def _canonicalize_spans(spoken_text: str, spans: list[WrittenSpan]) -> list[WrittenSpan]:
+    """Remap surface-indexed spans onto canonical-token indices.
+
+    :meth:`Glossary.expand` builds spans while walking raw whitespace tokens,
+    but the aligner indexes spoken tokens by the canonical list ``normalize``
+    produces (punctuation-only tokens dropped, surface tokens merged). Both
+    must agree or a written word references a spoken token the alignment never
+    saw (observed live: span ``'up?' -> 225:226`` raised IndexError and failed
+    the video). A written word with no canonical coverage (pure punctuation)
+    keeps a zero-width span at its insertion point; projection gives it its
+    neighbour's time instead of failing.
+    """
+    coverage = canonical_token_coverage(spoken_text)
+    total = len(coverage)
+    remapped: list[WrittenSpan] = []
+    for span in spans:
+        start = max(0, span.spoken_start)
+        end = max(start, span.spoken_end)
+        first: int | None = None
+        last: int | None = None
+        for position in range(start, min(end, total)):
+            range_start, range_end = coverage[position]
+            if range_end > range_start:
+                first = range_start if first is None else min(first, range_start)
+                last = range_end if last is None else max(last, range_end)
+        if first is not None and last is not None:
+            remapped.append(
+                WrittenSpan(
+                    span.written_index, span.written_surface, first, last, span.matched_entry
+                )
+            )
+        else:
+            point = coverage[min(start, total - 1)][0] if total else 0
+            remapped.append(
+                WrittenSpan(
+                    span.written_index, span.written_surface, point, point, span.matched_entry
+                )
+            )
+    return remapped
 
 
 class Glossary:
@@ -176,9 +256,10 @@ class Glossary:
                 cursor += take
             matched.add(index)
             index += match_length
+        spoken_text = " ".join(spoken_parts)
         return SpokenExpansion(
-            spoken_text=" ".join(spoken_parts),
-            spans=spans,
+            spoken_text=spoken_text,
+            spans=_canonicalize_spans(spoken_text, spans),
             matched_written_indices=frozenset(matched),
         )
 

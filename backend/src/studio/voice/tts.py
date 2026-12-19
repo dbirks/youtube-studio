@@ -25,7 +25,13 @@ import numpy as np
 
 from studio.voice import audio
 from studio.voice.client import InferenceClient
-from studio.voice.glossary import Glossary, SpokenExpansion, WrittenSpan
+from studio.voice.glossary import (
+    Glossary,
+    SpokenExpansion,
+    WrittenSpan,
+    canonical_token_coverage,
+)
+from studio.voice.textnorm import normalize
 
 
 @dataclass(frozen=True)
@@ -167,19 +173,29 @@ async def synthesize(
 def global_written_spans(result: SynthesisResult) -> list[WrittenSpan]:
     """Map every written word of the whole narration to global spoken-token indices.
 
-    Spoken tokens are the whitespace tokens of all segment spoken texts,
-    concatenated in order (pauses carry no tokens).
+    Global spoken indices are canonical-token indices (``normalize``'s space,
+    the aligner's ``source_indices`` space): each segment is offset by the
+    cumulative count of its canonical tokens, and a segment with an expansion
+    already carries canonical spans. For a segment without an expansion, the
+    spoken tokens map 1:1 to written tokens by surface; each takes its
+    canonical coverage (punctuation-only tokens are silent and get a
+    zero-width range).
     """
     spans: list[WrittenSpan] = []
     offset = 0
     for segment in result.segments:
+        tokens = normalize(segment.spoken)
         if segment.expansion is None:
+            coverage = canonical_token_coverage(segment.spoken)
             spoken_tokens = segment.spoken.split()
             for local_index, token in enumerate(spoken_tokens):
-                spans.append(
-                    WrittenSpan(local_index, token, offset + local_index, offset + local_index + 1)
+                start, end = (
+                    coverage[local_index]
+                    if local_index < len(coverage)
+                    else (len(tokens), len(tokens))
                 )
-            offset += len(spoken_tokens)
+                spans.append(WrittenSpan(local_index, token, offset + start, offset + end))
+            offset += len(tokens)
             continue
         for span in segment.expansion.spans:
             spans.append(
@@ -191,5 +207,5 @@ def global_written_spans(result: SynthesisResult) -> list[WrittenSpan]:
                     matched_entry=span.matched_entry,
                 )
             )
-        offset += len(segment.spoken.split())
+        offset += len(tokens)
     return spans

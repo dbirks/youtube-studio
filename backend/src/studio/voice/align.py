@@ -15,11 +15,14 @@ verification (verify.py) and onset checks matter.
 from __future__ import annotations
 
 import dataclasses
+import logging
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
 from studio.voice.glossary import Glossary, WrittenSpan
 from studio.voice.textnorm import normalize
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -464,29 +467,85 @@ def align(
     return report
 
 
+def _nearest_aligned_word(report: AlignmentReport, span: WrittenSpan) -> AlignedWord | None:
+    """The aligned word whose spoken-token indices sit nearest to ``span``.
+
+    Distance is measured in spoken-token positions (the span's token range vs
+    the word's ``source_indices``); for a zero-width span the span point is
+    the target. Returns None when the report carries no token provenance.
+    """
+    if span.spoken_end > span.spoken_start:
+        target = (span.spoken_start + span.spoken_end - 1) / 2
+    else:
+        target = float(span.spoken_start)
+    best: AlignedWord | None = None
+    best_distance = float("inf")
+    for word in report.words:
+        if not word.source_indices:
+            continue
+        distance = min(abs(index - target) for index in word.source_indices)
+        if distance < best_distance:
+            best_distance = distance
+            best = word
+    return best
+
+
 def project_to_written(report: AlignmentReport, spans: list[WrittenSpan]) -> list[TimedWrittenWord]:
     """Project aligned spoken-word times onto written words via span mapping.
 
-    Spans index the surface tokens of the expected spoken text; aligned words
-    are canonical tokens (several surface tokens can merge into one, e.g.
-    ``P L E`` -> ``ple``), so the projection goes through the aligned words'
-    ``source_indices``.
+    Spans index the canonical spoken tokens (``normalize``'s output, the same
+    space as the aligned words' ``source_indices``); several surface tokens
+    can merge into one aligned word (``P L E`` -> ``ple``), so the projection
+    goes through ``source_indices``.
+
+    One odd token must never fail a video: a span whose tokens are missing
+    from the alignment (an odd token the canonical tokenizer dropped or merged
+    differently from the span builder) takes the time of its nearest aligned
+    neighbour and is marked ``matched_any=False``, with a warning naming the
+    span. Only a report with no aligned words at all cannot be projected.
     """
-    spoken_to_word: dict[int, AlignedWord] = {}
+    # One source index can carry several canonical words (a contraction like
+    # ``doesn't`` normalizes to ``do not`` sharing the surface index), so the
+    # span's first and last source indices may belong to different words.
+    first_at: dict[int, AlignedWord] = {}
+    last_at: dict[int, AlignedWord] = {}
     for word in report.words:
         for source_index in word.source_indices:
-            spoken_to_word[source_index] = word
+            first_at.setdefault(source_index, word)
+            last_at[source_index] = word
     projected: list[TimedWrittenWord] = []
     for span in spans:
-        if span.spoken_end <= span.spoken_start:
-            continue
-        first_word = spoken_to_word.get(span.spoken_start)
-        last_word = spoken_to_word.get(span.spoken_end - 1)
+        first_word = first_at.get(span.spoken_start)
+        last_word = (
+            last_at.get(span.spoken_end - 1) if span.spoken_end > span.spoken_start else None
+        )
         if first_word is None or last_word is None:
-            raise IndexError(
-                "written span references spoken tokens missing from the alignment "
-                f"(span {span.written_surface!r} -> {span.spoken_start}:{span.spoken_end})"
+            neighbour = _nearest_aligned_word(report, span)
+            if neighbour is None:
+                raise ValueError(
+                    "cannot project written spans: the alignment has no words with "
+                    f"token provenance (span {span.written_surface!r} -> "
+                    f"{span.spoken_start}:{span.spoken_end})"
+                )
+            logger.warning(
+                "written span %r (spoken tokens %d:%d) has no aligned token; taking the "
+                "time of the nearest aligned word %r (%.3f-%.3f s) instead",
+                span.written_surface,
+                span.spoken_start,
+                span.spoken_end,
+                neighbour.canonical,
+                neighbour.start_s,
+                neighbour.end_s,
             )
+            projected.append(
+                TimedWrittenWord(
+                    surface=span.written_surface,
+                    start_s=neighbour.start_s,
+                    end_s=neighbour.end_s,
+                    matched_any=False,
+                )
+            )
+            continue
         projected.append(
             TimedWrittenWord(
                 surface=span.written_surface,

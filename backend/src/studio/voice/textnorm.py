@@ -242,14 +242,26 @@ class CanonicalToken:
 
 def tokenize(text: str) -> list[str]:
     """Surface word tokens; punctuation-only tokens are dropped."""
-    tokens: list[str] = []
-    for match in re.finditer(r"\S+", text):
+    return [token for token, _position in tokenize_with_positions(text)]
+
+
+def tokenize_with_positions(text: str) -> list[tuple[str, int]]:
+    """Surface word tokens with their position in the raw whitespace token list.
+
+    Same kept-token rule as :func:`tokenize`, but each kept token also carries
+    its index in the ``\\S+`` token list of ``text`` (punctuation-only tokens
+    are still dropped). Span builders use this to map written words (which are
+    raw whitespace tokens) onto canonical tokens, whose ``source_indices`` are
+    positions in the *kept* token list (see ``studio.voice.glossary``).
+    """
+    tokens: list[tuple[str, int]] = []
+    for position, match in enumerate(re.finditer(r"\S+", text)):
         token = match.group(0)
         bare = token.strip(_WRAP)
         if bare and (
             _ALNUM_RE.fullmatch(bare) or _NUM_RE.fullmatch(bare) or _WORD_RE.fullmatch(bare)
         ):
-            tokens.append(token)
+            tokens.append((token, position))
     return tokens
 
 

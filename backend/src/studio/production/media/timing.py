@@ -53,7 +53,7 @@ from studio.voice.captions import (
     validate_cues,
 )
 from studio.voice.client import InferenceClient
-from studio.voice.glossary import WrittenSpan
+from studio.voice.glossary import WrittenSpan, canonical_token_coverage
 from studio.voice.textnorm import normalize
 
 #: Silence added before the first word (task requirement).
@@ -114,25 +114,32 @@ def cue_rows_for(cues: list[Cue]) -> list[CueRow]:
 def global_written_spans(segments: list[SegmentNarration]) -> list[WrittenSpan]:
     """Written-word -> spoken-token spans across all narration segments.
 
-    The global spoken index follows the same convention as
-    :func:`~studio.voice.align.align_segments`: each segment is offset by the
-    cumulative count of CANONICAL tokens (``normalize`` merges surface tokens,
-    e.g. ``F P eight`` -> one canonical), because align_segments offsets its
-    per-segment source indices by exactly that cursor. A segment's spoken
-    indices stay surface-based within the segment; every surface index is
-    covered by exactly one canonical token's ``source_indices``, so the
-    projection finds a word for every written span.
+    The global spoken index is in the CANONICAL token space (``normalize``'
+    output, the aligner's ``source_indices`` space): each segment is offset by
+    the cumulative count of canonical tokens, matching how
+    :func:`~studio.voice.align.align_segments` offsets its per-segment source
+    indices, and within a segment every span is canonical too (expansion spans
+    are canonicalized by the glossary; the no-expansion branch maps each
+    written surface token to its canonical coverage). So every written span
+    finds a word in the alignment, even when normalization drops
+    punctuation-only tokens or merges surface tokens.
     """
     spans: list[WrittenSpan] = []
     offset = 0
     for segment in segments:
         tokens = normalize(segment.spoken)
         if segment.expansion is None:
-            # No glossary match: written and spoken tokens are 1:1 by surface.
+            # No glossary match: written and spoken tokens are 1:1 by surface;
+            # canonicalize each surface token's position so the spans live in
+            # the aligner's token space.
+            coverage = canonical_token_coverage(segment.spoken)
             for local_index, token in enumerate(words_of(segment.written)):
-                spans.append(
-                    WrittenSpan(local_index, token, offset + local_index, offset + local_index + 1)
+                start, end = (
+                    coverage[local_index]
+                    if local_index < len(coverage)
+                    else (len(tokens), len(tokens))
                 )
+                spans.append(WrittenSpan(local_index, token, offset + start, offset + end))
             offset += len(tokens)
             continue
         for span in segment.expansion.spans:
