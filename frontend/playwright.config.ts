@@ -72,9 +72,13 @@ export default defineConfig({
     ...captureProjects,
   ],
   webServer: {
-    command: 'pnpm exec vite preview --host 127.0.0.1 --port 4173 --strictPort',
+    // Build before previewing: the suite must never run against a stale
+    // dist/ (a screens change once landed with three specs failing against
+    // an old build). reuseExistingServer stays false so a server from
+    // another tree or an old build is never reused.
+    command: 'pnpm build && pnpm exec vite preview --host 127.0.0.1 --port 4173 --strictPort',
     url: BASE_URL,
-    reuseExistingServer: true,
-    timeout: 60_000,
+    reuseExistingServer: false,
+    timeout: 180_000,
   },
 });

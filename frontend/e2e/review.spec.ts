@@ -66,7 +66,7 @@ test.describe('review: ready at desktop sizes', () => {
     await expect(page.getByTestId('dock-chips')).toContainText('Growing shelf · rev 3');
     await expect(page.getByTestId('review-panel')).toBeVisible();
     await expect(page.getByTestId('panel-chip')).toHaveCount(5);
-    await expect(page.getByTestId('panel-saying')).toContainText('Every token you add one row');
+    await expect(page.getByTestId('panel-saying')).toContainText('Every token you add, one row');
     // Scene 1's two script lines share claim cl1: it is listed once (visual review 8).
     await expect(
       page.getByTestId('panel-now').getByText('One K and one V row per token per layer.'),

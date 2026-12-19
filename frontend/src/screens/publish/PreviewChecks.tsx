@@ -2,10 +2,11 @@
  * Publish left column: the 270x480 preview and the checks list (canvas
  * R2-publish.dc.html). The design shows four summary rows — Render matches,
  * Captions verified, Claims, Synthetic content — so the raw check list is
- * grouped into those rows instead of printing every check; the extra rows
- * pushed the column past the 900px fold (ui-screens-fit item 1). Check dots
- * use pass/warn/fail tokens; the render line shows a truncated hash (never
- * more than 12 characters) and the duration.
+ * grouped into those rows where the design groups it; checks no summary row
+ * covers stay visible as their own rows (approval binds to the check list,
+ * handoff 06: the owner sees the caption verification before approving).
+ * Check dots use pass/warn/fail tokens; the render line shows a truncated
+ * hash (never more than 12 characters) and the duration.
  */
 
 import type { RevisionCheck } from '../../api/types';
@@ -39,37 +40,52 @@ interface SummaryCheck {
 }
 
 /**
- * The four summary rows of the design, derived from the raw checks:
- * caption codes group into "Captions verified", then Claims and Synthetic
- * content keep their own checks. A row is skipped when its checks are
- * absent (older renders never ran them).
+ * The design's summary rows, derived from the raw checks in list order:
+ * caption codes group into one "Captions verified" row, while Claims and
+ * Synthetic content keep their own checks. A check that belongs to no
+ * summary group is rendered as its own row with the server's label: no
+ * check may disappear from the approval view (handoff 06 names the caption
+ * verification explicitly; the digest binds the whole check list).
  */
 function summaryChecks(checks: RevisionCheck[]): SummaryCheck[] {
   const rows: SummaryCheck[] = [];
-  const captionChecks = checks.filter((check) => CAPTION_CHECK_CODES.includes(check.code));
-  if (captionChecks.length > 0) {
-    const status = worstStatus(captionChecks);
-    const problem = captionChecks.find((check) => check.status !== 'pass');
-    const detailSource =
-      problem ?? captionChecks.find((check) => check.code === 'caption_text') ?? captionChecks[0];
+  let captionRowAdded = false;
+  for (const check of checks) {
+    if (CAPTION_CHECK_CODES.includes(check.code)) {
+      if (captionRowAdded) continue;
+      const captionChecks = checks.filter((item) => CAPTION_CHECK_CODES.includes(item.code));
+      const status = worstStatus(captionChecks);
+      const problem = captionChecks.find((item) => item.status !== 'pass');
+      const detailSource =
+        problem ?? captionChecks.find((item) => item.code === 'caption_text') ?? captionChecks[0];
+      rows.push({
+        code: 'captions',
+        status,
+        label: status === 'pass' ? 'Captions verified' : 'Captions need attention',
+        detail: detailSource?.detail ?? '',
+      });
+      captionRowAdded = true;
+      continue;
+    }
+    if (check.code === 'claims') {
+      rows.push({ code: 'claims', status: check.status, label: 'Claims', detail: check.detail });
+      continue;
+    }
+    if (check.code === 'disclosure') {
+      rows.push({
+        code: 'disclosure',
+        status: check.status,
+        label: 'Synthetic content',
+        detail: check.detail,
+      });
+      continue;
+    }
+    // Not covered by a summary row: keep it visible, word for word.
     rows.push({
-      code: 'captions',
-      status,
-      label: status === 'pass' ? 'Captions verified' : 'Captions need attention',
-      detail: detailSource?.detail ?? '',
-    });
-  }
-  const claims = checks.find((check) => check.code === 'claims');
-  if (claims !== undefined) {
-    rows.push({ code: 'claims', status: claims.status, label: 'Claims', detail: claims.detail });
-  }
-  const disclosure = checks.find((check) => check.code === 'disclosure');
-  if (disclosure !== undefined) {
-    rows.push({
-      code: 'disclosure',
-      status: disclosure.status,
-      label: 'Synthetic content',
-      detail: disclosure.detail,
+      code: check.code,
+      status: check.status,
+      label: check.label,
+      detail: check.detail,
     });
   }
   return rows;
@@ -107,8 +123,8 @@ export function PreviewChecks({ page, videoTitle }: { page: PublishPage; videoTi
             </span>
           </div>
         </div>
-        {summaryChecks(checks).map((check) => (
-          <div className="publish__check" key={check.code}>
+        {summaryChecks(checks).map((check, index) => (
+          <div className="publish__check" key={`${check.code}:${String(index)}`}>
             <CheckDot status={check.status} />
             <div className="publish__check-text">
               <span>{check.label}</span>

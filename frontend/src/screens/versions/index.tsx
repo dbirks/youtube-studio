@@ -3,10 +3,12 @@
  *
  * One candidate's revisions, newest first: what changed, the remark that
  * caused it (quoted), branches indented. The selected revision gets a
- * preview with "Restore as rev N" and "Branch from here" (both POST
- * /restore; nothing is overwritten) and "Compare with …" (opens Compare
- * with both chosen via query parameters). Failed and unfinished revisions
- * are listed but have no preview or restore.
+ * preview with "Branch from here" and "Compare with …" (both POST
+ * /restore; nothing is overwritten) and "Restore as rev N" for older
+ * revisions — restoring the newest would only copy what is already latest,
+ * so it is hidden there. Compare with both chosen via query parameters.
+ * Failed and unfinished revisions are listed but have no preview or
+ * restore.
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -365,16 +367,20 @@ export default function VersionsScreen() {
             {selectedReady ? (
               <>
                 <div className="versions__preview-actions">
-                  {/* Restore POSTs /restore and never overwrites: it is
-                      offered for every finished revision, the newest one
-                      included (ui-screens-fit item 3). */}
-                  <Button
-                    data-testid="versions-restore"
-                    disabled={restore.isPending}
-                    onClick={() => runRestore('revision')}
-                  >
-                    Restore as rev {String(nextNumber)}
-                  </Button>
+                  {/* Restore POSTs /restore and never overwrites, but on the
+                      newest revision it would only copy what is already
+                      latest: hidden there, offered for older revisions
+                      (owner decision; the branch button stays for any
+                      finished revision). */}
+                  {selected.id !== latestReadyId ? (
+                    <Button
+                      data-testid="versions-restore"
+                      disabled={restore.isPending}
+                      onClick={() => runRestore('revision')}
+                    >
+                      Restore as rev {String(nextNumber)}
+                    </Button>
+                  ) : null}
                   <Button
                     data-testid="versions-branch"
                     disabled={restore.isPending}
