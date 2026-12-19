@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import uuid
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,58 @@ from studio.director.db import get_sync_engine, utcnow
 BACKEND = Path(__file__).resolve().parent.parent.parent
 WORKER = Path(__file__).resolve().parent / "worker_script.py"
 FAKE_RENDERER = Path(__file__).resolve().parent / "fake_renderer.py"
+
+# --- subprocess registry ------------------------------------------------------
+#
+# Every worker/fake-renderer subprocess started through this module is tracked
+# until its test stops it. The autouse fixtures in the offline conftests reap
+# whatever is still alive at teardown, so a test that fails mid-way (or a
+# fixture that raises before its own finally runs) can never leave a subprocess
+# holding database connections and polling the spool.
+
+_LIVE_PROCS: list[subprocess.Popen] = []
+_LIVE_LOCK = threading.Lock()
+
+
+def track_proc(proc: subprocess.Popen) -> subprocess.Popen:
+    """Register a spawned subprocess; stop_proc/close_worker/release it again."""
+    with _LIVE_LOCK:
+        _LIVE_PROCS.append(proc)
+    return proc
+
+
+def release_proc(proc: subprocess.Popen) -> None:
+    with _LIVE_LOCK:
+        try:
+            _LIVE_PROCS.remove(proc)
+        except ValueError:
+            pass
+
+
+def live_procs() -> list[subprocess.Popen]:
+    with _LIVE_LOCK:
+        return list(_LIVE_PROCS)
+
+
+def reap_leftover_procs() -> list[subprocess.Popen]:
+    """Stop every tracked subprocess still running; returns the reaped ones.
+
+    Called from test teardown (the autouse _reap_leftover_subprocesses
+    fixtures). Log file handles are closed as well.
+    """
+    with _LIVE_LOCK:
+        procs = list(_LIVE_PROCS)
+        _LIVE_PROCS.clear()
+    for proc in procs:
+        stop_proc(proc)
+        fh = getattr(proc, "_creative_log_fh", None)
+        if fh is not None:
+            try:
+                fh.close()
+            except OSError:  # pragma: no cover - best-effort teardown
+                pass
+    return procs
+
 
 CLAIM_24 = "11111111-1111-1111-1111-111111111111"
 CLAIM_264 = "22222222-2222-2222-2222-222222222222"
@@ -335,24 +388,63 @@ def revision_row(database_url: str, revision_id: str) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
+def revision_progress_key(row: dict[str, Any] | None) -> tuple | None:
+    """Fingerprint of whether a revision row moved since the previous poll.
+
+    The durable workflows note progress (state/detail/progress/updated_at) at
+    every step, so a changed key means the workflow is alive and making
+    progress even when the whole host is loaded. Returns None for a missing
+    row.
+    """
+    if row is None:
+        return None
+    return (
+        row.get("state"),
+        row.get("detail"),
+        row.get("progress"),
+        row.get("updated_at"),
+    )
+
+
 def wait_state(
     database_url: str,
     revision_id: str,
     states: set[str] = frozenset({"ready", "failed"}),
     *,
     timeout_s: float = 45.0,
+    hard_timeout_s: float | None = None,
 ) -> dict[str, Any]:
+    """Poll until the revision reaches one of *states*.
+
+    *timeout_s* is a quiet budget, not a total: whenever the row shows
+    progress (its state/detail/progress/updated_at fingerprint changed since
+    the previous poll) the deadline extends by timeout_s, so a workflow that
+    keeps moving gets as long as it needs even when several suites share the
+    host. The wait never runs past *hard_timeout_s* (default 4x the quiet
+    budget), so a workflow that died silently still fails instead of hanging.
+    """
     import time
 
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        row = revision_row(database_url, revision_id)
-        if row is not None and row["state"] in states:
-            return row
+    hard_deadline = time.time() + (timeout_s * 4 if hard_timeout_s is None else hard_timeout_s)
+    quiet_deadline = time.time() + timeout_s
+    last_key: tuple | None | object = object()  # first observed row counts as progress
+    last_row: dict[str, Any] | None = None
+    while True:
+        last_row = revision_row(database_url, revision_id)
+        key = revision_progress_key(last_row)
+        now = time.time()
+        if last_row is not None and last_row["state"] in states:
+            return last_row
+        if key != last_key:
+            last_key = key
+            quiet_deadline = now + timeout_s
+        if now >= quiet_deadline or now >= hard_deadline:
+            break
         time.sleep(0.05)
-    row = revision_row(database_url, revision_id)
     raise TimeoutError(
-        f"revision {revision_id} did not reach {states}; last={row and row['state']}"
+        f"revision {revision_id} did not reach {states}; last={last_row and last_row['state']}"
+        f" detail={(last_row or {}).get('detail')!r}"
+        f" updated_at={(last_row or {}).get('updated_at')}"
     )
 
 
@@ -371,8 +463,10 @@ def start_fake_renderer(
         cmd.append("--always-broken")
     if log is not None:
         cmd += ["--log", str(log)]
-    return subprocess.Popen(
-        cmd, cwd=BACKEND, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    return track_proc(
+        subprocess.Popen(
+            cmd, cwd=BACKEND, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        )
     )
 
 
@@ -384,6 +478,7 @@ def stop_proc(proc: subprocess.Popen) -> None:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=5)
+    release_proc(proc)
 
 
 def spawn_worker(
@@ -431,12 +526,14 @@ def spawn_worker(
     log_path = log_path or Path(os.devnull)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     fh = open(log_path, "wb")
-    proc = subprocess.Popen(
-        [sys.executable, str(WORKER)],
-        cwd=BACKEND,
-        env=env,
-        stdout=fh,
-        stderr=subprocess.STDOUT,
+    proc = track_proc(
+        subprocess.Popen(
+            [sys.executable, str(WORKER)],
+            cwd=BACKEND,
+            env=env,
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+        )
     )
     proc._creative_log_fh = fh  # type: ignore[attr-defined]
     proc._creative_log_path = log_path  # type: ignore[attr-defined]
@@ -458,21 +555,41 @@ def worker_log_tail(proc: subprocess.Popen, limit: int = 2000) -> str:
 
 
 def wait_outbox_state(
-    database_url: str, outbox_id: str, state: str, timeout_s: float = 10.0
+    database_url: str,
+    outbox_id: str,
+    state: str,
+    timeout_s: float = 10.0,
+    *,
+    hard_timeout_s: float | None = None,
 ) -> None:
+    """Poll until the outbox row reaches *state*.
+
+    Same progress rule as wait_state: job_outbox has no updated_at, so the
+    quiet budget extends while the row keeps changing state
+    (pending -> dispatched -> done/failed) and hard-caps at 4x timeout_s.
+    """
     import time
 
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
+    hard_deadline = time.time() + (timeout_s * 4 if hard_timeout_s is None else hard_timeout_s)
+    quiet_deadline = time.time() + timeout_s
+    last_state: object = object()  # first observed state counts as progress
+    current: str | None = None
+    while True:
         eng = get_sync_engine(database_url)
         with eng.connect() as conn:
             current = conn.execute(
                 text("SELECT state FROM job_outbox WHERE id = :id"), {"id": uuid.UUID(outbox_id)}
             ).scalar_one()
+        now = time.time()
         if current == state:
             return
+        if current != last_state:
+            last_state = current
+            quiet_deadline = now + timeout_s
+        if now >= quiet_deadline or now >= hard_deadline:
+            break
         time.sleep(0.03)
-    raise TimeoutError(f"outbox {outbox_id} did not reach {state}")
+    raise TimeoutError(f"outbox {outbox_id} did not reach {state}; last={current}")
 
 
 def add_candidate_revision(

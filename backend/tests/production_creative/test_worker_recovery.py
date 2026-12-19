@@ -37,16 +37,41 @@ def _safe(step: str) -> str:
     return step.replace("/", "_").replace(":", "_")
 
 
-def _wait_pause(hook_dir: Path, step: str, proc, timeout_s: float = 30.0) -> None:
+def _wait_pause(
+    hook_dir: Path,
+    step: str,
+    proc,
+    timeout_s: float = 30.0,
+    database_url: str | None = None,
+    revision_id: str | None = None,
+) -> None:
+    """Wait for the worker's pause marker inside *step*.
+
+    timeout_s is a quiet budget: while the revision row keeps showing
+    progress the deadline extends (hard cap 4x), so a loaded host that needs
+    minutes to reach the step does not fail the wait. A worker that died
+    before pausing is reported immediately from its log.
+    """
+    from tests.production_creative.helpers import revision_progress_key, revision_row
+
     target = hook_dir / f"paused_{_safe(step)}.json"
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
+    hard_deadline = time.time() + timeout_s * 4
+    quiet_deadline = time.time() + timeout_s
+    last_key: tuple | None | object = object()
+    while True:
         if target.is_file():
             return
         if proc.poll() is not None:
             raise AssertionError(worker_log_tail(proc))
+        if database_url is not None and revision_id is not None:
+            key = revision_progress_key(revision_row(database_url, revision_id))
+            if key != last_key:
+                last_key = key
+                quiet_deadline = time.time() + timeout_s
+        now = time.time()
+        if now >= quiet_deadline or now >= hard_deadline:
+            raise TimeoutError(f"pause marker {target} not seen")
         time.sleep(0.05)
-    raise TimeoutError(f"pause marker {target} not seen")
 
 
 def _kill_worker(proc) -> None:
@@ -87,21 +112,24 @@ def _run_produce_crash(
     hook_dir = tmp_path / "hooks"
     hook_dir.mkdir()
     renderer = start_fake_renderer(spool)
-    worker = spawn_worker(
-        database_url=database_url,
-        media_dir=tmp_path / "media",
-        work_dir=tmp_path / "work",
-        spool=spool,
-        hook_dir=hook_dir,
-        dbos_schema=dbos_schema,
-        executor_id="creative-crash",
-        scenario=scenario,
-        pause_step=step,
-        log_path=tmp_path / "w1.log",
-    )
+    worker = None
     worker2 = None
     try:
-        _wait_pause(hook_dir, step, worker)
+        worker = spawn_worker(
+            database_url=database_url,
+            media_dir=tmp_path / "media",
+            work_dir=tmp_path / "work",
+            spool=spool,
+            hook_dir=hook_dir,
+            dbos_schema=dbos_schema,
+            executor_id="creative-crash",
+            scenario=scenario,
+            pause_step=step,
+            log_path=tmp_path / "w1.log",
+        )
+        _wait_pause(
+            hook_dir, step, worker, database_url=database_url, revision_id=ids["revision_id"]
+        )
         _kill_worker(worker)
         release = hook_dir / f"release_{_safe(step)}"
         release.write_text("go", encoding="utf-8")
@@ -125,7 +153,8 @@ def _run_produce_crash(
     except Exception:
         raise AssertionError(worker_log_tail(worker2 or worker)) from None
     finally:
-        close_worker(worker)
+        if worker is not None:
+            close_worker(worker)
         if worker2 is not None:
             close_worker(worker2)
         stop_proc(renderer)
@@ -206,21 +235,22 @@ def _run_revise_crash(database_url: str, tmp_path: Path, dbos_schema: str, step:
     hook_dir = tmp_path / "hooks"
     hook_dir.mkdir()
     renderer = start_fake_renderer(spool)
-    worker = spawn_worker(
-        database_url=database_url,
-        media_dir=tmp_path / "media",
-        work_dir=tmp_path / "work",
-        spool=spool,
-        hook_dir=hook_dir,
-        dbos_schema=dbos_schema,
-        executor_id="creative-revise-crash",
-        scenario="revise_happy",
-        pause_step=step,
-        log_path=tmp_path / "w1.log",
-    )
+    worker = None
     worker2 = None
     try:
-        _wait_pause(hook_dir, step, worker)
+        worker = spawn_worker(
+            database_url=database_url,
+            media_dir=tmp_path / "media",
+            work_dir=tmp_path / "work",
+            spool=spool,
+            hook_dir=hook_dir,
+            dbos_schema=dbos_schema,
+            executor_id="creative-revise-crash",
+            scenario="revise_happy",
+            pause_step=step,
+            log_path=tmp_path / "w1.log",
+        )
+        _wait_pause(hook_dir, step, worker, database_url=database_url, revision_id=new_id)
         _kill_worker(worker)
         (hook_dir / f"release_{_safe(step)}").write_text("go", encoding="utf-8")
         worker2 = spawn_worker(
@@ -243,7 +273,8 @@ def _run_revise_crash(database_url: str, tmp_path: Path, dbos_schema: str, step:
     except Exception:
         raise AssertionError(worker_log_tail(worker2 or worker)) from None
     finally:
-        close_worker(worker)
+        if worker is not None:
+            close_worker(worker)
         if worker2 is not None:
             close_worker(worker2)
         stop_proc(renderer)
@@ -308,76 +339,86 @@ def test_retry_revision_continues_failed_revision_from_saved_work(
     call_log = tmp_path / "calls.jsonl"
     model_log = tmp_path / "models.jsonl"
     renderer = start_fake_renderer(spool)
-    worker = spawn_worker(
-        database_url=database_url,
-        media_dir=tmp_path / "media",
-        work_dir=tmp_path / "work",
-        spool=spool,
-        dbos_schema=dbos_schema,
-        executor_id="creative-retry",
-        scenario="checks_fail",
-        call_log=call_log,
-        model_log=model_log,
-        log_path=tmp_path / "w1.log",
-    )
+    worker = None
+    worker2 = None
     try:
-        failed = wait_state(database_url, ids["revision_id"], {"failed"}, timeout_s=45.0)
-        wait_outbox_state(database_url, outbox, "failed")
-        assert failed["state"] == "failed"
-        roles_before = [
-            json.loads(line)["role"] for line in model_log.read_text().splitlines() if line
-        ]
-    finally:
-        close_worker(worker)
-    # Simulate the core retry service: failed -> queued and a retry outbox row.
-    eng = get_sync_engine(database_url)
-    with eng.begin() as conn:
-        conn.execute(
-            text("UPDATE revision SET state = 'queued', progress = 0.0 WHERE id = :id"),
-            {"id": uuid.UUID(ids["revision_id"])},
+        worker = spawn_worker(
+            database_url=database_url,
+            media_dir=tmp_path / "media",
+            work_dir=tmp_path / "work",
+            spool=spool,
+            dbos_schema=dbos_schema,
+            executor_id="creative-retry",
+            scenario="checks_fail",
+            call_log=call_log,
+            model_log=model_log,
+            log_path=tmp_path / "w1.log",
         )
-    retry_outbox = add_outbox(
-        database_url,
-        job_type="retry_revision",
-        target_id=ids["revision_id"],
-        payload={"revision_id": ids["revision_id"]},
-    )
-    call_log.write_text("", encoding="utf-8")
-    model_log.write_text("", encoding="utf-8")
-    worker2 = spawn_worker(
-        database_url=database_url,
-        media_dir=tmp_path / "media",
-        work_dir=tmp_path / "work",
-        spool=spool,
-        dbos_schema=dbos_schema,
-        executor_id="creative-retry",
-        scenario="happy",
-        call_log=call_log,
-        model_log=model_log,
-        log_path=tmp_path / "w2.log",
-    )
-    try:
-        ready = wait_state(database_url, ids["revision_id"], {"ready", "failed"}, timeout_s=45.0)
-        assert ready["state"] == "ready", ready["error"]
-        wait_outbox_state(database_url, retry_outbox, "done")
-        # No new synthesis or script/scene model calls: checkpoints reused.
-        assert not any('"speech"' in line for line in call_log.read_text().splitlines())
-        new_roles = [
-            json.loads(line)["role"] for line in model_log.read_text().splitlines() if line
-        ]
-        assert not any(
-            role in new_roles
-            for role in (
-                "creative_scene_plan",
-                "creative_scene_candidate",
-                "creative_scene_edit",
-                "creative_scene_judge",
-                "creative_scene_plan_pick",
+        try:
+            failed = wait_state(database_url, ids["revision_id"], {"failed"}, timeout_s=45.0)
+            wait_outbox_state(database_url, outbox, "failed")
+            assert failed["state"] == "failed"
+            roles_before = [
+                json.loads(line)["role"] for line in model_log.read_text().splitlines() if line
+            ]
+        finally:
+            if worker is not None:
+                close_worker(worker)
+        # Simulate the core retry service: failed -> queued and a retry outbox row.
+        eng = get_sync_engine(database_url)
+        with eng.begin() as conn:
+            conn.execute(
+                text("UPDATE revision SET state = 'queued', progress = 0.0 WHERE id = :id"),
+                {"id": uuid.UUID(ids["revision_id"])},
             )
+        retry_outbox = add_outbox(
+            database_url,
+            job_type="retry_revision",
+            target_id=ids["revision_id"],
+            payload={"revision_id": ids["revision_id"]},
         )
-        assert len(roles_before) > 0
+        call_log.write_text("", encoding="utf-8")
+        model_log.write_text("", encoding="utf-8")
+        worker2 = spawn_worker(
+            database_url=database_url,
+            media_dir=tmp_path / "media",
+            work_dir=tmp_path / "work",
+            spool=spool,
+            dbos_schema=dbos_schema,
+            executor_id="creative-retry",
+            scenario="happy",
+            call_log=call_log,
+            model_log=model_log,
+            log_path=tmp_path / "w2.log",
+        )
+        try:
+            ready = wait_state(
+                database_url, ids["revision_id"], {"ready", "failed"}, timeout_s=45.0
+            )
+            assert ready["state"] == "ready", ready["error"]
+            wait_outbox_state(database_url, retry_outbox, "done")
+            # No new synthesis or script/scene model calls: checkpoints reused.
+            assert not any('"speech"' in line for line in call_log.read_text().splitlines())
+            new_roles = [
+                json.loads(line)["role"] for line in model_log.read_text().splitlines() if line
+            ]
+            assert not any(
+                role in new_roles
+                for role in (
+                    "creative_scene_plan",
+                    "creative_scene_candidate",
+                    "creative_scene_edit",
+                    "creative_scene_judge",
+                    "creative_scene_plan_pick",
+                )
+            )
+            assert len(roles_before) > 0
+        finally:
+            if worker2 is not None:
+                close_worker(worker2)
     finally:
-        close_worker(worker2)
+        # The renderer serves both phases; an early failure in either phase
+        # must not leave it polling the spool on a loaded host.
         stop_proc(renderer)
 
 
@@ -414,31 +455,33 @@ def test_two_workers_race_and_each_job_runs_once(
     spool = tmp_path / "spool"
     hook_dir = None
     renderer = start_fake_renderer(spool)
-    w1 = spawn_worker(
-        database_url=database_url,
-        media_dir=tmp_path / "media",
-        work_dir=tmp_path / "work",
-        spool=spool,
-        hook_dir=hook_dir,
-        dbos_schema=dbos_schema,
-        executor_id="race-w1",
-        scenario="happy",
-        concurrency=4,
-        log_path=tmp_path / "w1.log",
-    )
-    w2 = spawn_worker(
-        database_url=database_url,
-        media_dir=tmp_path / "media",
-        work_dir=tmp_path / "work",
-        spool=spool,
-        hook_dir=hook_dir,
-        dbos_schema=dbos_schema,
-        executor_id="race-w2",
-        scenario="happy",
-        concurrency=4,
-        log_path=tmp_path / "w2.log",
-    )
+    w1 = None
+    w2 = None
     try:
+        w1 = spawn_worker(
+            database_url=database_url,
+            media_dir=tmp_path / "media",
+            work_dir=tmp_path / "work",
+            spool=spool,
+            hook_dir=hook_dir,
+            dbos_schema=dbos_schema,
+            executor_id="race-w1",
+            scenario="happy",
+            concurrency=4,
+            log_path=tmp_path / "w1.log",
+        )
+        w2 = spawn_worker(
+            database_url=database_url,
+            media_dir=tmp_path / "media",
+            work_dir=tmp_path / "work",
+            spool=spool,
+            hook_dir=hook_dir,
+            dbos_schema=dbos_schema,
+            executor_id="race-w2",
+            scenario="happy",
+            concurrency=4,
+            log_path=tmp_path / "w2.log",
+        )
         for revision_id, outbox in zip(revisions, outboxes, strict=True):
             row = wait_state(database_url, revision_id, {"ready", "failed"}, timeout_s=60.0)
             assert row["state"] == "ready", row["error"]
@@ -483,6 +526,8 @@ def test_two_workers_race_and_each_job_runs_once(
             seqs = conn.execute(text("SELECT seq FROM event ORDER BY seq ASC")).scalars().all()
             assert seqs == list(range(1, len(seqs) + 1))
     finally:
-        close_worker(w1)
-        close_worker(w2)
+        if w1 is not None:
+            close_worker(w1)
+        if w2 is not None:
+            close_worker(w2)
         stop_proc(renderer)

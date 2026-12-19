@@ -110,6 +110,22 @@ async def _clean_tables(database_url: str):
         await engine.dispose()
 
 
+@pytest.fixture(autouse=True)
+def _reap_leftover_subprocesses():
+    """No worker or fake renderer may outlive its test.
+
+    The director crash/render tests spawn real worker subprocesses and fake
+    renderers; a leaked subprocess keeps its DBOS pool and spool pollers
+    running and holds database connections, which is exactly what breaks the
+    next test when several suites share the host. Anything still tracked at
+    teardown (a test that raised before its own finally ran) is stopped here.
+    """
+    yield
+    from tests.production_creative.helpers import reap_leftover_procs
+
+    reap_leftover_procs()
+
+
 @pytest.fixture
 def director_settings(database_url: str, tmp_path: Path) -> Settings:
     return Settings(

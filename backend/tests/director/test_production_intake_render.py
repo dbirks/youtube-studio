@@ -53,20 +53,24 @@ async def api_base(database_url: str, tmp_path: Path) -> AsyncIterator[str]:
 
 
 def _start_slow_renderer(spool: Path, delay_ms: int) -> subprocess.Popen:
-    return subprocess.Popen(
-        [
-            sys.executable,
-            str(FAKE_RENDERER),
-            "--spool",
-            str(spool),
-            "--poll-ms",
-            "20",
-            "--delay-ms",
-            str(delay_ms),
-        ],
-        cwd=Path(__file__).resolve().parents[2],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    from tests.production_creative.helpers import track_proc
+
+    return track_proc(
+        subprocess.Popen(
+            [
+                sys.executable,
+                str(FAKE_RENDERER),
+                "--spool",
+                str(spool),
+                "--poll-ms",
+                "20",
+                "--delay-ms",
+                str(delay_ms),
+            ],
+            cwd=Path(__file__).resolve().parents[2],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
     )
 
 

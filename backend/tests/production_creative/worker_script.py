@@ -116,6 +116,12 @@ async def _run() -> None:
             "executor_id": executor_id,
             "log_level": "ERROR",
             "console_log_level": "ERROR",
+            # DBOS defaults the system-database engine to pool_size=20 per
+            # process. Test workers run with global_concurrency=4, so 8 covers
+            # the workflow steps plus the notification listener and scheduler
+            # and keeps several workers of a loaded test host far under the
+            # Postgres max_connections budget (docs: backend/README.md "Test").
+            "sys_db_pool_size": 8,
         }
     )
     DBOS.launch()

@@ -26,13 +26,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Not a job service: 55440 is in the range Linux uses for outgoing connections, and a
       # service container fails the whole job when the port is taken at that moment.
+      # max_connections=300 (Postgres default 100): the backend suite spawns worker
+      # subprocesses, each with its own DBOS and SQLAlchemy pools, and the frontend
+      # job runs the backend against the same server. The offline suites also extend
+      # their waits while workflows keep making progress, so a loaded host slows
+      # tests instead of failing them (budget: backend/README.md "Test").
       - name: Start Postgres
         run: |
           sudo sysctl -w net.ipv4.ip_local_reserved_ports=55440
           for try in 1 2 3 4 5 6; do
             docker rm -f postgres >/dev/null 2>&1 || true
             if docker run -d --name postgres -p 127.0.0.1:55440:5432 -e POSTGRES_USER=studio \
-              -e POSTGRES_PASSWORD=studio -e POSTGRES_DB=studio_capture postgres:18; then break; fi
+              -e POSTGRES_PASSWORD=studio -e POSTGRES_DB=studio_capture postgres:18 \
+              -c max_connections=300; then break; fi
             sleep 10
           done
           timeout 90 sh -c 'until docker exec postgres pg_isready -h 127.0.0.1 -U studio -d studio_capture; do sleep 1; done'
@@ -70,13 +76,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Not a job service: 55440 is in the range Linux uses for outgoing connections, and a
       # service container fails the whole job when the port is taken at that moment.
+      # max_connections=300: the capture/e2e tests start the real backend against
+      # this server while other jobs may share it (budget: backend/README.md "Test").
       - name: Start Postgres
         run: |
           sudo sysctl -w net.ipv4.ip_local_reserved_ports=55440
           for try in 1 2 3 4 5 6; do
             docker rm -f postgres >/dev/null 2>&1 || true
             if docker run -d --name postgres -p 127.0.0.1:55440:5432 -e POSTGRES_USER=studio \
-              -e POSTGRES_PASSWORD=studio -e POSTGRES_DB=studio_capture postgres:18; then break; fi
+              -e POSTGRES_PASSWORD=studio -e POSTGRES_DB=studio_capture postgres:18 \
+              -c max_connections=300; then break; fi
             sleep 10
           done
           timeout 90 sh -c 'until docker exec postgres pg_isready -h 127.0.0.1 -U studio -d studio_capture; do sleep 1; done'

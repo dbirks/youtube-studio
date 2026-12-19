@@ -177,12 +177,16 @@ def spawn_real_worker(
     log_path = log_path or Path(os.devnull)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     handle = open(log_path, "wb")
-    proc = subprocess.Popen(
-        [str(STUDIO_BIN), "worker"],
-        cwd=BACKEND,
-        env=env,
-        stdout=handle,
-        stderr=subprocess.STDOUT,
+    from tests.production_creative.helpers import track_proc
+
+    proc = track_proc(
+        subprocess.Popen(
+            [str(STUDIO_BIN), "worker"],
+            cwd=BACKEND,
+            env=env,
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+        )
     )
     proc._creative_log_fh = handle  # type: ignore[attr-defined]
     proc._creative_log_path = log_path  # type: ignore[attr-defined]
@@ -301,34 +305,58 @@ async def wait_state_async(
     states: set[str],
     *,
     timeout_s: float = 60.0,
+    hard_timeout_s: float | None = None,
 ) -> dict[str, Any]:
-    from tests.production_creative.helpers import revision_row
+    """Async wrapper around the progress-aware wait_state poll.
 
-    deadline = time.time() + timeout_s
-    last: dict[str, Any] | None = None
-    while time.time() < deadline:
-        last = await asyncio.to_thread(revision_row, database_url, revision_id)
-        if last is not None and last["state"] in states:
-            return last
-        await asyncio.sleep(0.1)
-    raise TimeoutError(
-        f"revision {revision_id} did not reach {states}; last={last and last['state']}"
+    timeout_s is a quiet budget: it extends while the revision keeps showing
+    progress (state/detail/progress/updated_at changes) and hard-caps at 4x,
+    so a loaded host slows the test instead of failing it.
+    """
+    from tests.production_creative.helpers import wait_state
+
+    return await asyncio.to_thread(
+        lambda: wait_state(
+            database_url, revision_id, states, timeout_s=timeout_s, hard_timeout_s=hard_timeout_s
+        )
     )
 
 
 async def wait_detail_contains(
-    database_url: str, revision_id: str, phrase: str, *, timeout_s: float = 30.0
+    database_url: str,
+    revision_id: str,
+    phrase: str,
+    *,
+    timeout_s: float = 30.0,
+    hard_timeout_s: float | None = None,
 ) -> str:
-    from tests.production_creative.helpers import revision_row
+    """Wait until the revision's detail line contains *phrase*.
 
-    deadline = time.time() + timeout_s
+    The quiet budget extends while the revision keeps moving (a changed
+    state/detail/progress/updated_at fingerprint), because a loaded host can
+    take minutes to walk a video through script, narration and scene steps
+    before the detail line ever names the thing being waited for. Hard cap:
+    4x timeout_s.
+    """
+    from tests.production_creative.helpers import revision_progress_key, revision_row
+
+    hard_deadline = time.time() + (timeout_s * 4 if hard_timeout_s is None else hard_timeout_s)
+    quiet_deadline = time.time() + timeout_s
+    last_key: tuple | None | object = object()  # first observed row counts as progress
     last = ""
-    while time.time() < deadline:
+    while True:
         row = await asyncio.to_thread(revision_row, database_url, revision_id)
+        now = time.time()
         if row is not None:
             last = str(row.get("detail") or "")
             if phrase in last:
                 return last
+            key = revision_progress_key(row)
+            if key != last_key:
+                last_key = key
+                quiet_deadline = now + timeout_s
+        if now >= quiet_deadline or now >= hard_deadline:
+            break
         await asyncio.sleep(0.1)
     raise TimeoutError(f"detail never contained {phrase!r}; last={last!r}")
 
