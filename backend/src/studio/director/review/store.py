@@ -339,6 +339,9 @@ def apply_review(
         message_id=reply_msg_id,
         project_id=project_id,
         body_text=clean_reply,
+        # The dock reads the reply back per capture (GET /api/captures/{id}
+        # "reply"): a review session's answer belongs to the recording.
+        capture_id=capture_id,
     )
     stored["reply_text"] = clean_reply
     stored["reply_facts"] = facts

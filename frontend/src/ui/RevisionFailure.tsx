@@ -20,14 +20,48 @@ const FAILED_LABEL_PREFIX = /^[^:]{1,80} failed:\s*/;
 
 const MAX_SUMMARY_CHARS = 200;
 
-/** The first sentence of *text*, punctuation included. */
+/** Tokens that end with a full stop without ending a sentence: abbreviations.
+ * A cut after "e.g." or "etc." would end the mental-model line early
+ * (small-ui-left item 2), so they never count as sentence ends. */
+const ABBREVIATION_TOKENS = new Set([
+  'e.g',
+  'i.e',
+  'etc',
+  'vs',
+  'cf',
+  'approx',
+  'mr',
+  'mrs',
+  'ms',
+  'dr',
+  'prof',
+  'sr',
+  'jr',
+  'st',
+]);
+
+/** True when the "." at *index* closes an abbreviation ("e.g.", "Dr."), not
+ * a sentence: the word-like run (letters and inner dots) before it names a
+ * known abbreviation. */
+function closesAbbreviation(text: string, index: number): boolean {
+  let start = index;
+  while (start > 0 && /[A-Za-z.]/.test(text[start - 1] ?? '')) start -= 1;
+  return ABBREVIATION_TOKENS.has(text.slice(start, index).toLowerCase());
+}
+
+/** The first sentence of *text*, punctuation included. Sentence ends that
+ * close an abbreviation ("e.g.", "i.e.", "vs.", "etc.") do not end the
+ * sentence; decimals ("2.5") never did. */
 export function firstSentence(text: string): string {
   const trimmed = text.trim();
   for (let index = 0; index < trimmed.length; index += 1) {
     const character = trimmed[index];
     if (character !== '.' && character !== '!' && character !== '?') continue;
     const next = trimmed[index + 1];
-    if (next === undefined || /\s/.test(next)) return trimmed.slice(0, index + 1);
+    if (next === undefined || /\s/.test(next)) {
+      if (character === '.' && closesAbbreviation(trimmed, index)) continue;
+      return trimmed.slice(0, index + 1);
+    }
   }
   return trimmed;
 }

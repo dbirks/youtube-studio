@@ -221,7 +221,8 @@ async def test_export_zip_is_byte_exact_and_safe(core_client, core_settings, db_
 
     details = archive.read(f"{base}-details.txt").decode()
     assert "Growing shelf" in details
-    assert "A shelf with one row per token." in details  # description
+    assert "Real allocators reserve blocks of sixteen tokens." in details  # description
+    assert "A shelf with one row per token." in details  # mental object, guard-passing
     assert "PagedAttention paper" in details and "https://example.org/paged" in details  # sources
 
     # The media endpoint still serves the exact same stored video.

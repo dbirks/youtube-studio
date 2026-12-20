@@ -164,6 +164,13 @@ export default function CaptureScreen() {
               <span className="capture__saved" data-testid="capture-saved-through">
                 Silence isn't saved as a note.
               </span>
+            ) : snapshot.savedThroughMs === 0 ? (
+              /* No chunk acknowledged yet (small-ui-left item 3): the line
+                 used to read "Saved on the server through 0:00" for a tick
+                 after recording starts. Say saving instead. */
+              <span className="capture__saved" data-testid="capture-saved-through">
+                Saving…
+              </span>
             ) : (
               <span className="capture__saved" data-testid="capture-saved-through">
                 <Icon name="check" size={14} strokeWidth={2.2} />

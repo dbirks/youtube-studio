@@ -474,3 +474,26 @@ def test_model_reply_must_name_each_change_under_its_candidate():
     assert _model_reply_consistent(facts, "Bigger labels, for Shelf one.") is False
     # Empty reply -> inconsistent.
     assert _model_reply_consistent(facts, "") is False
+
+
+def test_session_started_after_picking_a_video_keeps_its_revision() -> None:
+    """Seen live 2026-12-19: the owner picked a video, then started talking. Only playhead
+    events were sent (no "revision" event), each naming the revision; the remark lost its
+    video and the director answered "I could not tell which video you meant"."""
+    rev = uuid.uuid4()
+    cand = uuid.uuid4()
+    events = [
+        {
+            "type": "playhead",
+            "at_ms": 1025 + 1000 * i,
+            "client_seq": i,
+            "payload": {"at_ms": 40000, "revision_id": str(rev)},
+        }
+        for i in range(5)
+    ]
+    timeline = ContextTimeline(events, {rev: cand})
+    for recording_ms in (0, 1760, 3000, 9000):
+        state = timeline.snapshot(recording_ms)
+        assert state.revision_id == rev
+        assert state.candidate_id == cand
+    assert timeline.snapshot(1760).video_at_ms == 40000

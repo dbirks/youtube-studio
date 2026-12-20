@@ -27,6 +27,7 @@ import type {
   AudioProblem,
   CaptureKind,
   CaptureMeta,
+  CaptureReply,
   CaptureState,
   ChunkRecord,
   IncompleteGap,
@@ -41,6 +42,8 @@ export interface CaptureServerStatus {
   transcription: ServerCapture['transcription'];
   /** One-line reason when the transcription job failed. */
   transcriptionFailure: string | null;
+  /** The director's reply to a review session, once it has arrived. */
+  reply: CaptureReply | null;
 }
 
 export interface CaptureSnapshot {
@@ -182,6 +185,22 @@ function isServerWatchPending(capture: ServerCapture): boolean {
   return (
     capture.state === 'processing' ||
     (capture.transcription !== null && TRANSCRIPTION_WAITING.has(capture.transcription))
+  );
+}
+
+/**
+ * True while a review session still owes the dock the director's reply: it
+ * finalized but no reply message is linked yet. The workflow writes the
+ * reply after transcription, so the sent watch keeps polling through this
+ * window; a failed transcription job ends the wait (the dock shows the
+ * "Try again" press instead).
+ */
+function isReplyPending(capture: ServerCapture): boolean {
+  return (
+    capture.kind === 'review' &&
+    capture.state === 'finalized' &&
+    capture.transcription !== 'failed' &&
+    capture.reply == null
   );
 }
 
@@ -1086,14 +1105,14 @@ export class CaptureController {
     this.stopServerWatch();
     this.sentServerId = serverId;
     this.applyServerStatus(capture);
-    if (!isServerWatchPending(capture)) return;
+    if (!isServerWatchPending(capture) && !isReplyPending(capture)) return;
     const poll = async (): Promise<void> => {
       if (this.sentServerId !== serverId) return;
       try {
         const next = await this.api.getCapture(serverId);
         if (this.sentServerId !== serverId) return;
         this.applyServerStatus(next);
-        if (isServerWatchPending(next)) schedule();
+        if (isServerWatchPending(next) || isReplyPending(next)) schedule();
       } catch {
         if (this.sentServerId === serverId) schedule();
       }
@@ -1114,6 +1133,7 @@ export class CaptureController {
         audioProblem: capture.audio_problem ?? null,
         transcription: capture.transcription,
         transcriptionFailure: capture.transcription_failure ?? null,
+        reply: capture.reply ?? null,
       },
     });
   }

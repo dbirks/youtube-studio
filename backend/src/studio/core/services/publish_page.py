@@ -30,6 +30,13 @@ from studio.core import events
 from studio.core.media import resolve_artifact_path
 from studio.core.models import Approval as ApprovalRow
 from studio.core.models import Artifact, Candidate, Claim, Project, Revision, Setting, Source
+from studio.core.services.description import (
+    fallback_description,
+    generate_viewer_description,
+    is_viewer_safe,
+    make_model_call,
+    model_enabled,
+)
 from studio.core.services.serializers import revision_summary_dict, rfc3339
 from studio.errors import ApiError
 from studio.publish import (
@@ -181,16 +188,14 @@ async def _channel_config(session: AsyncSession) -> dict[str, Any]:
 
 
 async def _default_description(session: AsyncSession, rev: Revision, video_title: str) -> str:
-    """Description from the mental object, plus the sources of its claims."""
-    mo = dict(rev.mental_object or {})
-    body = ""
-    for key in ("summary", "picture", "mechanism"):
-        text_ = str(mo.get(key) or "").strip()
-        if text_:
-            body = text_
-            break
-    if not body:
-        body = video_title
+    """Viewer-facing description from the script opening, plus sources.
+
+    The mental object is an internal note (raw config identifiers, notes
+    to the owner); it is never copied verbatim. The body comes from
+    :func:`studio.core.services.description.fallback_description`, which
+    only uses guard-passing sentences.
+    """
+    body = fallback_description(rev.script_text or "", dict(rev.mental_object or {}), video_title)
     claim_ids: list[uuid.UUID] = []
     for cid in rev.claim_ids or []:
         try:
@@ -250,6 +255,30 @@ async def _default_fields(
         # The voice is synthetic whenever a speech model produced it.
         "contains_synthetic_media": bool((rev.voice or {}).get("model")),
     }
+
+
+def _resolve_fields(base: dict[str, Any], draft: dict | None) -> dict[str, Any]:
+    """Current fields from a saved draft, regenerating unedited defaults.
+
+    A draft description the owner edited (``description_source`` is
+    ``"owner"``, or a pre-marker draft whose text passes the viewer
+    guard) is kept as written. A generated default that now fails the
+    guard, or a pre-marker draft failing it (the old mental-object
+    defaults), is regenerated from the current default instead.
+    """
+    if draft is None:
+        return base
+    fields = _normalize_fields(draft, base)
+    description = str(fields.get("description") or "")
+    if description == str(base.get("description") or ""):
+        return fields
+    if draft.get("description_source") == "owner":
+        return fields
+    if draft.get("description_source") == "generated" and is_viewer_safe(description):
+        return fields
+    if draft.get("description_source") is None and is_viewer_safe(description):
+        return fields
+    return dict(base)
 
 
 def _normalize_fields(overrides: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
@@ -587,7 +616,7 @@ async def get_page(
     chan = await _channel_config(session)
     base = await _default_fields(session, rev, chan, await _video_title(session, rev))
     draft = await _draft_fields(session, revision_id)
-    fields = _normalize_fields(draft, base) if draft is not None else base
+    fields = _resolve_fields(base, draft)
     render_path = await _artifact_path(session, app_settings, rev.video_artifact_id)
     captions_path = await _artifact_path(session, app_settings, rev.vtt_artifact_id) or (
         await _artifact_path(session, app_settings, rev.srt_artifact_id)
@@ -674,8 +703,22 @@ async def update_fields(
     chan = await _channel_config(session)
     base = await _default_fields(session, rev, chan, await _video_title(session, rev))
     draft = await _draft_fields(session, revision_id)
-    current = _normalize_fields(draft, base) if draft is not None else base
+    current = _resolve_fields(base, draft)
     new_fields = _normalize_fields(overrides, current)
+    # First draft, description not owner-supplied: one model rewrite when
+    # opted in, cached with the draft; otherwise the deterministic default.
+    if draft is None and "description" not in overrides and model_enabled():
+        new_fields["description"] = await generate_viewer_description(
+            rev.script_text or "",
+            dict(rev.mental_object or {}),
+            str(new_fields.get("title") or ""),
+            model_call=make_model_call(app_settings),
+        )
+    source = (
+        "owner"
+        if "description" in overrides or (draft or {}).get("description_source") == "owner"
+        else "generated"
+    )
     captions_sha = _file_sha(await _captions_path_for(rev, session, app_settings))
     current_intent = _build_intent(
         rev.id, current, rev.render_sha256 or "", captions_sha, chan["footer"]
@@ -692,7 +735,7 @@ async def update_fields(
             "ON CONFLICT (revision_id) DO UPDATE "
             "SET fields = CAST(:fields AS jsonb), updated_at = now()"
         ),
-        {"rid": rev.id, "fields": _json_dumps(new_fields)},
+        {"rid": rev.id, "fields": _json_dumps({**new_fields, "description_source": source})},
     )
     cleared = False
     active = await _active_approval(session, rev.id)
@@ -769,7 +812,7 @@ async def approve(
     chan = await _channel_config(session)
     base = await _default_fields(session, rev, chan, await _video_title(session, rev))
     draft = await _draft_fields(session, revision_id)
-    fields = _normalize_fields(draft, base) if draft is not None else base
+    fields = _resolve_fields(base, draft)
     render_path = await _artifact_path(session, app_settings, rev.video_artifact_id)
     captions_path = await _captions_path_for(rev, session, app_settings)
     problems = _problems(fields, datetime.now(UTC), chan["footer"])
@@ -969,7 +1012,7 @@ async def resume(
     chan = await _channel_config(session)
     base = await _default_fields(session, rev, chan, await _video_title(session, rev))
     draft = await _draft_fields(session, rev.id)
-    fields = _normalize_fields(draft, base) if draft is not None else base
+    fields = _resolve_fields(base, draft)
     render_sha = rev.render_sha256 or ""
     intent = _build_intent(
         rev.id,

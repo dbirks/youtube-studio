@@ -167,7 +167,7 @@ async def test_transcription_triage_explore_and_sse(director_settings: Settings,
                 conn.execute(
                     text(
                         "SELECT id, spoken_ms, transcription_state "
-                        "FROM message WHERE capture_id = :cid"
+                        "FROM message WHERE capture_id = :cid AND role = 'owner'"
                     ),
                     {"cid": cid},
                 )

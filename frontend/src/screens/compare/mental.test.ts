@@ -58,4 +58,22 @@ describe('mentalModelOf', () => {
     expect(exclaim.line).toBe('Look at the shelf!');
     expect(exclaim.expandable).toBe(true);
   });
+
+  it('does not cut the line at an abbreviation like "e.g." (small-ui-left item 2)', () => {
+    const idea =
+      'Mental model: Rows are paged blocks, e.g. 16 tokens each. ' +
+      'The shelf stays one row per token.';
+    const result = mentalModelOf(idea, '');
+    expect(result.line).toBe('Rows are paged blocks, e.g. 16 tokens each.');
+    expect(result.expandable).toBe(true);
+  });
+
+  it('does not cut at "etc." or "i.e." either', () => {
+    const etc = mentalModelOf('Blocks round up, etc. Nothing else changes.', '');
+    expect(etc.line).toBe('Blocks round up, etc. Nothing else changes.');
+    expect(etc.expandable).toBe(false);
+    const ie = mentalModelOf('One row per token, i.e. per layer. That is the whole model.', '');
+    expect(ie.line).toBe('One row per token, i.e. per layer.');
+    expect(ie.expandable).toBe(true);
+  });
 });

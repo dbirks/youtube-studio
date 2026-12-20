@@ -649,9 +649,13 @@ def add_candidate_revision(
     return candidate_id, str(revision_id)
 
 
-def seed_ready_source_revision(database_url: str, media_dir: Path, ids: dict) -> None:
+def seed_ready_source_revision(
+    database_url: str, media_dir: Path, ids: dict, *, scenario: str = "happy"
+) -> None:
     """Create a ready base revision with a creative manifest and audio blobs so
-    revise tests need only the revise workflow (not a full produce run)."""
+    revise tests need only the revise workflow (not a full produce run). The
+    scenario shapes the seeded base script (a repeated clause for the
+    revision-script-checks scenarios)."""
 
     from tests.production.fake_inference import tone_pcm, wav_bytes
     from tests.production_creative.scripted_setup import scripted_screen
@@ -663,7 +667,7 @@ def seed_ready_source_revision(database_url: str, media_dir: Path, ids: dict) ->
     ledger_prompt = "\n".join(
         f"- id: {claim_id} [{status}] {body}" for claim_id, body, status in CLAIMS
     )
-    screen = scripted_screen(ledger_prompt)
+    screen = scripted_screen(ledger_prompt, scenario=scenario)
     screen["title"] = "Base source"
     segments = []
     wav_blob = store_bytes(media_dir, wav_bytes(tone_pcm(4.2)))

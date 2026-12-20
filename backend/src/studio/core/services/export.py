@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from studio.core.media import resolve_artifact_path
 from studio.core.models import Artifact, Claim, Revision, Source
+from studio.core.services.description import fallback_description
 from studio.errors import ApiError
 
 logger = logging.getLogger(__name__)
@@ -78,8 +79,11 @@ async def _export_base_name(session: AsyncSession, rev: Revision) -> str:
 
 
 def _details_text(rev: Revision, sources: list[Source]) -> str:
-    mental = dict(rev.mental_object or {})
-    description = str(mental.get("summary") or rev.script_text or "").strip()
+    # Viewer-facing body from the script opening (guard-passing sentences
+    # only); the mental object is an internal note, never copied verbatim.
+    description = fallback_description(
+        rev.script_text or "", dict(rev.mental_object or {}), rev.title or ""
+    )
     lines = [f"Title: {rev.title or ''}".rstrip(), ""]
     lines += ["Description:", description or "(none recorded)", ""]
     lines.append("Sources:")

@@ -152,17 +152,16 @@ class ContextTimeline:
         for ev in self._events:
             payload = dict(ev.get("payload") or {})
             ev_type = str(ev.get("type", ""))
-            if ev_type == "revision" and self._first_revision is None:
+            if (
+                ev_type in ("revision", "seek", "playhead", "play", "pause", "scene")
+                and self._first_revision is None
+            ):
                 self._first_revision = _parse_uuid(payload.get("revision_id"))
             if ev_type == "candidate" and self._first_candidate is None:
                 self._first_candidate = _parse_uuid(
                     payload.get("candidate_id") or payload.get("id")
                 )
-            if (
-                ev_type == "revision"
-                and self._first_candidate is None
-                and self._first_revision is not None
-            ):
+            if self._first_candidate is None and self._first_revision is not None:
                 self._first_candidate = _parse_uuid(payload.get("candidate_id")) or (
                     self._rev_to_cand.get(self._first_revision)
                 )
@@ -195,7 +194,18 @@ class ContextTimeline:
                 sec = payload.get("section") or payload.get("panel")
                 if isinstance(sec, str) and sec.strip():
                     panel = sec.strip()
-            elif ev_type in ("seek", "playhead", "play", "pause"):
+            elif ev_type in ("seek", "playhead", "play", "pause", "scene"):
+                # Every player event names the revision it belongs to. A session started
+                # after the owner picked the video sends no "revision" event, so these
+                # are the only context it has (seen live: remark lost its video).
+                rev = _parse_uuid(payload.get("revision_id"))
+                if rev is not None and rev != revision_id:
+                    revision_id = rev
+                    cand = _parse_uuid(payload.get("candidate_id")) or self._rev_to_cand.get(rev)
+                    if cand is not None:
+                        candidate_id = cand
+                if ev_type == "scene":
+                    continue
                 t_ms = _payload_time(payload)
                 if t_ms is not None:
                     base_ms = t_ms

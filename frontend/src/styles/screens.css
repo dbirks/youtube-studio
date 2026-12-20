@@ -88,6 +88,19 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+/* The director's reply to a review session: plain text, at most two lines;
+   the link opens the whole conversation. */
+.dock__reply {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.45;
+}
+.dock__reply-link {
+  flex: none;
+  font-size: 13px;
+}
 .dock__recovery .btn {
   margin-left: 6px;
 }

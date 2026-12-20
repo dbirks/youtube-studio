@@ -81,6 +81,13 @@ export interface AudioProblem {
   message: string;
 }
 
+/** The director's reply to a review session (capture payload "reply"). */
+export interface CaptureReply {
+  message_id: string;
+  text: string;
+  project_id: string | null;
+}
+
 /** Server capture object (contract). */
 export interface ServerCapture {
   id: string;
@@ -106,6 +113,11 @@ export interface ServerCapture {
   /** One-line reason when the transcription job failed; null otherwise. */
   transcription_failure: string | null;
   audio_problem: AudioProblem | null;
+  /**
+   * The director's reply to a review session once the workflow wrote it;
+   * null until it arrives (and absent on servers before the field existed).
+   */
+  reply?: CaptureReply | null;
 }
 
 export interface PutChunkResponse {

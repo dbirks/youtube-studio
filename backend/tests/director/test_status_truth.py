@@ -24,12 +24,13 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from tests.production_creative.helpers import CLAIMS, seed_base
 
+from studio.core.services.projects import get_home, get_project, get_shell
 from studio.director import production_intake as pi
 from studio.director.config import sync_dsn
 from studio.director.db import get_sync_engine, utcnow
 from studio.errors import ApiError
 from studio.production.creative.common_steps import renderer_unreachable_summary
-from studio.production.creative.db import refresh_project_status_line
+from studio.production.creative.db import refresh_project_status_line, transition_revision
 
 
 def _exec(database_url: str, statement: str, **params: Any) -> None:
@@ -251,22 +252,35 @@ def _insert_candidate(database_url: str, project_id: uuid.UUID, position: int) -
 
 
 def _insert_revision(
-    database_url: str, project_id: uuid.UUID, candidate_id: uuid.UUID, number: int, state: str
+    database_url: str,
+    project_id: uuid.UUID,
+    candidate_id: uuid.UUID,
+    number: int,
+    state: str,
+    error: str | None = None,
 ) -> uuid.UUID:
     revision_id = uuid.uuid4()
     _exec(
         database_url,
         "INSERT INTO revision (id, candidate_id, project_id, number, parent_ids, branch, "
-        "state, progress, detail, mental_object, voice, created_at, updated_at) "
-        "VALUES (:id, :cid, :pid, :num, '[]'::jsonb, false, :state, 0.0, '', "
+        "state, error, progress, detail, mental_object, voice, created_at, updated_at) "
+        "VALUES (:id, :cid, :pid, :num, '[]'::jsonb, false, :state, :error, 0.0, '', "
         "'{}'::jsonb, '{}'::jsonb, :now, :now)",
         id=revision_id,
         cid=candidate_id,
         pid=project_id,
         num=number,
         state=state,
+        error=error,
         now=utcnow(),
     )
+    if state == "ready":
+        _exec(
+            database_url,
+            "UPDATE candidate SET latest_ready_revision_id = :rid WHERE id = :cid",
+            rid=revision_id,
+            cid=candidate_id,
+        )
     return revision_id
 
 
@@ -292,10 +306,10 @@ def test_status_line_says_how_many_videos_finished(database_url) -> None:
     _insert_revision(database_url, project_id, candidate_b, 1, "failed")
     refresh_project_status_line(database_url, project_id)
     assert _project_line(database_url, project_id) == "1 video ready, 1 failed"
-    # The third video is still being made: the line keeps its course.
+    # The third video is still being made: the count includes that work too.
     running = _insert_revision(database_url, project_id, candidate_c, 1, "checking")
     refresh_project_status_line(database_url, project_id)
-    assert _project_line(database_url, project_id) == "1 video ready, 1 failed"
+    assert _project_line(database_url, project_id) == "1 video ready, 1 failed, 1 in progress"
     # When it finishes too, the count includes it.
     _exec(database_url, "UPDATE revision SET state = 'ready' WHERE id = :rid", rid=running)
     refresh_project_status_line(database_url, project_id)
@@ -315,6 +329,73 @@ def test_status_line_wording_when_every_video_is_finished(database_url) -> None:
         _insert_revision(database_url, only_failed, candidate, 1, "failed")
     refresh_project_status_line(database_url, only_failed)
     assert _project_line(database_url, only_failed) == "No videos ready, 2 failed"
+
+
+def test_status_line_keeps_video_ready_when_newest_revision_was_stopped(database_url) -> None:
+    project_id = _insert_project(database_url, status_line="7 videos ready, 1 failed")
+    candidate = _insert_candidate(database_url, project_id, 0)
+    _insert_revision(database_url, project_id, candidate, 1, "ready")
+    _insert_revision(database_url, project_id, candidate, 2, "failed", error="Model failed")
+    _insert_revision(database_url, project_id, candidate, 3, "failed", error="Stopped by owner")
+    refresh_project_status_line(database_url, project_id)
+    assert _project_line(database_url, project_id) == "1 video ready"
+
+
+async def test_project_reads_recompute_a_stale_stored_video_line(database_url, async_db) -> None:
+    project_id = _insert_project(database_url, status_line="7 videos ready, 1 failed")
+    candidate = _insert_candidate(database_url, project_id, 0)
+    _insert_revision(database_url, project_id, candidate, 1, "ready")
+    _insert_revision(database_url, project_id, candidate, 3, "failed", error="Stopped by owner")
+    refresh_project_status_line(database_url, project_id)
+    # Simulate a row written before the fix, then verify every owner-facing read
+    # derives the line from the revisions rather than trusting that stale value.
+    _exec(
+        database_url,
+        "UPDATE project SET status_line = '7 videos ready, 1 failed' WHERE id = :pid",
+        pid=project_id,
+    )
+    async with async_db() as session:
+        detail = await get_project(session, project_id)
+        shell = await get_shell(session)
+        home = await get_home(session)
+    assert detail["project"]["status_line"] == "1 video ready"
+    shell_project = next(p for p in shell["active_projects"] if p["id"] == str(project_id))
+    assert shell_project["status_line"] == "1 video ready"
+    assert home["ready"]["project"]["status_line"] == "1 video ready"
+
+
+def test_status_line_counts_stopped_only_video_as_stopped(database_url) -> None:
+    project_id = _insert_project(database_url, status_line="Producing")
+    candidate = _insert_candidate(database_url, project_id, 0)
+    _insert_revision(database_url, project_id, candidate, 1, "failed", error="Stopped by owner")
+    refresh_project_status_line(database_url, project_id)
+    assert _project_line(database_url, project_id) == "No videos ready, 1 stopped"
+
+
+def test_status_line_counts_failed_only_video_as_failed(database_url) -> None:
+    project_id = _insert_project(database_url, status_line="Producing")
+    candidate = _insert_candidate(database_url, project_id, 0)
+    _insert_revision(database_url, project_id, candidate, 1, "failed", error="Model failed")
+    refresh_project_status_line(database_url, project_id)
+    assert _project_line(database_url, project_id) == "No videos ready, 1 failed"
+
+
+def test_status_line_counts_in_progress_video(database_url) -> None:
+    project_id = _insert_project(database_url, status_line="Producing")
+    candidate = _insert_candidate(database_url, project_id, 0)
+    _insert_revision(database_url, project_id, candidate, 1, "queued")
+    refresh_project_status_line(database_url, project_id)
+    assert _project_line(database_url, project_id) == "No videos ready, 1 in progress"
+
+
+def test_status_line_refreshes_on_every_revision_state_change(database_url) -> None:
+    project_id = _insert_project(database_url, status_line="Producing")
+    candidate = _insert_candidate(database_url, project_id, 0)
+    revision_id = _insert_revision(database_url, project_id, candidate, 1, "queued")
+    transition_revision(database_url, revision_id, "scripting")
+    assert _project_line(database_url, project_id) == "No videos ready, 1 in progress"
+    transition_revision(database_url, revision_id, "failed", error="Model failed")
+    assert _project_line(database_url, project_id) == "No videos ready, 1 failed"
 
 
 # --- 5. the renderer-unreachable reason replaces "No scene line compiled" ---

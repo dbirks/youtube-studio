@@ -19,6 +19,13 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from studio.core.media import resolve_artifact_path, store_bytes
+from studio.core.services.status_line import (
+    IN_FLIGHT_REVISION_STATES,
+    STOPPED_REVISION_ERROR,
+    VideoCounts,
+    count_videos,
+    video_status_line,
+)
 from studio.director.db import (
     append_event_sync,
     det_uuid,
@@ -47,21 +54,6 @@ SCENE_SOURCE_KIND = "scene_source"
 CREATIVE_MANIFEST_KIND = "creative_manifest"
 VISUAL_REVIEW_KIND = "visual_review"
 REVISION_COMPARE_KIND = "revision_compare"
-
-#: Revision states in which a video is still being made.
-IN_FLIGHT_REVISION_STATES = (
-    "queued",
-    "scripting",
-    "voicing",
-    "animating",
-    "rendering",
-    "checking",
-)
-
-
-#: The error the owner's stop writes on the revision (the stop workflow
-#: passes it), so the revision's run ends as cancelled, not failed.
-STOPPED_REVISION_ERROR = "Stopped by owner"
 
 
 def settle_revision_runs(
@@ -116,65 +108,97 @@ def settle_revision_runs(
     return int(result.rowcount or 0)
 
 
-def _finished_videos_line(ready: int, failed: int) -> str:
-    """The plain count line a finished project's status becomes."""
-    videos = "video" if ready == 1 else "videos"
-    if ready and failed:
-        return f"{ready} {videos} ready, {failed} failed"
-    if ready:
-        return f"{ready} {videos} ready"
-    return f"No videos ready, {failed} failed"
+def _finished_videos_line(ready: int, failed: int, stopped: int = 0, in_progress: int = 0) -> str:
+    """Backward-compatible wrapper around the shared plain count formatter."""
+    return (
+        video_status_line(
+            VideoCounts(
+                ready=ready,
+                failed=failed,
+                stopped=stopped,
+                in_progress=in_progress,
+            )
+        )
+        or ""
+    )
 
 
 def refresh_project_status_line(database_url: str, project_id: uuid.UUID) -> None:
-    """When none of a project's videos is being made, say how many finished.
+    """Refresh the short video count after a revision changes state.
 
-    The handoff line "Producing the videos from the research treatments" must
-    not stay on after every video is ready or failed: the project then says
-    e.g. "3 videos ready, 1 failed" (latest revision per candidate). A project
-    with work still running keeps its current line, and a failure here never
-    breaks the workflow that called it.
+    A candidate with any ready revision is ready even when its newest
+    revision was subsequently stopped. Otherwise its newest revision decides
+    between in progress, failed, and owner-stopped. Active work does not hide
+    the count, but it does keep a producing project in its producing state.
+    A failure here never breaks the workflow that called it.
     """
     try:
         eng = get_sync_engine(database_url)
         with eng.begin() as conn:
-            rows = conn.execute(
-                text(
-                    "WITH latest AS (SELECT DISTINCT ON (candidate_id) state FROM revision "
-                    "WHERE project_id = :pid ORDER BY candidate_id, number DESC) "
-                    "SELECT state, count(*) AS n FROM latest GROUP BY state"
-                ),
-                {"pid": project_id},
-            ).all()
-            counts = {str(state): int(n) for state, n in rows}
-            if any(state in IN_FLIGHT_REVISION_STATES for state in counts):
+            candidate_rows = (
+                conn.execute(
+                    text(
+                        "SELECT id, latest_ready_revision_id FROM candidate WHERE project_id = :pid"
+                    ),
+                    {"pid": project_id},
+                )
+                .mappings()
+                .all()
+            )
+            revision_rows = (
+                conn.execute(
+                    text(
+                        "SELECT candidate_id, number, state, error FROM revision "
+                        "WHERE project_id = :pid ORDER BY candidate_id, number"
+                    ),
+                    {"pid": project_id},
+                )
+                .mappings()
+                .all()
+            )
+            revisions_by_candidate: dict[str, list[dict[str, Any]]] = {}
+            for row in revision_rows:
+                revisions_by_candidate.setdefault(str(row["candidate_id"]), []).append(
+                    {
+                        "number": int(row["number"]),
+                        "state": str(row["state"]),
+                        "error": row["error"],
+                    }
+                )
+            candidates = [
+                {
+                    "latest_ready_revision_id": row["latest_ready_revision_id"],
+                    "revisions": revisions_by_candidate.get(str(row["id"]), []),
+                }
+                for row in candidate_rows
+            ]
+            counts = count_videos(candidates)
+            line = video_status_line(counts)
+            if line is None:
                 return
-            ready = counts.get("ready", 0)
-            failed = counts.get("failed", 0)
-            if ready + failed == 0:
-                return
+            has_in_flight = any(
+                str(row["state"]) in IN_FLIGHT_REVISION_STATES for row in revision_rows
+            )
             params: dict[str, Any] = {
-                "line": _finished_videos_line(ready, failed),
+                "line": line,
                 "now": utcnow(),
                 "pid": project_id,
             }
-            # The project leaves 'producing' with its videos: the header
-            # badge and Home's WORKING NOW read the project state (the
-            # activity list), so a settled project must not stay "producing"
-            # forever (seen live: four finished videos, project still
-            # producing). A project with videos ready for review becomes
-            # 'ready'; one whose videos all failed becomes 'idle'. Only a
-            # 'producing' project settles - researching keeps its phase.
             current = conn.execute(
                 text("SELECT state FROM project WHERE id = :pid"),
                 {"pid": project_id},
             ).scalar_one_or_none()
             sql = "UPDATE project SET status_line = :line, updated_at = :now"
-            if current == "producing":
+            settled = (
+                current == "producing"
+                and not has_in_flight
+                and bool(counts.ready or counts.failed or counts.stopped)
+            )
+            if settled:
                 sql += ", state = :state"
-                params["state"] = "ready" if ready else "idle"
+                params["state"] = "ready" if counts.ready else "idle"
             conn.execute(text(sql), params)
-            if current == "producing":
+            if settled:
                 append_event_sync(conn, "project.updated", project_id, project_id)
     except Exception as exc:  # noqa: BLE001 - the status line never breaks a workflow
         logger.warning("project status refresh failed for %s: %s", project_id, exc)
@@ -246,8 +270,9 @@ def transition_revision(
         )
         append_event_sync(conn, "revision.updated", row["project_id"], revision_id)
         result = {"state": target, "unchanged": False}
-        if target in ("ready", "failed"):
-            settled_project = row["project_id"]
+        # Every actual state change can alter the video count, including a
+        # move into an in-flight stage or back to queued.
+        settled_project = row["project_id"]
     if settled_project is not None:
         # After the commit: the refresh must see the settled revision.
         refresh_project_status_line(database_url, settled_project)
@@ -319,24 +344,26 @@ def fail_revision(
                 {"err": error, "d": detail, "id": revision_id},
             )
             # A repeated stop settle still ends a run left active on a
-            # revision that failed before this ended runs (seen live).
+            # revision that failed before this ended runs (seen live). The
+            # error can also change stopped <-> failed, so refresh afterward.
             settle_revision_runs(conn, revision_id, state=run_state, error=error)
-            return
-        if "failed" not in REVISION_TRANSITIONS.get(current, frozenset()):
-            return  # ready is terminal/immutable
-        conn.execute(
-            text(
-                "UPDATE revision SET state = 'failed', error = :err, detail = :d, "
-                "updated_at = :now WHERE id = :id"
-            ),
-            {"err": error, "d": detail, "now": utcnow(), "id": revision_id},
-        )
-        # The revision's run ends in the same transaction: a stopped or
-        # failed video has no running pipeline to count (seen live: the run
-        # row of two stopped revisions stayed 'running' forever).
-        settle_revision_runs(conn, revision_id, state=run_state, error=error)
-        append_event_sync(conn, "revision.updated", row["project_id"], revision_id)
-        settled_project = row["project_id"]
+            settled_project = row["project_id"]
+        else:
+            if "failed" not in REVISION_TRANSITIONS.get(current, frozenset()):
+                return  # ready is terminal/immutable
+            conn.execute(
+                text(
+                    "UPDATE revision SET state = 'failed', error = :err, detail = :d, "
+                    "updated_at = :now WHERE id = :id"
+                ),
+                {"err": error, "d": detail, "now": utcnow(), "id": revision_id},
+            )
+            # The revision's run ends in the same transaction: a stopped or
+            # failed video has no running pipeline to count (seen live: the run
+            # row of two stopped revisions stayed 'running' forever).
+            settle_revision_runs(conn, revision_id, state=run_state, error=error)
+            append_event_sync(conn, "revision.updated", row["project_id"], revision_id)
+            settled_project = row["project_id"]
     if settled_project is not None:
         # After the commit: the refresh must see the failed revision.
         refresh_project_status_line(database_url, settled_project)
@@ -593,6 +620,7 @@ def create_revision_from_base(
     eng = get_sync_engine(database_url)
     suffix = str(run_id or note or base_revision_id)
     new_id = det_uuid(f"revise-rev:{base_revision_id}:{suffix}")
+    project_id: uuid.UUID | None = None
     with eng.begin() as conn:
         existing = conn.execute(
             text("SELECT id FROM revision WHERE id = :nid"), {"nid": new_id}
@@ -618,6 +646,7 @@ def create_revision_from_base(
                 f"cannot revise revision in state {base['state']!r}",
                 state=base["state"],
             )
+        project_id = uuid.UUID(str(base["project_id"]))
         next_number = int(
             conn.execute(
                 text("SELECT COALESCE(MAX(number), 0) + 1 FROM revision WHERE candidate_id = :cid"),
@@ -668,6 +697,8 @@ def create_revision_from_base(
         append_event_sync(conn, "revision.updated", base["project_id"], new_id)
     if run_id is not None:
         update_run_state(database_url, run_id=run_id, state="running")
+    if project_id is not None:
+        refresh_project_status_line(database_url, project_id)
     return new_id
 
 

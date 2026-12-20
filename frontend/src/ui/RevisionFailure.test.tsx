@@ -53,6 +53,19 @@ describe('plainFailureSummary', () => {
     expect(firstSentence('No punctuation here')).toBe('No punctuation here');
     expect(firstSentence('A 2.5 ratio is fine')).toBe('A 2.5 ratio is fine');
   });
+
+  it('does not end the sentence at abbreviations (e.g., i.e., vs., etc.)', () => {
+    expect(firstSentence('Blocks, e.g. 16 tokens each. Kept.')).toBe(
+      'Blocks, e.g. 16 tokens each.',
+    );
+    expect(firstSentence('One row per token, i.e. per layer. Done.')).toBe(
+      'One row per token, i.e. per layer.',
+    );
+    expect(firstSentence('Shelf A vs. Shelf B. Different.')).toBe('Shelf A vs. Shelf B.');
+    expect(firstSentence('Rows and paging, etc. The end.')).toBe('Rows and paging, etc. The end.');
+    // Titles keep the sentence going too.
+    expect(firstSentence('Ask Dr. Ada. She knows.')).toBe('Ask Dr. Ada.');
+  });
 });
 
 describe('RevisionFailure', () => {

@@ -25,11 +25,17 @@ import { recordContext, setCaptureContextApi } from './captureBridge';
 import { FeedbackDock } from './FeedbackDock';
 import { PhoneReview } from './PhoneReview';
 import { SidePanel } from './SidePanel';
+import { useSessionAnchor } from './sessionAnchor';
 import { Timeline } from './Timeline';
 import { notReadyReason, PANEL_SECTIONS, useReviewModel } from './useReview';
 import { useReviewShortcuts } from './useReviewShortcuts';
 import { VideoStage } from './VideoStage';
 import './review.css';
+
+/** `?key=value` when the value is known, else nothing. */
+function withParam(key: string, value: string | null | undefined): string {
+  return value ? `?${key}=${encodeURIComponent(value)}` : '';
+}
 
 export default function ReviewScreen() {
   const { projectId = '' } = useParams<{ projectId: string }>();
@@ -62,6 +68,17 @@ export default function ReviewScreen() {
     timeRef.current = model.timeMs;
   }, [model.timeMs]);
   revisionIdRef.current = model.revisionId;
+
+  /* A session that starts after the video was picked used to send only
+     playhead events (seen live 2026-12-19): anchor the current candidate,
+     revision, scene and panel the moment the session becomes live, and
+     again after a reconnect. */
+  useSessionAnchor(recording, {
+    candidateId: model.candidateId,
+    revisionId: model.revisionId,
+    sceneId: model.activeScene?.id ?? null,
+    panelSection: model.panelSection,
+  });
 
   /* A playhead anchor once a second while recording (handoff requirement 7:
      the director resolves "this part" to revision and time from the events,
@@ -285,12 +302,29 @@ export default function ReviewScreen() {
         ) : null}
       </div>
       <div className="review__title-actions">
-        {actionButton('Compare', `/projects/${projectId}/compare`, false)}
-        <Link to={`/projects/${projectId}/versions`} className="btn btn--md btn--secondary">
+        {/* Every action carries the video being watched: without it, Publish fell back
+            to the project's suggested revision and opened another video (seen live). */}
+        {actionButton(
+          'Compare',
+          `/projects/${projectId}/compare${withParam('a', revision?.id)}`,
+          false,
+        )}
+        <Link
+          to={`/projects/${projectId}/versions${withParam('candidate', candidate?.id)}`}
+          className="btn btn--md btn--secondary"
+        >
           Versions
         </Link>
-        {actionButton('Narrate', `/projects/${projectId}/narrate`, false)}
-        {actionButton('Publish…', `/projects/${projectId}/publish`, true)}
+        {actionButton(
+          'Narrate',
+          `/projects/${projectId}/narrate${withParam('revision', revision?.id)}`,
+          false,
+        )}
+        {actionButton(
+          'Publish…',
+          `/projects/${projectId}/publish${withParam('revision', revision?.id)}`,
+          true,
+        )}
       </div>
     </div>
   );
@@ -326,46 +360,51 @@ export default function ReviewScreen() {
     );
   }
 
+  /* The dock sits outside the scrolling column (desktop): a session state
+     like the silence warning grows the dock upward instead of pushing the
+     mic below the fold (seen at 1440x900, work/pass/p06.png). */
   const main = (
-    <div className="review__main">
-      {titleRow}
-      {revision.state === 'failed' ? (
-        /* One plain sentence first; the raw server text stays behind
-           "Show details" (the candidate row is a button: it shows the
-           summary only). */
-        <p className="review__failure" data-testid="review-failure">
-          <RevisionFailure error={revision.error} />
-        </p>
-      ) : null}
-      <div className="review__stage-row">
-        <VideoStage
-          revision={revision}
-          durationMs={durationMs}
-          timeMs={model.timeMs}
-          playing={model.playing}
-          ducking={recording}
-          videoRef={videoRef}
-          onTimeChange={handleTimeChange}
-          onPlayStateChange={handlePlayStateChange}
-        />
-        <CandidateList
-          candidates={model.candidates}
-          selectedId={model.candidateId}
-          onSelect={model.selectCandidate}
-        />
+    <>
+      <div className="review__main">
+        {titleRow}
+        {revision.state === 'failed' ? (
+          /* One plain sentence first; the raw server text stays behind
+             "Show details" (the candidate row is a button: it shows the
+             summary only). */
+          <p className="review__failure" data-testid="review-failure">
+            <RevisionFailure error={revision.error} />
+          </p>
+        ) : null}
+        <div className="review__stage-row">
+          <VideoStage
+            revision={revision}
+            durationMs={durationMs}
+            timeMs={model.timeMs}
+            playing={model.playing}
+            ducking={recording}
+            videoRef={videoRef}
+            onTimeChange={handleTimeChange}
+            onPlayStateChange={handlePlayStateChange}
+          />
+          <CandidateList
+            candidates={model.candidates}
+            selectedId={model.candidateId}
+            onSelect={model.selectCandidate}
+          />
+        </div>
+        {readyState ? (
+          <Timeline
+            revision={revision}
+            durationMs={durationMs}
+            timeMs={model.timeMs}
+            activeSceneId={model.activeScene?.id ?? null}
+            activeLineId={model.activeLine?.id ?? null}
+            openRemarkId={model.openRemarkId}
+            onSeek={seekToMs}
+            onOpenRemark={model.setOpenRemarkId}
+          />
+        ) : null}
       </div>
-      {readyState ? (
-        <Timeline
-          revision={revision}
-          durationMs={durationMs}
-          timeMs={model.timeMs}
-          activeSceneId={model.activeScene?.id ?? null}
-          activeLineId={model.activeLine?.id ?? null}
-          openRemarkId={model.openRemarkId}
-          onSeek={seekToMs}
-          onOpenRemark={model.setOpenRemarkId}
-        />
-      ) : null}
       <FeedbackDock
         candidateTitle={model.candidate?.title ?? null}
         revisionNumber={revision.number}
@@ -377,7 +416,7 @@ export default function ReviewScreen() {
         recording={recording}
         onTalkToggle={toggleTalk}
       />
-    </div>
+    </>
   );
 
   const panel =

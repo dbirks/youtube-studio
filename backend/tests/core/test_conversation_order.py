@@ -102,3 +102,41 @@ async def test_rows_with_equal_created_at_keep_a_stable_order(core_client, db_se
     # The same order comes back on a refetch: created_at + id is deterministic.
     again = (await core_client.get("/api/messages?limit=10")).json()
     assert [message["text"] for message in again["messages"]] == texts
+
+
+async def test_a_director_reply_linked_to_a_recording_is_not_a_voice_note(core_client, db_session):
+    """A review reply carries the recording's capture_id (so the dock can find it);
+    only the owner's own note has a transcription, so the reply must not show one."""
+    from sqlalchemy import text
+
+    project = await _seed_project(db_session, "Reply link probe")
+    cap_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    await db_session.execute(
+        text(
+            "INSERT INTO capture (id, client_id, kind, state, mime_type, started_at, "
+            "last_activity_at, finalized_at, saved_through_ms) "
+            "VALUES (:id, :clid, 'review', 'finalized', 'audio/webm', :now, :now, :now, 20000)"
+        ),
+        {"id": cap_id, "clid": uuid.uuid4(), "now": now},
+    )
+    await db_session.execute(
+        text("INSERT INTO transcription_job (id, capture_id, state) VALUES (:id, :cid, 'failed')"),
+        {"id": uuid.uuid4(), "cid": cap_id},
+    )
+    for role, at in (("owner", T_OWNER), ("director", T_DIRECTOR)):
+        db_session.add(
+            Message(
+                project_id=project.id,
+                role=role,
+                text=f"{role} text",
+                capture_id=cap_id,
+                created_at=at,
+            )
+        )
+    await db_session.commit()
+
+    body = (await core_client.get("/api/messages?limit=10")).json()
+    by_role = {m["role"]: m for m in body["messages"]}
+    assert (by_role["owner"].get("transcription") or {}).get("state") == "failed"
+    assert (by_role["director"].get("transcription") or {}).get("state") != "failed"

@@ -241,9 +241,9 @@ async def test_retry_after_stop_marks_the_run_queued_again_and_the_project_produ
         )
     ).one()
     assert proj_row.state == "producing"
-    # The count line belongs to a finished project; the activity list reads an
-    # empty producing line as "Working".
-    assert proj_row.status_line == ""
+    # The queued retry is visible as work in progress, while the older ready
+    # revision still counts as a ready video.
+    assert proj_row.status_line == "1 video ready, 1 in progress"
 
     jobs = (
         (

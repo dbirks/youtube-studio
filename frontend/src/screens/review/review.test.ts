@@ -66,9 +66,19 @@ describe('timeline helpers', () => {
   it('finds the script line containing a time', () => {
     expect(findScriptLine(script, 0)?.id).toBe('l1');
     expect(findScriptLine(script, 100)?.id).toBe('l1');
-    expect(findScriptLine(script, 1000)).toBeNull();
     expect(findScriptLine(script, 1400)?.id).toBe('l2');
     expect(findScriptLine(script, 1500)?.id).toBe('l2');
+  });
+
+  it('keeps the sentence up through the pause until the next one starts', () => {
+    // Narration is continuous: the gap between two timed spans (here 900–1400
+    // ms) belongs to the sentence just spoken, so SAYING never shows "—"
+    // mid-video (review-truth item 3: 0:40 fell in a gap and read "—").
+    expect(findScriptLine(script, 900)?.id).toBe('l1');
+    expect(findScriptLine(script, 1000)?.id).toBe('l1');
+    expect(findScriptLine(script, 1399)?.id).toBe('l1');
+    // The line stays up after it ends too, through the closing breath.
+    expect(findScriptLine(script, 2500)?.id).toBe('l2');
   });
 
   it('shows the first line at 0:00 when it starts within the first second', () => {
@@ -94,7 +104,7 @@ describe('timeline helpers', () => {
     ];
     expect(findScriptLine(delayedStart, 0)?.id).toBe('l1');
     expect(findScriptLine(delayedStart, 200)?.id).toBe('l1');
-    expect(findScriptLine(delayedStart, 2700)).toBeNull();
+    expect(findScriptLine(delayedStart, 2700)?.id).toBe('l1');
   });
 
   it('returns null during a long opening gap over 1s', () => {

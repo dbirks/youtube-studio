@@ -435,9 +435,12 @@ async def test_review_capture_two_candidates_withdrawal_and_reply(
             lambda: _scalar(eng, "SELECT count(*) FROM message WHERE role = 'director'") >= 1
         )
         dir_msgs = _rows(
-            eng, "SELECT text FROM message WHERE role = 'director' ORDER BY created_at"
+            eng, "SELECT text, capture_id FROM message WHERE role = 'director' ORDER BY created_at"
         )
         assert len(dir_msgs) == 1
+        # The reply is linked to the capture it answers: the review dock
+        # reads it back per capture (GET /api/captures/{id} "reply").
+        assert str(dir_msgs[0]["capture_id"]) == str(cap_id)
         # The reply names each change under the candidate of its job.
         assert "Make the labels" in dir_msgs[0]["text"]
         assert "shelf timing" in dir_msgs[0]["text"]

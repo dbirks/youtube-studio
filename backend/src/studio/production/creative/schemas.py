@@ -39,8 +39,13 @@ class ScriptSceneSpec(BaseModel):
 
     id: str = Field(min_length=1, max_length=32)
     title: str = Field(min_length=1, max_length=120)
-    showing: str = Field(min_length=1, max_length=300)
-    simplifies: str = Field(min_length=1, max_length=300)
+    #: What the scene shows and what it simplifies away, in the scene's own
+    #: words. Empty when the script was written by the code fallback, which
+    #: has no per-scene picture facts: the review panel hides the row rather
+    #: than show filler (the model path always states both, min_length=3 on
+    #: ``SceneGroup``).
+    showing: str = Field(default="", max_length=300)
+    simplifies: str = Field(default="", max_length=300)
 
 
 class ScriptMarkerSpec(BaseModel):

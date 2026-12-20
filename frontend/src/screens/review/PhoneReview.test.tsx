@@ -75,7 +75,7 @@ const revision: Revision = {
   render_sha256: null,
 };
 
-function Harness() {
+function Harness({ snapshot: snapshotOverride }: { snapshot?: Partial<CaptureSnapshot> } = {}) {
   const [panelSection, setPanelSection] = useState<PanelSection>('now');
   const [sheetExpanded, setSheetExpanded] = useState(true);
   const model = {
@@ -133,6 +133,7 @@ function Harness() {
     gap: null,
     suspendedNotice: false,
     recovery: [],
+    ...snapshotOverride,
   } as unknown as CaptureSnapshot;
 
   return (
@@ -180,5 +181,77 @@ describe('PhoneReview panel tabs', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Director' }));
     expect(screen.getByTestId('phone-panel-director')).toBeTruthy();
     expect(screen.getByText('Re-rendered.')).toBeTruthy();
+  });
+
+  it('shows the sent line in the sheet once a remark is sent (small-ui-left item 4)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/projects/p1/review']}>
+          <Routes>
+            <Route
+              path="/projects/:projectId/review"
+              element={
+                <Harness
+                  snapshot={{
+                    state: 'sent',
+                    serverStatus: {
+                      state: 'finalized',
+                      audioProblem: null,
+                      transcription: 'done',
+                      transcriptionFailure: null,
+                      reply: null,
+                    },
+                  }}
+                />
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const status = screen.getByTestId('phone-dock-status');
+    expect(status.textContent).toContain('Sent to the director.');
+    expect(screen.queryByTestId('phone-dock-reply-link')).toBeNull();
+  });
+
+  it('shows the director reply and the conversation link in the sheet', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/projects/p1/review']}>
+          <Routes>
+            <Route
+              path="/projects/:projectId/review"
+              element={
+                <Harness
+                  snapshot={{
+                    state: 'sent',
+                    serverStatus: {
+                      state: 'finalized',
+                      audioProblem: null,
+                      transcription: 'done',
+                      transcriptionFailure: null,
+                      reply: {
+                        message_id: 'm2',
+                        text: 'Recorded your review notes: two changes queued.',
+                        project_id: null,
+                      },
+                    },
+                  }}
+                />
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const status = screen.getByTestId('phone-dock-status');
+    expect(screen.getByTestId('phone-dock-reply').textContent).toContain(
+      'Recorded your review notes: two changes queued.',
+    );
+    expect(status.textContent).not.toContain('Sent to the director.');
+    const link = screen.getByTestId('phone-dock-reply-link');
+    expect(link.getAttribute('href')).toBe('/conversation');
   });
 });

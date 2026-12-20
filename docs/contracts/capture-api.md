@@ -29,7 +29,8 @@ Not yet verified on a real phone or with a live ASR endpoint.
   "mime_type": "audio/webm;codecs=opus", "device_label": "string|null", "started_at": "RFC3339", "last_activity_at": "RFC3339",
   "finalized_at": "RFC3339|null", "next_seq": 12, "saved_through_ms": 36000, "missing_seqs": [], "interrupted": false,
   "transcription": null | "pending" | "queued" | "running" | "done" | "failed",
-  "transcription_failure": "string|null", "audio_problem": null | { "code": "...", "message": "plain words" } }
+  "transcription_failure": "string|null", "audio_problem": null | { "code": "...", "message": "plain words" },
+  "reply": null | { "message_id": "uuid", "text": "string", "project_id": "uuid|null" } }
 
 - `next_seq`: lowest seq not in the contiguous run; the client resumes uploading here.
 - `missing_seqs`: gaps below the highest stored seq.
@@ -44,6 +45,10 @@ Not yet verified on a real phone or with a live ASR endpoint.
   job is still `pending`/`running`, unless the job is `failed` (its failure wins) or `queued`
   (a Retry press reads as `pending`, the waiting text). The Sent view uses that derived state, so
   the "Transcribed" step shows the text the moment the transcript exists.
+- `reply`: the director's answer to a review session, once the workflow wrote it: the director
+  message linked to the capture (`message.capture_id`, written by the review and triage replies).
+  `null` until the reply arrives and for every other capture. The review dock polls the capture
+  and shows the reply text with a link to the whole conversation when it lands.
 - All times ending `_ms` are integer milliseconds of recording time, excluding pauses.
 
 ## Endpoints

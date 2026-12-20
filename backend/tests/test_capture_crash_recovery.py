@@ -306,7 +306,15 @@ async def test_uvicorn_tcp_disconnect_does_not_cancel_join(
         f"Connection: close\r\n\r\n"
     ).encode() + body
     sock.sendall(req)
-    await asyncio.sleep(0.03)
+    # Close only once the server has begun the finalize: a fixed 30 ms sleep raced the server
+    # under load (gate E: the request was never read, so the capture stayed 'recording').
+    async with httpx.AsyncClient(base_url=uvicorn_process.base_url, timeout=15) as client:
+        started_by = time.monotonic() + 15
+        while time.monotonic() < started_by:
+            state = (await client.get(f"/api/captures/{capture_id}")).json()["state"]
+            if state != "recording":
+                break
+            await asyncio.sleep(0.01)
     sock.close()
 
     async with httpx.AsyncClient(base_url=uvicorn_process.base_url, timeout=15) as client:

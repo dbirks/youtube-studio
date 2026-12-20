@@ -6,6 +6,7 @@ frames at each remarked time, and write the change_summary. Old revision is unto
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import time
 import uuid
@@ -54,14 +55,23 @@ from studio.production.creative.db import (
     transition_revision,
 )
 from studio.production.creative.reword import reword_once
-from studio.production.creative.scene import extract_frame_at, scene_context_prompt
+from studio.production.creative.scene import (
+    extract_frame_at,
+    scene_context_prompt,
+    sentence_frames,
+)
 from studio.production.creative.scene_agents import (
     run_revision_scene,
     run_scene_compile_fix,
 )
 from studio.production.creative.schemas import ScreenScript
+from studio.production.creative.screen_words import (
+    screen_number_facts,
+    spoken_words_not_shown,
+)
 from studio.production.creative.scripting import (
     load_guidance,
+    repair_repeated_clauses,
     revise_script_words,
     run_struct_agent,
 )
@@ -74,9 +84,12 @@ from studio.production.creative.state import (
     serialize_timing,
     voice_from_script,
 )
+from studio.production.creative.static_stretch import preview_static_facts
 from studio.production.creative.vision_agents import run_revision_compare
 from studio.production.creative.workflows_produce import (
     _reworded_warning_checks,
+    _scene_edit,
+    _scene_screen_words,
     _unclear_sentences,
 )
 from studio.production.media.narration import renarrate_reworded
@@ -1302,7 +1315,21 @@ async def step_revise_compare(
         f"{outcome.detail} (before {outcome.before_frame}, after {outcome.after_frame})"
         for outcome in comparison.outcomes
     ]
-    change_summary = "\n".join(lines) + ("\n" + comparison.summary if comparison.summary else "")
+    # A script repair (the repeated-clause rule over the whole revised script)
+    # is part of what changed in this revision: it is recorded here, next to
+    # the requested changes.
+    repair_lines = []
+    if script_out_json:
+        for repair in json.loads(script_out_json).get("script_repairs") or []:
+            verb = "dropped" if repair.get("action") == "dropped" else "trimmed"
+            repair_lines.append(
+                f'Script repair: {verb} the sentence "{repair.get("sentence", "")}" '
+                f"from line {repair.get('line_id', '')} - it repeated the clause "
+                f'"{repair.get("clause", "")}" word for word.'
+            )
+    change_summary = "\n".join([*lines, *repair_lines]) + (
+        "\n" + comparison.summary if comparison.summary else ""
+    )
     cause_quote = (
         str(start.get("note") or resolved[0]["quote"]) if resolved else str(start.get("note") or "")
     )
@@ -1350,6 +1377,150 @@ def _render_error_text(data: dict[str, Any]) -> str:
     return f"{prefix}: {message}"
 
 
+@DBOS.step(name="creative.revise.script_checks", preemptible=True)
+async def step_revise_script_checks(revision_id_str: str, script_out_json: str) -> str:
+    """The deterministic script checks a first production runs while writing,
+    over the WHOLE revised script.
+
+    A revision keeps unchanged lines and never checks them, so a clause the
+    base script repeated survived every revision (seen live 2026-12-19: the
+    round-2 script said "..., but they differ in how they gate." and then
+    "But they differ in how they gate."). The repeated clause is repaired as a
+    minimal edit BEFORE narration records the script, and the repair is
+    recorded for the change_summary. A script with no fault comes back
+    untouched; the step is checkpointed, so a restart never repairs twice.
+    """
+    workdir = workdir_for(revision_id_str)
+    cached = load_checkpoint(workdir, "revise_script_checks")
+    if cached is not None:
+        return _json(cached)
+    hooks.record_marker("revise.script_checks", {"revision_id": revision_id_str})
+    hooks.maybe_pause("revise.script_checks")
+    script_out = json.loads(script_out_json)
+    screen = ScreenScript.model_validate(script_out["screen"])
+    new_screen, repairs = repair_repeated_clauses(screen)
+    payload = dict(script_out)
+    if repairs:
+        payload["screen"] = new_screen.model_dump(mode="json")
+        payload["script_repairs"] = repairs
+    save_checkpoint(workdir, "revise_script_checks", payload)
+    return _json(payload)
+
+
+def _claim_texts(start: dict[str, Any], screen: ScreenScript) -> list[str]:
+    """The cited claims' texts: the screen-number check's stated numbers."""
+    ledger = (start.get("input") or {}).get("claims") or {}
+    cited = {claim_id for line in screen.lines for claim_id in line.claim_ids}
+    return [
+        f"{claim.get('text', '')} {claim.get('quote') or ''}"
+        for claim_id, claim in ledger.items()
+        if claim_id in cited
+    ]
+
+
+@DBOS.step(name="creative.revise.preview_checks", preemptible=True)
+async def step_revise_preview_checks(
+    revision_id_str: str,
+    start_json: str,
+    timing_json: str,
+    screen_json: str,
+    preview_json: str,
+    code: str,
+) -> str:
+    """The checks a first production runs on every preview, on the revise
+    preview too, BEFORE the final render: the static-picture facts (an empty
+    picture caught here can still be corrected), the deterministic screen-number
+    check and the screen words/language check. Checkpointed per scene code, so
+    a restart does not pay for the model calls twice."""
+    workdir = workdir_for(revision_id_str)
+    code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()[:12]
+    checkpoint_name = f"revise_preview_checks_{code_hash}"
+    cached = load_checkpoint(workdir, checkpoint_name)
+    if cached is not None:
+        return _json(cached)
+    hooks.record_marker("revise.preview_checks", {"revision_id": revision_id_str})
+    hooks.maybe_pause("revise.preview_checks")
+    start = json.loads(start_json)
+    timing = json.loads(timing_json)
+    screen = ScreenScript.model_validate(json.loads(screen_json))
+    preview = json.loads(preview_json)
+    report: dict[str, Any] = {}
+    report_path = Path(preview.get("out_dir") or "") / "report.json"
+    if report_path.is_file():
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+        except ValueError:
+            report = {}
+    sentences = sentence_frames(timing, screen)
+    static_facts = await asyncio.to_thread(preview_static_facts, preview, timing, screen)
+    number_facts = screen_number_facts(
+        report, scene_ts=code, sentences=sentences, claim_texts=_claim_texts(start, screen)
+    )
+    words_out = await _scene_screen_words(
+        workdir, f"revise_screen_words_{code_hash}", report, sentences
+    )
+    payload = {
+        "static_facts": static_facts,
+        "word_facts": [
+            *spoken_words_not_shown(report, sentences),
+            *number_facts,
+            *list(words_out.get("lines") or []),
+        ],
+        "usages": list(words_out.get("usages") or []),
+    }
+    save_checkpoint(workdir, checkpoint_name, payload)
+    return _json(payload)
+
+
+@DBOS.step(name="creative.revise.scene_correction", preemptible=True)
+async def step_revise_scene_correction(
+    revision_id_str: str,
+    timing_json: str,
+    script_out_json: str,
+    code: str,
+    plan: str,
+    facts_json: str,
+) -> str:
+    """The ONE correction a first production gives the chosen version, fed the
+    preview's measured facts (static picture, wrong or missing screen words,
+    fabricated numbers). The words-only revise path had no preview checks at
+    all, so the live round-2 revision kept an empty picture through the final
+    render; the corrected code goes back through the preview loop."""
+    hooks.record_marker("revise.scene_correction", {"revision_id": revision_id_str})
+    hooks.maybe_pause("revise.scene_correction")
+    facts = json.loads(facts_json)
+    edited = await _scene_edit(
+        workdir_for(revision_id_str),
+        "revise_scene_correction",
+        timing_json,
+        script_out_json,
+        code,
+        plan,
+        [],
+        list(facts.get("word_facts") or []),
+        [],
+        [],
+        [],
+        [],
+        static_facts=list(facts.get("static_facts") or []),
+    )
+    return _json(edited)
+
+
+def _revise_word_warning_check(word_facts: list[str]) -> dict[str, Any] | None:
+    """The preview findings the one correction could not fix stay a visible
+    warning (ADR 0007), like the scene_words check of a first production; a
+    static picture that remains is named by the final_frames check itself."""
+    if not word_facts:
+        return None
+    return {
+        "code": "scene_words",
+        "label": "Words on screen",
+        "status": "warn",
+        "detail": "; ".join(word_facts)[:800],
+    }
+
+
 async def _drive_revise(
     project_id_str: str,
     base_revision_id_str: str,
@@ -1365,6 +1536,10 @@ async def _drive_revise(
     start = json.loads(start_json)
     revision_id_str = str(start["input"]["revision_id"])
     script_out_json = await step_revise_script(revision_id_str, start_json)
+    # A revision keeps unchanged lines and never checks them, so the whole
+    # revised script gets the deterministic script checks (a repeated clause is
+    # repaired as a minimal edit) BEFORE narration records it.
+    script_out_json = await step_revise_script_checks(revision_id_str, script_out_json)
     narration_json = await step_revise_narrate(revision_id_str, start_json, script_out_json)
     narration_data = json.loads(narration_json)
     # A reworded sentence makes the reworded script the revision's script:
@@ -1381,6 +1556,7 @@ async def _drive_revise(
     )
     remark_plan = json.loads(remark_plan_json)
     scene_usages: list[dict[str, Any]] = []
+    preview_word_facts: list[str] = []
     cached_scene = json.loads(await step_revise_existing_scene(revision_id_str))
     if cached_scene is not None:
         scene = cached_scene
@@ -1413,9 +1589,16 @@ async def _drive_revise(
             scene_usages.append(initial["usage"])
             method_scene = {}
         code = str(initial["code"])
+        scene_plan = str(initial.get("plan", ""))
+        # The picture path rebuilds the scene with the whole scene method, which
+        # runs the screen-word, screen-number and static-picture checks and the
+        # one correction inside it; the words-only path runs them below, on the
+        # preview, before the final render.
+        words_only = not remark_plan.get("picture_requests")
         fix_rounds = 0
         picture_started = time.monotonic()
         attempts: list[dict[str, Any]] = []
+        checks_done = 0
         while True:
             preview_json = await step_render_preview(
                 revision_id_str,
@@ -1451,6 +1634,48 @@ async def _drive_revise(
                 code = str(fixed["code"])
                 attempts.append({"round": fix_rounds, "fixed_error": True})
                 continue
+            if words_only:
+                # The checks a first production runs on every preview, before
+                # the final render: an empty picture caught here can still be
+                # corrected. One correction round, like the scene method's; a
+                # finding that remains stays a visible warning (ADR 0007).
+                facts = json.loads(
+                    await step_revise_preview_checks(
+                        revision_id_str,
+                        start_json,
+                        timing_json,
+                        screen_json,
+                        preview_json,
+                        code,
+                    )
+                )
+                found_static = list(facts.get("static_facts") or [])
+                found_words = list(facts.get("word_facts") or [])
+                if (found_static or found_words) and checks_done == 0:
+                    checks_done = 1
+                    corrected = json.loads(
+                        await step_revise_scene_correction(
+                            revision_id_str,
+                            timing_json,
+                            script_out_json,
+                            code,
+                            scene_plan,
+                            _json(facts),
+                        )
+                    )
+                    scene_usages.append(corrected["usage"])
+                    code = str(corrected["code"])
+                    attempts.append(
+                        {
+                            "round": fix_rounds,
+                            "corrected": True,
+                            "static_findings": len(found_static),
+                            "word_findings": len(found_words),
+                        }
+                    )
+                    continue
+                if found_static or found_words:
+                    preview_word_facts = found_words
             attempts.append(
                 {
                     "round": fix_rounds,
@@ -1488,7 +1713,12 @@ async def _drive_revise(
     )
     compare = json.loads(compare_json)
     sanity_json = await step_final_sanity(
-        revision_id_str, int(timing["duration_ms"]), final_json, "revise.final_sanity"
+        revision_id_str,
+        int(timing["duration_ms"]),
+        final_json,
+        "revise.final_sanity",
+        timing_json,
+        screen_json,
     )
     sanity = json.loads(sanity_json)
     extra_checks = [
@@ -1497,6 +1727,9 @@ async def _drive_revise(
         caption_timing_warning(list(timing.get("caption_violations") or [])),
         *_reworded_warning_checks(list(narration_data.get("reworded") or [])),
     ]
+    word_check = _revise_word_warning_check(preview_word_facts)
+    if word_check is not None:
+        extra_checks.append(word_check)
     checks_json = await step_checks(
         revision_id_str,
         _json(start["input"]),

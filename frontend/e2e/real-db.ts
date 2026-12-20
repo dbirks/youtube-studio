@@ -110,12 +110,21 @@ export function migrateRunDatabases(): void {
 /** Drop the run's databases (globalTeardown); FORCE closes leftover sessions. */
 export function dropRunDatabases(): void {
   const script = [
-    'import sys',
+    'import sys, time',
     'import psycopg',
     'from psycopg import sql',
     `conn = psycopg.connect('${PG_ADMIN_URL}', autocommit=True)`,
     'for name in sys.argv[1:]:',
-    "    conn.execute(sql.SQL('DROP DATABASE IF EXISTS {} WITH (FORCE)').format(sql.Identifier(name)))",
+    // A server a spec started may still be reconnecting while FORCE terminates its sessions;
+    // retry briefly instead of failing the whole run (seen intermittently in teardown).
+    '    for attempt in range(5):',
+    '        try:',
+    "            conn.execute(sql.SQL('DROP DATABASE IF EXISTS {} WITH (FORCE)').format(sql.Identifier(name)))",
+    '            break',
+    '        except psycopg.errors.ObjectInUse:',
+    '            if attempt == 4:',
+    '                raise',
+    '            time.sleep(1 + attempt)',
   ].join('\n');
   runPython(
     script,

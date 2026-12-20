@@ -1,6 +1,7 @@
 """Project, shell, home, and exploration continuation services."""
 
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
@@ -28,9 +29,31 @@ from studio.core.services.serializers import (
     project_dict,
     task_dict,
 )
+from studio.core.services.status_line import (
+    load_video_status_lines,
+    status_line_for_candidates,
+)
 from studio.errors import ApiError
 
 _MEDIA_ARTIFACT_KINDS = frozenset({"video", "poster", "srt", "vtt", "audio"})
+
+
+def _project_dict_with_line(proj: Project, line: str | None) -> dict:
+    data = project_dict(proj)
+    if proj.state != "researching" and line is not None:
+        data["status_line"] = line
+    return data
+
+
+def _project_dict_with_candidates(proj: Project, candidates: list[dict]) -> dict:
+    return _project_dict_with_line(proj, status_line_for_candidates(candidates))
+
+
+async def _project_dicts_with_video_lines(
+    session: AsyncSession, projects: Sequence[Project]
+) -> list[dict]:
+    lines = await load_video_status_lines(session, [project.id for project in projects])
+    return [_project_dict_with_line(project, lines[project.id]) for project in projects]
 
 
 async def _candidates_for_project(session: AsyncSession, project_id: uuid.UUID) -> list[dict]:
@@ -97,7 +120,7 @@ async def get_shell(session: AsyncSession) -> dict:
     activity = await shell_service.get_activity(session)
     return {
         "badge": int(badge),
-        "active_projects": [project_dict(p) for p in active_projects],
+        "active_projects": await _project_dicts_with_video_lines(session, active_projects),
         "running_tasks": int(running_tasks),
         "activity": activity,
         "expectation": await shell_service.research_expectation(session),
@@ -131,7 +154,7 @@ async def get_home(session: AsyncSession) -> dict:
     if ready_proj is not None:
         ready_candidates = await _candidates_for_project(session, ready_proj.id)
         ready = {
-            "project": project_dict(ready_proj),
+            "project": _project_dict_with_candidates(ready_proj, ready_candidates),
             "candidates": ready_candidates,
         }
         # Older picks stored the revision id the model chose ("Watch 4bbc8b63
@@ -220,7 +243,7 @@ async def list_projects(session: AsyncSession) -> list[dict]:
     rows = (
         (await session.execute(select(Project).order_by(Project.updated_at.desc()))).scalars().all()
     )
-    return [project_dict(p) for p in rows]
+    return await _project_dicts_with_video_lines(session, rows)
 
 
 async def get_project(session: AsyncSession, project_id: uuid.UUID) -> dict:
@@ -276,7 +299,7 @@ async def get_project(session: AsyncSession, project_id: uuid.UUID) -> dict:
     )
 
     return {
-        "project": project_dict(proj),
+        "project": _project_dict_with_candidates(proj, candidates),
         "candidates": candidates,
         "tasks": [task_dict(t) for t in tasks],
         "cards": [card_dict(c) for c in cards],

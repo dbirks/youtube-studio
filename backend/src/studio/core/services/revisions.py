@@ -31,6 +31,7 @@ from studio.core.services.serializers import (
     revision_is_stuck_queued,
     revision_summary_dict,
 )
+from studio.core.services.status_line import refresh_status_line
 from studio.director.db import det_uuid
 from studio.errors import ApiError
 
@@ -288,6 +289,7 @@ async def transition_revision(
         cand.updated_at = now
     rev.updated_at = now
     await session.flush()
+    await refresh_status_line(session, rev.project_id)
     await events.append(session, "revision.updated", rev.project_id, rev.id)
     return revision_summary_dict(rev)
 
@@ -372,8 +374,8 @@ async def _project_producing_again(session: AsyncSession, project_id: uuid.UUID)
     if proj is None or proj.state not in ("ready", "idle"):
         return
     proj.state = "producing"
-    proj.status_line = ""
     proj.updated_at = datetime.now(UTC)
+    await refresh_status_line(session, project_id)
     await events.append(session, "project.updated", project_id, project_id)
 
 
@@ -532,6 +534,7 @@ async def restore_revision(
         cand.latest_ready_revision_id = new_rev.id
     cand.updated_at = now
     await session.flush()
+    await refresh_status_line(session, new_rev.project_id)
     await events.append(session, "revision.updated", new_rev.project_id, new_rev.id)
     return revision_summary_dict(new_rev)
 
@@ -606,6 +609,7 @@ async def combine_revisions(
     run = Run(project_id=project_id, kind="combine", state="queued", note=note)
     session.add(run)
     await session.flush()
+    await refresh_status_line(session, project_id)
     await launcher.start_produce(session, project_id, cand.id, new_rev.id, run_id=run.id)
     await events.append(session, "revision.updated", project_id, new_rev.id)
     return revision_summary_dict(new_rev)

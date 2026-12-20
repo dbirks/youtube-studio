@@ -291,7 +291,13 @@ def build_screen(
 
 
 def fallback_screen(*, lines: list[str], title: str, ledger: dict[str, dict]) -> ScreenScript:
-    """If the grouping is invalid twice, code makes groups of 2 to 3 lines."""
+    """If the grouping is invalid twice, code makes groups of 2 to 3 lines.
+
+    The code fallback groups lines but has no per-scene picture facts, so it
+    leaves ``showing``/``simplifies`` empty instead of writing the same two
+    sentences into every scene: the review panel hides a row with no facts
+    rather than show filler that describes no scene (review-truth item 2).
+    """
     groups: list[list[int]] = []
     index = 0
     size = 3
@@ -321,8 +327,8 @@ def fallback_screen(*, lines: list[str], title: str, ledger: dict[str, dict]) ->
             ScriptSceneSpec(
                 id=scene_id,
                 title=f"Scene {index}",
-                showing="The one object on screen, changing across the scenes",
-                simplifies="The detail the abstraction hides",
+                showing="",
+                simplifies="",
             )
         )
         placements.extend((scene_id, number) for number in group)

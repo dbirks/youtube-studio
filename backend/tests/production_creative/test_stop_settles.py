@@ -100,7 +100,7 @@ def _seed_stopped(database_url: str, ids: dict[str, str]) -> str:
 
 def _seed_second_ready_candidate(database_url: str, ids: dict[str, str]) -> str:
     """A second candidate whose video is ready, so the settled project has a
-    ready video for review and the count line reads "1 video ready, 1 failed"."""
+    ready video for review and the count line reads "1 video ready, 1 stopped"."""
     cand_id = str(uuid.uuid4())
     rev_id = str(uuid.uuid4())
     now = utcnow()
@@ -184,7 +184,7 @@ async def test_stop_settles_the_run_and_the_project_and_the_badge_drops(database
 
     project = _project_row(database_url, ids["project_id"])
     assert project["state"] == "ready"
-    assert project["status_line"] == "1 video ready, 1 failed"
+    assert project["status_line"] == "1 video ready, 1 stopped"
 
     names = _one(
         database_url,
@@ -285,7 +285,7 @@ async def test_continue_after_stop_marks_the_run_running_again(database_url):
     refresh_project_status_line(database_url, uuid.UUID(ids["project_id"]))
     settled = _project_row(database_url, ids["project_id"])
     assert settled["state"] == "idle"
-    assert settled["status_line"] == "No videos ready, 1 failed"
+    assert settled["status_line"] == "No videos ready, 1 stopped"
 
     engine = make_engine(database_url)
     factory = make_session_factory(engine)
@@ -306,7 +306,7 @@ async def test_continue_after_stop_marks_the_run_running_again(database_url):
     assert run_row["finished_at"] is None
     project = _project_row(database_url, ids["project_id"])
     assert project["state"] == "producing"
-    assert project["status_line"] == ""
+    assert project["status_line"] == "No videos ready, 1 in progress"
 
     # The retry workflow marks the run running from its checkpoint (the call
     # step_start_revise makes with the mode's run id).

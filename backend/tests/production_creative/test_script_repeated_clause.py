@@ -10,10 +10,13 @@ from __future__ import annotations
 import asyncio
 
 from studio.director.config import RuntimeModels
-from studio.production.creative.schemas import Usage
+from studio.production.creative.schemas import ScreenScript, ScriptLine, ScriptSceneSpec, Usage
 from studio.production.creative.scripting import repeated_clause_faults as exported_rule
 from studio.production.creative.scripting import writer
-from studio.production.creative.scripting.rules import repeated_clause_faults
+from studio.production.creative.scripting.rules import (
+    repair_repeated_clauses,
+    repeated_clause_faults,
+)
 from studio.production.creative.scripting.schemas import CheckReport, DraftRecord
 
 #: The live defect: the same clause word for word in consecutive sentences.
@@ -128,3 +131,100 @@ def test_a_draft_without_a_repeated_clause_is_not_rewritten(monkeypatch):
     )
     assert finished.finished == text
     assert finished.faults == []
+
+
+# ---------------------------------------------------------------------------
+# The repair a revision applies: the rule runs over the WHOLE finished script
+# (a revision keeps unchanged lines and never checks them), and the repeated
+# clause is repaired as a minimal edit.
+# ---------------------------------------------------------------------------
+
+
+def _script(*texts: str) -> ScreenScript:
+    return ScreenScript(
+        title="t",
+        scenes=[ScriptSceneSpec(id="a", title="A", showing="s", simplifies="x")],
+        lines=[
+            ScriptLine(id=f"l{i}", scene_id="a", text=text, claim_ids=["c1"])
+            for i, text in enumerate(texts, start=1)
+        ],
+    )
+
+
+def test_the_live_repeated_sentence_is_dropped_as_a_minimal_edit():
+    # The live defect: the second sentence is the previous sentence's clause
+    # word for word. The minimal edit drops it; the idea is said once.
+    screen = _script(
+        "Engram reads one gate for the whole sequence, but they differ in how they gate.",
+        "But they differ in how they gate.",
+        "PLE reads a gate per layer instead.",
+    )
+    new, repairs = repair_repeated_clauses(screen)
+    assert len(new.lines) == 2
+    assert [line.text for line in new.lines] == [
+        "Engram reads one gate for the whole sequence, but they differ in how they gate.",
+        "PLE reads a gate per layer instead.",
+    ]
+    assert repairs == [
+        {
+            "line_id": "l2",
+            "action": "dropped",
+            "sentence": "But they differ in how they gate.",
+            "clause": "but they differ in how they gate",
+        }
+    ]
+
+
+def test_a_partial_repetition_is_trimmed_to_the_new_idea():
+    screen = _script(
+        "A lookup reads one row per token key and the row stays in host memory.",
+        "The row stays in host memory, which keeps the read cheap and fast.",
+        "A third sentence adds a new idea of its own.",
+    )
+    new, repairs = repair_repeated_clauses(screen)
+    assert len(new.lines) == 3
+    assert "row stays in host memory" not in new.lines[1].text
+    assert repairs[0]["action"] == "trimmed"
+    assert repairs[0]["clause"] == "the row stays in host memory"
+
+
+def test_a_clean_script_is_returned_unchanged():
+    screen = _script(
+        "DeepSeek attaches its tables to early and mid layers.",
+        "Qwen routes its token-pair table to a single low layer.",
+    )
+    new, repairs = repair_repeated_clauses(screen)
+    assert new is screen
+    assert repairs == []
+
+
+def test_markers_of_a_dropped_line_go_with_it():
+    from studio.production.creative.schemas import ScriptMarkerSpec
+
+    screen = _script(
+        "Engram reads one gate for the whole sequence, but they differ in how they gate.",
+        "But they differ in how they gate.",
+    )
+    screen = screen.model_copy(
+        update={
+            "markers": [
+                ScriptMarkerSpec(name="m1", line_id="l2", phrase="differ"),
+                ScriptMarkerSpec(name="m2", line_id="l1", phrase="gate"),
+            ]
+        }
+    )
+    new, _repairs = repair_repeated_clauses(screen)
+    assert [line.id for line in new.lines] == ["l1"]
+    assert [marker.name for marker in new.markers] == ["m2"]
+
+
+def test_a_sentence_spanning_two_lines_is_left_alone():
+    # A line without terminal punctuation continues into the next line: no
+    # minimal edit is safe there, so the script comes back unchanged.
+    screen = _script(
+        "A sentence without ending punctuation, but they differ in how they gate",
+        "and then it continues here. Yet another sentence follows.",
+    )
+    new, repairs = repair_repeated_clauses(screen)
+    assert new is screen
+    assert repairs == []

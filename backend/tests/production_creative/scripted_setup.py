@@ -55,7 +55,20 @@ WORDS_ONLY_SCENARIOS = {
     "revise_words_only",
     "revise_reword",
     "revise_reword_still_fails",
+    # The revision-checks scenarios: the words-only path is where the preview
+    # checks (static picture, screen words, screen numbers) and the script
+    # checks (repeated clause) run for the first time.
+    "revise_repeated_clause",
+    "revise_static_picture",
+    "revise_static_final",
+    "revise_screen_words",
+    "revise_screen_numbers",
 }
+
+#: Scenarios whose final render must go through the REAL final sanity step
+#: (no override): the fake renderer writes a real frozen MP4 for a
+#: STATIC_FRAMES scene, so the static-stretch check runs on real pixels.
+REAL_FINAL_SANITY_SCENARIOS = {"revise_static_final"}
 
 
 def scripted_remark_class(prompt: str, scenario: str) -> list[dict[str, Any]]:
@@ -284,6 +297,19 @@ def scripted_screen(
         lines[0]["text"] = (
             "Why does one lookup read 24 rows clearly from a table held in host memory?"
         )
+    if scenario == "revise_repeated_clause":
+        # The live defect (2026-12-19): a line repeats the previous line's
+        # clause word for word ("..., but they differ in how they gate." then
+        # "But they differ in how they gate."). The revision keeps unchanged
+        # lines and never checks them, so the repeated clause survived; the
+        # revision script checks must repair it. Here the repetition is partial,
+        # so the minimal edit trims the clause and keeps the new idea.
+        for line in lines:
+            if line["id"] == "s10":
+                line["text"] = (
+                    "How many rows one lookup reads on each token is what the head "
+                    "count decides, not the table width."
+                )
     if scenario == "short_caption":
         # A two-word sentence spoken too fast, with no pause after it and a
         # two-word first cue behind it: no caption repair can reach 0.8 s.
@@ -521,6 +547,7 @@ def make_model_factory(scenario: str = "happy"):
                     entry["has_word_facts"] = (
                         "On-screen words and numbers that are wrong or missing:" in prompt
                     )
+                    entry["has_static_facts"] = "Picture stretches that never changed" in prompt
                     entry["has_silence_facts"] = "Empty moments found by the code check:" in prompt
                     entry["has_during_facts"] = (
                         "Object-table problems found by the code check:" in prompt
@@ -658,6 +685,14 @@ def make_model_factory(scenario: str = "happy"):
                         code = "// SCREEN_NUMBERS_BAD\n" + code
                     else:
                         code = "// FIXED_SCREEN_NUMBERS\n" + code
+                if "Picture stretches that never changed" in prompt:
+                    # The static-picture check fed the correction.
+                    if scenario == "revise_static_final":
+                        # This correction cannot fix it: the picture stays frozen
+                        # and the real final sanity check must name it.
+                        code = "// STATIC_FRAMES\n" + code
+                    else:
+                        code = "// FIXED_STATIC\n" + code
                 if scenario == "layout_facts":
                     code = "// LAYOUT_PROBLEMS\n" + code
                 code += (
@@ -686,6 +721,14 @@ def make_model_factory(scenario: str = "happy"):
                 code = "export default defineScene((k) => { /* REVISED_SCENE */ });\n"
                 if scenario == "revise_scene_error_once":
                     code = "// BROKEN_SCENE\n" + code
+                # The revision-checks scenarios: the edited scene carries the
+                # marker whose fault the preview checks must catch.
+                if scenario in ("revise_static_picture", "revise_static_final"):
+                    code = "// STATIC_FRAMES\n" + code
+                if scenario == "revise_screen_words":
+                    code = "// SCREEN_WORDS_BAD\n" + code
+                if scenario == "revise_screen_numbers":
+                    code = "// SCREEN_NUMBERS_BAD\n" + code
                 return ModelResponse(
                     parts=[
                         ToolCallPart(
@@ -845,9 +888,14 @@ def make_model_factory(scenario: str = "happy"):
                         ]
                     )
                 if step == "screen_words":
+                    bad = scenario in (
+                        "screen_words_bad",
+                        "screen_words_warn",
+                        "revise_screen_words",
+                    )
                     wrong = (
                         [{"sentence": 1, "on_screen": "wrong words", "why": "the screen disagrees"}]
-                        if scenario in ("screen_words_bad", "screen_words_warn")
+                        if bad
                         else []
                     )
                     return ModelResponse(parts=[ToolCallPart(tool_name, {"wrong": wrong})])
@@ -1077,7 +1125,10 @@ def setup_subprocess_worker() -> None:
     set_model_override(make_model_factory(scenario))
     set_inference_client_factory(lambda models_cfg: CreativeFakeInference())
     set_checks_override(_fake_checks(scenario))
-    set_final_sanity_override(_fake_final_sanity)
+    if scenario not in REAL_FINAL_SANITY_SCENARIOS:
+        # The real final sanity step needs a real MP4: the fake renderer writes
+        # one for a STATIC_FRAMES scene, and these scenarios check it.
+        set_final_sanity_override(_fake_final_sanity)
     set_compare_frame_override(_fake_compare_frame)
     set_frame_extract_override(_fake_eye_frames)
 
@@ -1089,7 +1140,8 @@ def wire_in_process(scenario: str = "happy") -> CreativeFakeInference:
     fake = CreativeFakeInference()
     set_inference_client_factory(lambda models_cfg: fake)
     set_checks_override(_fake_checks(scenario))
-    set_final_sanity_override(_fake_final_sanity)
+    if scenario not in REAL_FINAL_SANITY_SCENARIOS:
+        set_final_sanity_override(_fake_final_sanity)
     set_compare_frame_override(_fake_compare_frame)
     set_frame_extract_override(_fake_eye_frames)
     return fake

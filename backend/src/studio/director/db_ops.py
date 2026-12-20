@@ -33,8 +33,14 @@ def create_director_message(
     project_id: uuid.UUID | None,
     body_text: str,
     cards: list[dict[str, Any]] | None = None,
+    capture_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    """Insert a director message (and optional cards) idempotently."""
+    """Insert a director message (and optional cards) idempotently.
+
+    ``capture_id`` links a reply to the recording it answers (the review
+    dock reads it back through the capture API's ``reply`` field); it stays
+    null for every other director message.
+    """
 
     def _do(conn: Connection) -> dict[str, Any]:
         now = utcnow()
@@ -42,8 +48,8 @@ def create_director_message(
         conn.execute(
             text(
                 """
-                INSERT INTO message (id, role, project_id, text, created_at)
-                VALUES (:id, 'director', :project_id, :text, :created_at)
+                INSERT INTO message (id, role, project_id, text, capture_id, created_at)
+                VALUES (:id, 'director', :project_id, :text, :capture_id, :created_at)
                 ON CONFLICT (id) DO NOTHING
                 """
             ),
@@ -51,6 +57,7 @@ def create_director_message(
                 "id": message_id,
                 "project_id": project_id,
                 "text": clean_text,
+                "capture_id": capture_id,
                 "created_at": now,
             },
         )

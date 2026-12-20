@@ -880,6 +880,9 @@ async def step_apply_triage(
             project_id=primary_pid,
             body_text=reply_text,
             cards=attached_cards,
+            # Link the reply to the recording it answers (when it answers one)
+            # so the review dock can read it back per capture.
+            capture_id=cid,
         )
 
         save_artifact(

@@ -262,7 +262,7 @@ test('real server: the finished screens on real server data', async ({ page }, t
   await expect(page.getByText('Sample projects are shown for preview.')).toHaveCount(1);
   // The status line and the suggestion are separated by a full stop.
   await expect(page.locator('.ready-card__line')).toContainText(
-    '3 candidates ready · 1 rendering. Start with',
+    '3 videos ready, 1 in progress. Start with',
   );
   await walk(
     page,

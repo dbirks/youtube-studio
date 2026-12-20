@@ -141,7 +141,13 @@ export default function NarrateScreen() {
   const [videoCurrentMs, setVideoCurrentMs] = useState(0);
   const postedServerIds = useRef<Set<string>>(new Set());
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const prompterRef = useRef<HTMLDivElement | null>(null);
+  /* The teleprompter scroller, via a callback ref: the screen renders a
+     loading state first, so a plain ref would still be null when the
+     centring effects run on mount. */
+  const [prompterEl, setPrompterElState] = useState<HTMLDivElement | null>(null);
+  const setPrompterEl = useCallback((element: HTMLDivElement | null): void => {
+    setPrompterElState(element);
+  }, []);
 
   /* The screen fills the page: the shell's empty right panel is hidden. */
   useEffect(() => {
@@ -187,21 +193,52 @@ export default function NarrateScreen() {
   /* Keep the current line centred in the teleprompter window (handoff 05): a
      long script must not pack every line and clip the bottom — the line being
      recorded sits in the middle with its neighbours above and below. Runs on
-     mount (once the lines load) and whenever the target line changes. */
+     mount (once the lines load), whenever the target line changes, and on a
+     resize of the scroller (window resize, rotation, panel change): without
+     the resize pass the line drifts off centre once the window changes size
+     (small-ui-left). The target is read through a ref so the observer keeps
+     centring the current line. */
+  const targetRef = useRef(target);
+  targetRef.current = target;
+
+  const centerTargetLine = useCallback(
+    (index: number): void => {
+      const prompter = prompterEl;
+      if (prompter === null) return;
+      const current = prompter.querySelectorAll<HTMLElement>('[data-testid="narrate-line"]')[index];
+      if (current === undefined) return;
+      const prompterRect = prompter.getBoundingClientRect();
+      const currentRect = current.getBoundingClientRect();
+      const desired =
+        prompter.scrollTop +
+        (currentRect.top - prompterRect.top) -
+        (prompter.clientHeight / 2 - currentRect.height / 2);
+      const maxScroll = prompter.scrollHeight - prompter.clientHeight;
+      /* Never smooth-scroll: the re-centre (especially the resize pass) must
+         land on the line at once, whatever the stylesheet says. */
+      const previousBehavior = prompter.style.scrollBehavior;
+      prompter.style.scrollBehavior = 'auto';
+      prompter.scrollTop = Math.max(0, Math.min(desired, maxScroll));
+      prompter.style.scrollBehavior = previousBehavior;
+    },
+    [prompterEl],
+  );
+
   useEffect(() => {
-    const prompter = prompterRef.current;
-    if (prompter === null || lines.length === 0) return;
-    const current = prompter.querySelectorAll<HTMLElement>('[data-testid="narrate-line"]')[target];
-    if (current === undefined) return;
-    const prompterRect = prompter.getBoundingClientRect();
-    const currentRect = current.getBoundingClientRect();
-    const desired =
-      prompter.scrollTop +
-      (currentRect.top - prompterRect.top) -
-      (prompter.clientHeight / 2 - currentRect.height / 2);
-    const maxScroll = prompter.scrollHeight - prompter.clientHeight;
-    prompter.scrollTop = Math.max(0, Math.min(desired, maxScroll));
-  }, [target, lines.length]);
+    if (lines.length === 0) return;
+    centerTargetLine(target);
+  }, [target, lines.length, centerTargetLine]);
+
+  /* Re-centre after the scroller changes size (small-ui-left item 1). The
+     observer fires once when it starts observing — that first call simply
+     re-centres on the same position. Environments without ResizeObserver
+     (some unit-test runtimes) keep the mount/target centring only. */
+  useEffect(() => {
+    if (prompterEl === null || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => centerTargetLine(targetRef.current));
+    observer.observe(prompterEl);
+    return () => observer.disconnect();
+  }, [prompterEl, centerTargetLine]);
 
   /* A finished recording posts itself as the take for its line. The intent
      lives in sessionStorage, so a reload (or an offline stop whose upload
@@ -407,7 +444,7 @@ export default function NarrateScreen() {
 
         <div className="narrate__prompter-col">
           <span className="section-label">TELEPROMPTER</span>
-          <div className="narrate__prompter" data-testid="narrate-prompter" ref={prompterRef}>
+          <div className="narrate__prompter" data-testid="narrate-prompter" ref={setPrompterEl}>
             {lines.map((line, index) => {
               const isTarget = index === target;
               const spoken = line.chosen_take_id !== null || line.takes.length > 0;

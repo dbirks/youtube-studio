@@ -7,6 +7,7 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import type {
   CaptureController,
@@ -46,21 +47,34 @@ function snapshot(overrides: Partial<CaptureSnapshot> = {}): CaptureSnapshot {
   };
 }
 
-function renderDock(serverStatus: CaptureServerStatus | null) {
+function renderDock(serverStatus: Partial<CaptureServerStatus> | null) {
   const retryTranscription = vi.fn();
   const controller = { retryTranscription } as unknown as CaptureController;
+  const status: CaptureServerStatus | null =
+    serverStatus === null
+      ? null
+      : {
+          state: 'finalized',
+          audioProblem: null,
+          transcription: null,
+          transcriptionFailure: null,
+          reply: null,
+          ...serverStatus,
+        };
   render(
-    <FeedbackDock
-      candidateTitle="Shelf one"
-      revisionNumber={1}
-      timeMs={5_000}
-      sceneTitle="Shelf scene"
-      panelLabel="model"
-      controller={controller}
-      snapshot={snapshot({ serverStatus })}
-      recording={false}
-      onTalkToggle={() => undefined}
-    />,
+    <MemoryRouter>
+      <FeedbackDock
+        candidateTitle="Shelf one"
+        revisionNumber={1}
+        timeMs={5_000}
+        sceneTitle="Shelf scene"
+        panelLabel="model"
+        controller={controller}
+        snapshot={snapshot({ serverStatus: status })}
+        recording={false}
+        onTalkToggle={() => undefined}
+      />
+    </MemoryRouter>,
   );
   return { retryTranscription };
 }
@@ -105,5 +119,33 @@ describe('FeedbackDock transcription states', () => {
     expect(status.textContent).toContain('Sent to the director.');
     expect(status.textContent).not.toContain('still finishing the transcript');
     expect(screen.queryByTestId('dock-retry-transcription')).toBeNull();
+  });
+
+  it('shows the director reply with a link once it arrives', () => {
+    renderDock({
+      state: 'finalized',
+      transcription: 'done',
+      reply: {
+        message_id: 'm-reply-1',
+        text: 'Recorded your review notes: two changes queued.',
+        project_id: null,
+      },
+    });
+    const status = screen.getByTestId('dock-status');
+    expect(screen.getByTestId('dock-reply').textContent).toContain(
+      'Recorded your review notes: two changes queued.',
+    );
+    // The bare acknowledgement is replaced by the answer itself.
+    expect(status.textContent).not.toContain('Sent to the director.');
+    const link = screen.getByTestId('dock-reply-link');
+    expect(link.getAttribute('href')).toBe('/conversation');
+    expect(link.textContent).toContain('conversation');
+  });
+
+  it('keeps the acknowledgement until the reply arrives', () => {
+    renderDock({ state: 'finalized', transcription: 'done', reply: null });
+    expect(screen.getByTestId('dock-status').textContent).toContain('Sent to the director.');
+    expect(screen.queryByTestId('dock-reply')).toBeNull();
+    expect(screen.queryByTestId('dock-reply-link')).toBeNull();
   });
 });

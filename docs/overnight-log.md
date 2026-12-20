@@ -325,3 +325,23 @@ Decisions made while building without David present, and what was observed. Newe
   numbers must match the script or claims, fragments flagged, language errors block ready) and engram-context (measure
   the spoken form in real sentences). All four round-2 videos still need a revision before they meet the bar; none is
   approved for publishing.
+- 2026-12-19 17:40: owner pass on the Docker app: a spoken review recorded after picking a video lost its video
+  (the client sends candidate/revision events only when they change during a live session; the server read the
+  revision only from those events and ignored the revision_id every playhead event carries). The director answered
+  "I could not tell which video you meant" into a conversation the Review screen never shows, so the owner saw
+  "Sent to the director" and then nothing. Fixed server-side (player events carry context; test reproduces the live
+  case) and verified live: the same remark then pinned to 0:40 and started revision 2. Briefed the client side (send
+  the current context when a session starts) and showing the director's reply in the dock. Also seen: the "not
+  hearing anything" warning pushes the mic button below the fold at 1440x900.
+- 2026-12-19 17:50: the shared model name qwen4-35b-a3b on the LLM Collective started failing every call (404
+  model_not_found naming the muse-glimmer backend: the alias looks misrouted after today's renames), which failed a
+  revision. The david-birks/ name works (6/6). Local stack switched with owner settings (Settings > models:
+  director/image/task) and new compose passthroughs STUDIO_CREATIVE_{SCRIPT,SCENE,VISION}_MODEL. Needs David: the
+  alias on the Collective; the home-k8s deployment may need the same overrides until it's fixed.
+- 2026-12-19 18:20: owner pass, export: Review's "Publish…" opened /publish without a revision, so Publish showed
+  another video ("Key From Recent Tokens") than the one on screen; an owner could approve the wrong video. Fixed: every
+  Review action (Publish, Narrate, Compare, Versions) carries the watched video; e2e added. The export zip is correct
+  (MP4 84.4 s = revision, SRT, VTT, details), but the default YouTube description is the internal mental-object note
+  (run-on sentences, config identifiers, "You asked for a plain verdict"): briefed publish-description. The revision
+  that answered the spoken remark shows the side-by-side gates at 0:40 as asked, but 0:28-0:39.5 is an empty picture
+  the final check did not flag and a repeated clause survived: briefed revise-checks (a revision gets the same checks).

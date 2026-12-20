@@ -16,7 +16,10 @@ import pytest
 
 from studio.production.creative.schemas import ScreenScript, ScriptLine, ScriptSceneSpec
 from studio.production.creative.static_stretch import (
+    PREVIEW_STATIC_MIN_MS,
     STATIC_STRETCH_MIN_MS,
+    _narration_overlaps,
+    _static_sample_runs,
     preview_static_facts,
     static_stretch_runs,
 )
@@ -255,3 +258,63 @@ def test_preview_static_frames_without_narration_are_not_flagged(tmp_path: Path)
         for at_ms in (0, 4000, 8000, 12000)
     ]
     assert preview_static_facts({"preview_frames": frames}, {}, two_line_screen()) == []
+
+
+#: The picture change between consecutive 0.5 s samples measured on the live
+#: round-2 video "Why a Lookup Beats a Calculation" (v1r2.mp4, 2026-12-19):
+#: samples 0..78 are frozen (0.0) and sample 79 jumps to 8.51 when the picture
+#: finally moves. The revise path never sampled these diffs at all (it called
+#: the final sanity without timing), so this 39.5 s empty picture passed.
+LIVE_SAMPLED_DIFFS = [0.0] * 79 + [8.51, 0.4, 0.3, 0.5, 0.2, 0.6]
+
+#: The live narration cues over the frozen stretch (v1r2.json), 27.1 s to 39.8 s.
+LIVE_CUES = [
+    {"start_ms": 27100, "end_ms": 29040, "text": "You need one address and one read."},
+    {"start_ms": 34560, "end_ms": 36240, "text": "The table hands back a vector."},
+    {"start_ms": 38140, "end_ms": 39760, "text": "into the token's representation."},
+]
+
+
+def test_the_live_empty_picture_is_a_flagged_static_stretch():
+    # The live defect as a fixture: the sampled diffs of v1r2.mp4 show a frozen
+    # picture from 0:00 to 0:39.5 while the narration speaks, and the run
+    # detection names it. This is exactly what the revise final check missed.
+    runs = _static_sample_runs(LIVE_SAMPLED_DIFFS)
+    assert runs[0] == (0, 79)
+    start_ms, end_ms = 0 * 500, 79 * 500
+    assert end_ms - start_ms > STATIC_STRETCH_MIN_MS
+    assert _narration_overlaps({"cues": LIVE_CUES}, start_ms, end_ms)
+
+
+def test_preview_flags_a_stretch_over_three_seconds(tmp_path: Path):
+    # An empty picture over 3 s while the narration speaks is caught before the
+    # render: three near-identical sentence frames spanning 4 s are a stretch.
+    frames = []
+    for at_ms in (0, 2000, 4000):
+        path = make_png(tmp_path / f"frame-{at_ms}.png", BACKGROUND)
+        frames.append({"rel": path.name, "at_ms": at_ms, "full_path": str(path)})
+    timing = {"duration_ms": 12000, "cues": [{"start_ms": 0, "end_ms": 12000, "text": "t"}]}
+    facts = preview_static_facts({"preview_frames": frames}, timing, two_line_screen())
+    assert len(facts) == 1
+
+
+def test_preview_does_not_flag_a_stretch_under_three_seconds(tmp_path: Path):
+    # Two identical frames 2 s apart span less than the 3 s preview floor.
+    frames = []
+    for at_ms, color in ((0, BACKGROUND), (2000, BACKGROUND), (4000, "0x707070")):
+        path = make_png(tmp_path / f"frame-{at_ms}.png", color)
+        frames.append({"rel": path.name, "at_ms": at_ms, "full_path": str(path)})
+    timing = {"duration_ms": 12000, "cues": [{"start_ms": 0, "end_ms": 12000, "text": "t"}]}
+    assert preview_static_facts({"preview_frames": frames}, timing, two_line_screen()) == []
+
+
+def test_preview_floor_is_three_seconds_and_final_floor_stays_six(tmp_path: Path):
+    assert PREVIEW_STATIC_MIN_MS == 3000
+    assert STATIC_STRETCH_MIN_MS == 6000
+
+
+def test_the_final_check_still_ignores_a_stretch_under_six_seconds(tmp_path: Path):
+    # The final MP4 threshold stays at 6 s (tuned on the ready videos): a box
+    # that moves for 8 s and freezes for the last 4 s is not flagged there.
+    clip = make_moving_clip(tmp_path / "freeze-tail-4s.mp4", speed=60, stop_after_s=8)
+    assert static_stretch_runs(clip, 12000, two_line_timing(), two_line_screen()) == []

@@ -110,9 +110,18 @@ export function findScene(scenes: Scene[], timeMs: number): Scene | null {
 }
 
 export function findScriptLine(script: ScriptLine[], timeMs: number): ScriptLine | null {
+  /* The sentence being spoken is the last one that has started: narration is
+     continuous, and the short pause between two sentences (the gap between
+     their timed spans) belongs to the sentence just spoken until the next
+     one starts. A gap therefore never shows "—" mid-video (seen live: 0:40
+     of "Why a Lookup Beats a Calculation" fell between two lines and the
+     panel showed "—" while the narration moved on). */
+  let active: ScriptLine | null = null;
   for (const line of script) {
-    if (timeMs >= line.start_ms && timeMs < line.end_ms) return line;
+    if (line.start_ms > timeMs) continue;
+    if (active === null || line.start_ms > active.start_ms) active = line;
   }
+  if (active !== null) return active;
   // When the first spoken line starts within the first second, keep it active
   // from 0:00 so SAYING doesn't show "—" during the opening breath.
   const first = script[0];

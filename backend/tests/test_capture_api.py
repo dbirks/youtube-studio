@@ -1007,3 +1007,49 @@ async def test_startup_cleans_stale_work_and_tmp_never_chunks(client, app, tmp_p
     assert fresh_tmp.exists()
     assert chunk_file.exists()
     assert chunk_file.read_bytes() == data
+
+
+async def test_capture_reply_is_null_until_the_director_replies(client, database_url):
+    """The review dock reads the director's answer through the capture:
+    ``reply`` is null until a director message links the capture, then it
+    carries the message id, the plain text and the project."""
+    capture = await create_capture(client, kind="review")
+    capture_id = capture["id"]
+
+    fetched = await client.get(f"/api/captures/{capture_id}")
+    assert fetched.status_code == 200
+    assert fetched.json()["reply"] is None
+
+    # The review workflow writes its reply as a director message linked to
+    # the capture (message.capture_id); that is the link read back here.
+    reply_id = uuid.uuid4()
+    engine = create_async_engine(database_url)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO message (id, role, project_id, text, capture_id, created_at) "
+                "VALUES (:id, 'director', NULL, :text, :cid, now())"
+            ),
+            {
+                "id": reply_id,
+                "text": "Recorded your review notes: two changes queued.",
+                "cid": capture_id,
+            },
+        )
+    await engine.dispose()
+
+    fetched = await client.get(f"/api/captures/{capture_id}")
+    reply = fetched.json()["reply"]
+    assert reply["message_id"] == str(reply_id)
+    assert reply["text"] == "Recorded your review notes: two changes queued."
+    assert reply["project_id"] is None
+
+    # A director message not linked to the capture is not anyone's reply.
+    engine = create_async_engine(database_url)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE message SET capture_id = NULL WHERE id = :id"), {"id": reply_id}
+        )
+    await engine.dispose()
+    fetched = await client.get(f"/api/captures/{capture_id}")
+    assert fetched.json()["reply"] is None

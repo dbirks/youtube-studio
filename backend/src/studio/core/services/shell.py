@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from studio.core.models import Message, Project, Run, Task
+from studio.core.services.status_line import load_video_status_lines
 
 #: Projects in these states are "being worked on" even between tasks.
 _ACTIVE_PROJECT_STATES = ("researching", "producing")
@@ -81,6 +82,7 @@ async def get_activity(session: AsyncSession) -> list[dict]:
         .scalars()
         .all()
     )
+    video_lines = await load_video_status_lines(session, [p.id for p in projects])
     titles = {p.id: p.title for p in projects}
 
     tasks = (
@@ -158,6 +160,8 @@ async def get_activity(session: AsyncSession) -> list[dict]:
             )
         ).scalar_one_or_none()
         label = project.status_line.strip()
+        if project.state == "producing":
+            label = (video_lines.get(project.id) or label).strip()
         if label == "":
             label = "Working" if project.state == "producing" else "Planning the research"
         items.append(

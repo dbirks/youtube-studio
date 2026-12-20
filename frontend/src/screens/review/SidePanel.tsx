@@ -32,6 +32,27 @@ export interface SidePanelProps {
   onSectionChange: (section: PanelSection) => void;
 }
 
+/**
+ * The picture facts a scene row may show, or "" when the scene has none.
+ *
+ * The script writer's code fallback (backend `fallback_screen`) used to
+ * write the same two sentences into every scene instead of that scene's
+ * facts; the writer now leaves the fields empty, and rows written by the
+ * old writer carry these strings. The panel hides the row rather than show
+ * filler (review-truth item 2): a sentence that describes no scene is not
+ * this scene's picture.
+ */
+const SCENE_FALLBACK_STRINGS: ReadonlySet<string> = new Set([
+  'The one object on screen, changing across the scenes',
+  'The detail the abstraction hides',
+]);
+
+export function sceneFactText(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed === '' || SCENE_FALLBACK_STRINGS.has(trimmed)) return '';
+  return trimmed;
+}
+
 export function PanelModelBody({ revision }: { revision: Revision }) {
   return (
     <>
@@ -340,16 +361,20 @@ export function SidePanel({
           </div>
           {activeScene !== null ? (
             <>
-              <div className="panel-block">
-                <span className="section-label">SHOWING</span>
-                <p className="panel-body text-2" data-testid="panel-showing">
-                  {activeScene.showing}
-                </p>
-              </div>
-              <div className="panel-block">
-                <span className="section-label">WHERE THE PICTURE SIMPLIFIES</span>
-                <p className="panel-body text-2">{activeScene.simplifies}</p>
-              </div>
+              {sceneFactText(activeScene.showing) !== '' ? (
+                <div className="panel-block">
+                  <span className="section-label">SHOWING</span>
+                  <p className="panel-body text-2" data-testid="panel-showing">
+                    {sceneFactText(activeScene.showing)}
+                  </p>
+                </div>
+              ) : null}
+              {sceneFactText(activeScene.simplifies) !== '' ? (
+                <div className="panel-block">
+                  <span className="section-label">WHERE THE PICTURE SIMPLIFIES</span>
+                  <p className="panel-body text-2">{sceneFactText(activeScene.simplifies)}</p>
+                </div>
+              ) : null}
             </>
           ) : null}
           {sceneClaims.length > 0 ? (

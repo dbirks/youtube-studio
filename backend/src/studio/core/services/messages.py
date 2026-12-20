@@ -64,7 +64,9 @@ async def _attach_transcription_jobs(
         .all()
     )
     for msg, payload in zip(messages, payloads, strict=True):
-        if msg.capture_id is None:
+        # Only the owner's own voice note has a transcription; a director reply linked to the
+        # same recording (message.capture_id, for the review dock) must not read as one.
+        if msg.capture_id is None or msg.role != "owner":
             continue
         job = jobs.get(msg.capture_id)
         if job is None:

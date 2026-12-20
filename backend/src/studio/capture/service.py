@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from studio.capture.runner import FinalizeRunner
 from studio.capture.storage import ChunkStorage
 from studio.config import Settings
+from studio.core.models_work import Message
 from studio.errors import ApiError
 from studio.models import Capture, CaptureChunk, CaptureEvent, TranscriptionJob
 
@@ -90,6 +91,7 @@ def _capture_payload(
     now: datetime,
     progress: dict[str, Any],
     job: Any,  # a TranscriptionJob or a (capture_id, state, failure) row; reads .state/.failure
+    reply: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "id": str(cap.id),
@@ -111,7 +113,41 @@ def _capture_payload(
         "transcription": job.state if job is not None else None,
         "transcription_failure": job.failure if job is not None else None,
         "audio_problem": cap.audio_problem,
+        # The director's reply to a review session (message.capture_id link),
+        # once the workflow wrote it; null until then and for every other
+        # capture. The review dock shows it when it arrives.
+        "reply": reply,
     }
+
+
+async def _director_replies(
+    session: AsyncSession, capture_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, dict[str, Any]]:
+    """The director reply message linked to each capture, newest wins.
+
+    The review and triage workflows answer a session with one director
+    message linked to the recording (message.capture_id); this is how a
+    client reads the answer back per capture without the conversation.
+    """
+    if not capture_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(Message)
+            .where(Message.capture_id.in_(capture_ids), Message.role == "director")
+            .order_by(Message.created_at.asc(), Message.id.asc())
+        )
+    ).scalars()
+    replies: dict[uuid.UUID, dict[str, Any]] = {}
+    for msg in rows:
+        if msg.capture_id is None:
+            continue
+        replies[msg.capture_id] = {
+            "message_id": str(msg.id),
+            "text": msg.text,
+            "project_id": str(msg.project_id) if msg.project_id else None,
+        }
+    return replies
 
 
 async def serialize_capture(
@@ -121,7 +157,8 @@ async def serialize_capture(
     job = (
         await session.execute(select(TranscriptionJob).where(TranscriptionJob.capture_id == cap.id))
     ).scalar_one_or_none()
-    return _capture_payload(cap, settings, _now(), progress, job)
+    replies = await _director_replies(session, [cap.id])
+    return _capture_payload(cap, settings, _now(), progress, job, replies.get(cap.id))
 
 
 async def get_capture(
@@ -178,10 +215,13 @@ async def list_captures(
         ).all()
     }
     now = _now()
+    replies = await _director_replies(session, ids)
     result = []
     for cap in caps:
         progress = progress_from(seqs.get(cap.id, set()), durations.get(cap.id, {}))
-        result.append(_capture_payload(cap, settings, now, progress, jobs.get(cap.id)))
+        result.append(
+            _capture_payload(cap, settings, now, progress, jobs.get(cap.id), replies.get(cap.id))
+        )
     return result
 
 

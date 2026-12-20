@@ -11,6 +11,7 @@
  */
 
 import type { ReactElement } from 'react';
+import { Link } from 'react-router';
 import {
   type CaptureController,
   type CaptureSnapshot,
@@ -55,14 +56,20 @@ function meterHeight(bar: MeterBar, talking: boolean, level: number): number {
   return Math.max(3, Math.round(base * (0.5 + level)));
 }
 
-/** One line about what the server says about a sent recording. */
-function serverLine(snapshot: CaptureSnapshot): string | null {
+/** One line about what the server says about a sent recording. Shared with
+ * the phone review sheet (small-ui-left item 4): phone and desktop owe the
+ * owner the same sent/reply line. */
+export function serverLine(snapshot: CaptureSnapshot): string | null {
   if (snapshot.state === 'error' && snapshot.error !== null) return snapshot.error;
   if (snapshot.state !== 'sent' && snapshot.serverStatus === null) return null;
   if (snapshot.state === 'nothing_heard') {
     return 'Nothing was heard, so nothing was sent. The raw recording is kept until it is dismissed on the capture screen.';
   }
   if (snapshot.state === 'sent') {
+    // The director's reply for this capture replaces the bare "Sent": the
+    // dock owes the owner an answer, not just an acknowledgement.
+    const reply = snapshot.serverStatus?.reply;
+    if (reply !== null && reply !== undefined && reply.text !== '') return reply.text;
     return describeServerStatus(snapshot.serverStatus) ?? 'Sent to the director.';
   }
   return null;
@@ -91,6 +98,12 @@ export function FeedbackDock({
     snapshot.serverStatus !== null &&
     snapshot.serverStatus.state === 'finalized' &&
     snapshot.serverStatus.transcription === 'failed';
+  /* The reply for this capture, once the director workflow wrote it: plain
+     text (clamped to two lines) plus the way to the whole conversation. */
+  const showReply =
+    snapshot.state === 'sent' &&
+    snapshot.serverStatus?.reply !== null &&
+    snapshot.serverStatus?.reply !== undefined;
 
   return (
     <div className="dock" data-testid="feedback-dock" data-state={snapshot.state}>
@@ -161,7 +174,18 @@ export function FeedbackDock({
         </div>
         {statusLine !== null ? (
           <p className="dock__status muted" data-testid="dock-status">
-            {statusLine}
+            {showReply ? (
+              <span className="dock__reply" data-testid="dock-reply">
+                {statusLine}
+              </span>
+            ) : (
+              statusLine
+            )}
+            {showReply ? (
+              <Link className="dock__reply-link" to="/conversation" data-testid="dock-reply-link">
+                Open the conversation →
+              </Link>
+            ) : null}
             {showTranscriptionRetry ? (
               <Button
                 size="sm"

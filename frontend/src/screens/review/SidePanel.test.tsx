@@ -6,7 +6,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Revision } from '../../api/types';
-import { formatSourceLinkLabel, SidePanel } from './SidePanel';
+import { formatSourceLinkLabel, SidePanel, sceneFactText } from './SidePanel';
 
 const CLAIMS = [
   {
@@ -116,6 +116,32 @@ describe('SidePanel', () => {
     const saying = screen.getByTestId('panel-saying');
     expect(saying.textContent).toContain("Engram's lookup reads 24 rows.");
     expect(saying.textContent).not.toContain('En-gram');
+  });
+
+  it('shows the scene picture only when the scene has real facts', () => {
+    // The fixture scene states showing but simplifies is empty: the empty
+    // row is hidden rather than shown as an empty block (review-truth 2).
+    renderPanel();
+    expect(screen.getByTestId('panel-showing').textContent).toBe('A stack.');
+    expect(screen.queryByText('WHERE THE PICTURE SIMPLIFIES')).toBeNull();
+  });
+
+  it("hides the old fallback writer's filler instead of showing it as scene facts", () => {
+    const fillerScene = {
+      id: 's1',
+      title: 'Scene 1',
+      start_ms: 0,
+      end_ms: 8000,
+      showing: 'The one object on screen, changing across the scenes',
+      simplifies: 'The detail the abstraction hides',
+    };
+    renderPanel({ revision: { ...revision, scenes: [fillerScene] }, activeScene: fillerScene });
+    expect(screen.queryByTestId('panel-showing')).toBeNull();
+    expect(screen.queryByText('WHERE THE PICTURE SIMPLIFIES')).toBeNull();
+    expect(screen.queryByText('The one object on screen, changing across the scenes')).toBeNull();
+
+    expect(sceneFactText('  The detail the abstraction hides  ')).toBe('');
+    expect(sceneFactText('A stack.')).toBe('A stack.');
   });
 
   it('counts the claims the revision stands on', () => {

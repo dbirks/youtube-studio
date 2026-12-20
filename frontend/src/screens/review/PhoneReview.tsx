@@ -15,9 +15,16 @@ import { CaptureStateBanners } from '../../capture/states';
 import { RevisionFailure } from '../../ui';
 import { formatClock } from '../capture/useCaptureController';
 import { formatTimecode, formatTimecodeRange } from '../home/format';
+import { serverLine } from './FeedbackDock';
 import { MissingVideo } from './MissingVideo';
 import { Scrubber } from './Scrubber';
-import { PanelClaimsBody, PanelDirectorBody, PanelModelBody, PanelScriptBody } from './SidePanel';
+import {
+  PanelClaimsBody,
+  PanelDirectorBody,
+  PanelModelBody,
+  PanelScriptBody,
+  sceneFactText,
+} from './SidePanel';
 import { isStoppableRevision, isStoppedRevision, STOPPED_DETAIL } from './stop';
 import { usePlayheadClock } from './usePlayheadClock';
 import { PANEL_SECTIONS, type ReviewModel } from './useReview';
@@ -92,6 +99,13 @@ export function PhoneReview({
     revision !== null && activeScene !== null
       ? revision.scenes.findIndex((scene) => scene.id === activeScene.id)
       : -1;
+
+  /* The sent/reply line for the sheet (small-ui-left item 4): the same
+     wording the desktop FeedbackDock shows — "Sent to the director." until
+     the director's reply arrives, then the reply itself. */
+  const sentLine = snapshot.state === 'sent' ? serverLine(snapshot) : null;
+  const hasReply =
+    snapshot.serverStatus?.reply !== null && snapshot.serverStatus?.reply !== undefined;
 
   const handleTouchStart = (event: TouchEvent<HTMLDivElement>): void => {
     const x = event.touches[0]?.clientX ?? event.changedTouches[0]?.clientX ?? null;
@@ -339,10 +353,12 @@ export function PhoneReview({
                         : '—'}
                     </p>
                   </div>
-                  {activeScene !== null ? (
+                  {activeScene !== null && sceneFactText(activeScene.simplifies) !== '' ? (
                     <div className="panel-block">
                       <span className="section-label">WHERE THE PICTURE SIMPLIFIES</span>
-                      <p className="phone-sheet__simplifies text-2">{activeScene.simplifies}</p>
+                      <p className="phone-sheet__simplifies text-2">
+                        {sceneFactText(activeScene.simplifies)}
+                      </p>
                     </div>
                   ) : null}
                 </>
@@ -390,6 +406,28 @@ export function PhoneReview({
             {snapshot.state === 'error' && snapshot.error !== null ? (
               <p className="dock__status muted" data-testid="phone-dock-status">
                 {snapshot.error}
+              </p>
+            ) : null}
+            {/* The sent/reply line the desktop dock shows (small-ui-left
+                item 4): phone used to show nothing after a remark was sent. */}
+            {sentLine !== null ? (
+              <p className="dock__status muted" data-testid="phone-dock-status">
+                {hasReply ? (
+                  <span className="dock__reply" data-testid="phone-dock-reply">
+                    {sentLine}
+                  </span>
+                ) : (
+                  sentLine
+                )}
+                {hasReply ? (
+                  <Link
+                    className="dock__reply-link"
+                    to="/conversation"
+                    data-testid="phone-dock-reply-link"
+                  >
+                    Open the conversation →
+                  </Link>
+                ) : null}
               </p>
             ) : null}
             <CaptureStateBanners controller={controller} snapshot={snapshot} />

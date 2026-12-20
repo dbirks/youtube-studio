@@ -210,6 +210,170 @@ def repeated_clause_faults(text: str) -> list[CheckFault]:
     return faults
 
 
+def _sentence_word_spans(sentence: str) -> list[re.Match[str]]:
+    """The character spans of the sentence's normalised words, in order.
+
+    ``_clause_words`` finds the same words with ``findall``, so the k-th match
+    is the k-th word: a run of words maps back to one character span.
+    """
+    return list(re.finditer(r"[a-z0-9]+", sentence, re.IGNORECASE))
+
+
+def _tidy_repaired(text: str) -> str:
+    """The small punctuation/whitespace fixes a cut needs.
+
+    Cutting a clause out of a sentence leaves artefacts like ", ," or a double
+    space, and a sentence that lost its first words starts lower case. The
+    fixes are deterministic and never add or drop a word.
+    """
+    result = re.sub(r"\s+,", ",", text)
+    result = re.sub(r"\s+\.", ".", result)
+    result = re.sub(r"\s+;", ";", result)
+    result = re.sub(r",\s*,", ",", result)
+    result = re.sub(r"\s{2,}", " ", result)
+    result = result.strip().lstrip(",;: ")
+    if result:
+        result = result[0].upper() + result[1:]
+    return result
+
+
+#: The characters a sentence split may end with beyond the sentence itself:
+#: whitespace, quotes and brackets (``_SENTENCE_SPLIT_RE`` consumes them).
+_SENTENCE_TAIL_RE = re.compile(r"[\s\"')\]]+$")
+
+
+def _trim_repeated_clause(sentence: str, run: list[str]) -> str | None:
+    """The sentence with the repeated clause cut out, or None when too little is left.
+
+    The clause is the contiguous word run the sentence shares with the previous
+    one; its character span is removed and the remainder tidied. A sentence
+    left with fewer than three words is not worth keeping as a fragment: the
+    caller drops the whole sentence instead.
+    """
+    words = _clause_words(sentence)
+    spans = _sentence_word_spans(sentence)
+    width = len(run)
+    start = next(
+        (index for index in range(len(words) - width + 1) if words[index : index + width] == run),
+        None,
+    )
+    if start is None or start + width > len(spans):
+        return None
+    kept = sentence[: spans[start].start()] + sentence[spans[start + width - 1].end() :]
+    trimmed = _tidy_repaired(kept)
+    return trimmed if len(_clause_words(trimmed)) >= 3 else None
+
+
+def repair_repeated_clauses(screen: ScreenScript) -> tuple[ScreenScript, list[dict[str, str]]]:
+    """The repeated-clause rule over a WHOLE finished script, as a minimal edit.
+
+    ``repeated_clause_faults`` runs while a script is written; a revision keeps
+    unchanged lines and never checks them, so a clause the base script repeated
+    survived every revision (seen live 2026-12-19: "..., but they differ in how
+    they gate." followed by "But they differ in how they gate."). This applies
+    the smallest edit that says the idea once:
+
+    - a sentence whose words are exactly the repeated clause is dropped (the
+      whole line when that is its only sentence);
+    - otherwise the clause is cut out of the sentence and the remainder kept
+      when at least three words survive.
+
+    A sentence that does not sit wholly inside one line's text (a line without
+    terminal punctuation) is left alone: no edit here is worth guessing at.
+    Markers that name a dropped line go with it. The answer is
+    ``(script, repairs)``; a script that cannot be repaired safely, or whose
+    repair would not validate, comes back unchanged with no repairs.
+    """
+    lines = screen.lines
+    if len(lines) < 2:
+        return screen, []
+    texts = [line.text.strip() for line in lines]
+    joined = " ".join(texts)
+    offsets: list[int] = []
+    cursor = 0
+    for text in texts:
+        offsets.append(cursor)
+        cursor += len(text) + 1
+    # One entry per faulty sentence: (start in joined, sentence, run, line).
+    faulty: list[tuple[int, str, list[str], int]] = []
+    previous: list[str] = []
+    start = 0
+    for piece in split_sentences(joined):
+        end = start + len(piece)
+        words = _clause_words(piece)
+        if previous and words:
+            run = _longest_common_run(previous, words)
+            if len(run) >= _REPEATED_CLAUSE_MIN_WORDS:
+                line_index = max(i for i, offset in enumerate(offsets) if offset <= start)
+                faulty.append((start, piece, run, line_index))
+        previous = words
+        start = end
+    if not faulty:
+        return screen, []
+    # Per line, the edits in position order; applied back to front so one
+    # edit never shifts the position of another in the same line.
+    by_line: dict[int, list[tuple[int, str, list[str]]]] = {}
+    for piece_start, piece, run, line_index in faulty:
+        by_line.setdefault(line_index, []).append((piece_start - offsets[line_index], piece, run))
+    new_texts: list[str | None] = list(texts)
+    repairs: list[dict[str, str]] = []
+    for line_index, edits in by_line.items():
+        text = texts[line_index]
+        line_id = lines[line_index].id
+        for local_start, piece, run in sorted(edits, key=lambda item: item[0], reverse=True):
+            current = new_texts[line_index]
+            if current is None:
+                continue
+            content = _SENTENCE_TAIL_RE.sub("", piece)
+            # The sentence must sit wholly inside this line's text: a piece
+            # whose words reach past the line continues into the next line (a
+            # line without terminal punctuation), and no minimal edit is safe
+            # there.
+            if not content or current[local_start : local_start + len(content)] != content:
+                continue
+            words = _clause_words(content)
+            if words == run:
+                replacement = ""
+                action = "dropped"
+            else:
+                trimmed = _trim_repeated_clause(content, run)
+                if trimmed is None:
+                    replacement = ""
+                    action = "dropped"
+                else:
+                    replacement = trimmed
+                    action = "trimmed"
+            edited = current[:local_start] + replacement + current[local_start + len(content) :]
+            edited = re.sub(r"\s{2,}", " ", edited).strip()
+            new_texts[line_index] = edited or None
+            repairs.append(
+                {
+                    "line_id": line_id,
+                    "action": action,
+                    "sentence": " ".join(content.split()),
+                    "clause": " ".join(run),
+                }
+            )
+    kept = [(index, text) for index, text in enumerate(new_texts) if text]
+    if not kept or not repairs:
+        return screen, []
+    dropped_ids = {lines[index].id for index in range(len(lines)) if new_texts[index] is None}
+    try:
+        new_lines = [lines[index].model_copy(update={"text": text}) for index, text in kept]
+        candidate = screen.model_copy(
+            update={
+                "lines": new_lines,
+                "markers": [
+                    marker for marker in screen.markers if marker.line_id not in dropped_ids
+                ],
+            }
+        )
+        ScreenScript.model_validate(candidate.model_dump())
+    except ValueError:
+        return screen, []
+    return candidate, repairs
+
+
 def validate_quality(screen: ScreenScript, ledger: dict[str, dict]) -> list[str]:
     """The only refusal gate: form and claims.
 

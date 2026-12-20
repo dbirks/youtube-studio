@@ -7,8 +7,10 @@ while the picture underneath is frozen (seen live 2026-12-19: round-2 video
 while the narration explained the two gates; the sheet judge named one
 sentence only). This module samples the real picture OUTSIDE the caption
 band: every 0.5 s on a final MP4, and on the preview's sentence frames, and
-flags any stretch longer than 6 s with no meaningful change while the
-narration continues, naming the sentences it covers.
+flags any stretch with no meaningful change while the narration continues -
+longer than 6 s on the final MP4 (the tuned threshold below), longer than 3 s
+on the preview's sparse sentence frames, where catching an empty picture still
+allows a correction before the render - naming the sentences it covers.
 
 Thresholds were tuned on the existing ready videos (round-1 "Stack with side
 tables", two stored renders): a truly frozen picture sits at a mean absolute
@@ -44,8 +46,15 @@ SAMPLE_SCALE = (136, 164)
 #: scale) counts as "no meaningful change". Frozen pictures measure 0.0-0.04;
 #: normal slow motion measures 0.11 and above.
 STATIC_CHANGE_THRESHOLD = 0.05
-#: A stretch strictly longer than this while the narration continues is flagged.
+#: A stretch strictly longer than this while the narration continues is flagged
+#: on the final MP4 (samples every 0.5 s).
 STATIC_STRETCH_MIN_MS = 6000
+#: The same check on a preview's sentence frames runs before the render, where
+#: catching an empty picture still lets the scene be corrected: preview frames
+#: are one per sentence, so a near-identical run spanning more than this is
+#: flagged (the live empty picture ran 11.5 s; a 3 s floor catches shorter
+#: ones before the final render, while the tuned final threshold stays).
+PREVIEW_STATIC_MIN_MS = 3000
 
 _CROP_FILTER = f"crop=iw:floor(ih*{CAPTION_BAND_TOP_PX}/1920):0:0"
 _SAMPLE_FILTER = f"{_CROP_FILTER},scale={SAMPLE_SCALE[0]}:{SAMPLE_SCALE[1]}"
@@ -282,7 +291,7 @@ def preview_static_facts(
     facts: list[str] = []
     for first, last in _static_sample_runs(diffs):
         start_ms, end_ms = arrays[first][0], arrays[last][0]
-        if end_ms - start_ms <= STATIC_STRETCH_MIN_MS:
+        if end_ms - start_ms <= PREVIEW_STATIC_MIN_MS:
             continue
         if not _narration_overlaps(timing, start_ms, end_ms):
             continue

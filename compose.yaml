@@ -83,6 +83,11 @@ services:
       # job may sit unanswered before the revision says "Waiting for the
       # renderer" (default 120 s).
       STUDIO_RENDER_SLOTS: ${STUDIO_RENDER_SLOTS:-1}
+      # Model overrides for the video steps (empty = built-in default). Useful when an
+      # endpoint alias breaks: point them at another name the endpoint serves.
+      STUDIO_CREATIVE_SCRIPT_MODEL: ${STUDIO_CREATIVE_SCRIPT_MODEL:-}
+      STUDIO_CREATIVE_SCENE_MODEL: ${STUDIO_CREATIVE_SCENE_MODEL:-}
+      STUDIO_CREATIVE_VISION_MODEL: ${STUDIO_CREATIVE_VISION_MODEL:-}
       STUDIO_RENDERER_WAITING_AFTER_S: ${STUDIO_RENDERER_WAITING_AFTER_S:-120}
       # DBOS executor id: keep it stable across restarts of the single
       # director so DBOS continues the old executor's pending work directly

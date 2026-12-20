@@ -439,3 +439,28 @@ test.describe('review: the feedback dock', () => {
     await context.close();
   });
 });
+
+test.describe('review actions carry the video being watched', () => {
+  // Seen live 2026-12-19: Publish… opened /publish with no revision, and the page fell back to the
+  // project's suggested revision: another video than the one on screen.
+  for (const [label, pattern] of [
+    ['Publish…', /\/projects\/p1\/publish\?revision=[^&]+$/],
+    ['Narrate', /\/projects\/p1\/narrate\?revision=[^&]+$/],
+    ['Compare', /\/projects\/p1\/compare\?a=[^&]+$/],
+  ] as const) {
+    test(`${label} names the watched revision`, async ({ page }) => {
+      await openReview(page, { width: 1440, height: 900 });
+      // A ready video's actions are links (disabled buttons only while it renders).
+      await page.getByRole('link', { name: label }).click();
+      await expect(page).toHaveURL(pattern);
+    });
+  }
+
+  test('Versions names the watched video', async ({ page }) => {
+    await openReview(page, { width: 1440, height: 900 });
+    await expect(page.getByRole('link', { name: 'Versions' })).toHaveAttribute(
+      'href',
+      /\/projects\/p1\/versions\?candidate=[^&]+$/,
+    );
+  });
+});

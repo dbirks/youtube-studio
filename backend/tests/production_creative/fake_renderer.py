@@ -83,6 +83,61 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _static_mp4_bytes(duration_ms: int) -> bytes | None:
+    """A real MP4 whose picture never changes, or None when ffmpeg is missing.
+
+    Small and bright: the static-stretch check samples outside the caption
+    band and the black-out check must not fire. Generated once per final job
+    that carries the STATIC_FRAMES marker. The MP4 muxer needs a seekable
+    output, so it is written to a temp file, not piped.
+    """
+    import os
+    import subprocess
+    import tempfile
+
+    seconds = max(6.0, (duration_ms + 2000) / 1000.0)
+    try:
+        handle, name = tempfile.mkstemp(suffix=".mp4")
+    except OSError:
+        return None
+    os.close(handle)
+    try:
+        proc = subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=c=0x2a78b8:s=270x480:d={seconds:.2f}:r=15",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-preset",
+                "veryfast",
+                name,
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=180,
+        )
+        if proc.returncode != 0:
+            return None
+        with open(name, "rb") as video_file:
+            return video_file.read()
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    finally:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+
+
 def compute_input_sha(hashes: dict) -> str:
     record = {
         "job_json": hashes["job_json"],
@@ -224,7 +279,16 @@ def write_result(
             frame_hashes[name] = _sha(data)
         (staging / "poster.png").write_bytes(solid_png(64, 96, (120, 60, 140)))
         if mode == "final":
-            (staging / "video.mp4").write_bytes(b"fake-mp4-" + job_id.encode())
+            static_mp4 = None
+            if "STATIC_FRAMES" in scene_text:
+                # A real, frozen MP4 (the tests that exercise the real final
+                # sanity path need something decodable); a bright solid picture
+                # so the black-out check stays out of it.
+                static_mp4 = _static_mp4_bytes(int(job.get("duration_ms") or 30000))
+            if static_mp4 is None:
+                (staging / "video.mp4").write_bytes(b"fake-mp4-" + job_id.encode())
+            else:
+                (staging / "video.mp4").write_bytes(static_mp4)
     outputs = {
         "video": "video.mp4" if state == "done" and mode == "final" else None,
         "poster": "poster.png" if state == "done" and mode == "final" else None,

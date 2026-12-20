@@ -31,6 +31,7 @@ from studio.core import events
 from studio.core.models import Revision, Run
 from studio.core.models_narration import NarrationBuild, NarrationChoice, NarrationTake
 from studio.core.services.serializers import revision_summary_dict
+from studio.core.services.status_line import refresh_status_line
 from studio.core.services.voices import sample_glossary, voices_glossary_overrides
 from studio.errors import ApiError
 from studio.models import Capture, CaptureChunk
@@ -332,6 +333,7 @@ async def build_narration(
     )
     session.add(new_rev)
     await session.flush()
+    await refresh_status_line(session, rev.project_id)
 
     await launcher.start_revise(
         session,

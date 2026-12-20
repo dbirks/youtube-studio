@@ -447,6 +447,7 @@ describe('a sent capture reports what the server says (fault 8)', () => {
       audioProblem: null,
       transcription: 'failed',
       transcriptionFailure: null,
+      reply: null,
     });
     expect(text).toContain('could not be processed');
     expect(text).toContain('try again');
@@ -478,6 +479,68 @@ describe('a sent capture reports what the server says (fault 8)', () => {
     );
     await waitFor(() => controller.getSnapshot().serverStatus?.transcription === 'done');
     expect(describeServerStatus(controller.getSnapshot().serverStatus)).toBeNull();
+    controller.destroy();
+  });
+
+  it('keeps watching a review session until the director reply arrives', async () => {
+    // Seen live 2026-12-19: the dock said "Sent to the director." and then
+    // nothing, while the director's reply went only to the conversation. A
+    // review session that finalized without a reply keeps the watch alive;
+    // the reply lands in the snapshot when the workflow wrote it.
+    const reply = {
+      message_id: 'm-reply-1',
+      text: 'Recorded your review notes.',
+      project_id: null,
+    };
+    const waiting = serverCapture({ kind: 'review', state: 'finalized', transcription: 'done' });
+    let poll = 0;
+    const api = fakeApi({
+      async getCapture() {
+        poll += 1;
+        return poll >= 2 ? { ...waiting, reply } : waiting;
+      },
+    });
+    const controller = new CaptureController({ api, store: memoryStore(), serverPollMs: 10 });
+    const watch = controller as unknown as {
+      watchServerStatus: (serverId: string, capture: ServerCapture) => void;
+    };
+    watch.watchServerStatus(SERVER, waiting);
+    expect(controller.getSnapshot().serverStatus?.reply).toBeNull();
+    await waitFor(() => controller.getSnapshot().serverStatus?.reply?.text === reply.text);
+    expect(poll, 'the reply arrived through polling').toBeGreaterThanOrEqual(2);
+    const pollsAtReply = poll;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(poll, 'polling stops once the reply is shown').toBe(pollsAtReply);
+    controller.destroy();
+  });
+
+  it('does not wait for a reply on a note or a failed review session', async () => {
+    // A voice note has no director reply; a failed review session ends the
+    // wait with the "Try again" press instead of polling forever.
+    let polls = 0;
+    const api = fakeApi({
+      async getCapture() {
+        polls += 1;
+        return serverCapture({ state: 'finalized', transcription: 'done' });
+      },
+    });
+    const controller = new CaptureController({ api, store: memoryStore(), serverPollMs: 10 });
+    const watch = controller as unknown as {
+      watchServerStatus: (serverId: string, capture: ServerCapture) => void;
+    };
+    watch.watchServerStatus(SERVER, serverCapture({ state: 'finalized', transcription: 'done' }));
+    watch.watchServerStatus(
+      SERVER,
+      serverCapture({
+        kind: 'review',
+        state: 'finalized',
+        transcription: 'failed',
+        transcription_failure: 'boom',
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(polls, 'neither case polls for a reply').toBe(0);
+    expect(controller.getSnapshot().serverStatus?.reply).toBeNull();
     controller.destroy();
   });
 
