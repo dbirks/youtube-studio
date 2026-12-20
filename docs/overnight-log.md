@@ -416,3 +416,8 @@ Left, small and written down above: the desktop breadcrumb of an unknown route s
 page shows the capture chunk size in raw bytes; the not-found pages have a lighter lower half; Lookup labels an
 example row "row 4,281,903"; a 0.32 s caption cue in Table Lives; the full-length recogniser sometimes drops words
 that a short pass hears; the e2e teardown "database in use" was seen once by a worker and not reproduced.
+- 2026-12-20 11:16: voice note through Capture on the phone (fake mic, 390x844, real app at ac9e247): saved, transcribed
+  word for word, and the director answered in 13 s "Noted ... Nothing is starting from this note." The sent screen had
+  said "Research usually takes about 20 minutes." while the director read it: now "If this starts research, it usually
+  takes about 20 minutes." With this the owner pass is complete: voice note, finished video, spoken review, revision,
+  export.

@@ -103,6 +103,12 @@ function transcriptionStepState(
   return 'queued';
 }
 
+/** A note may start no research at all (seen live: "No new work is needed"), so the
+ * estimate is conditional here: "If this starts research, it usually takes about N minutes." */
+export function captureExpectation(text: string): string {
+  return text.replace(/^Research usually takes/, 'If this starts research, it usually takes');
+}
+
 export function SentFollowUp({
   controller,
   serverStatus,
@@ -198,7 +204,7 @@ export function SentFollowUp({
               {STEP_LABELS.directorReading}
               {expectation !== null ? (
                 <span className="muted" data-testid="capture-expectation">
-                  {expectation}
+                  {captureExpectation(expectation)}
                 </span>
               ) : null}
             </>

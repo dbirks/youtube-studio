@@ -90,3 +90,13 @@ describe('CaptureScreen saved-through line', () => {
     expect(line.textContent).toContain('0:02 waiting on this device');
   });
 });
+
+describe('captureExpectation', () => {
+  it('says research may not start', async () => {
+    const { captureExpectation } = await import('./SentFollowUp');
+    expect(captureExpectation('Research usually takes about 20 minutes.')).toBe(
+      'If this starts research, it usually takes about 20 minutes.',
+    );
+    expect(captureExpectation('Something else.')).toBe('Something else.');
+  });
+});
