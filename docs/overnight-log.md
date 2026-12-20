@@ -404,8 +404,9 @@ export) and its fixes (7fbbb83); round-2 videos revised and checked frame by fra
 design round 5 phone fixes (d8f3c93) and the final click-through fixes (ac9e247).
 
 Needs David:
-- Watch the four round-2 videos and listen: the recogniser sometimes hears "EN gram" as n-gram (the two words sound
-  alike; the sentences say whose system each is and the picture labels them). Nothing is approved or published.
+- Watch the four round-2 videos and listen. Engram and n-gram sound alike, so every Engram mention is now "DeepSeek's
+  Engram module" (Lookup rev 4, Key rev 4; Table Lives and One Citation already said so) and the word check of all four
+  no longer hears n-gram. Nothing is approved or published.
 - Confirm "Discard for good" should delete a recording's raw audio (it does now).
 - The Collective's shared model name qwen4-35b-a3b is broken; the local stack and the cluster use david-birks/qwen4-35b-a3b.
 - ADRs 0018-0021 are built and tested; acceptance is still proposed.
@@ -446,3 +447,8 @@ that a short pass hears; the e2e teardown "database in use" was seen once by a w
   dependencies are function-scoped now (the commit happens before the response); a test sends the retry as raw ASGI
   and reads the row in another connection when the response starts ("failed" before, "queued" now). The SSE stream
   keeps its own sessions. The retry button no longer stays "Retrying…" after a retry that failed again.
+- 2026-12-20 17:40: fresh clone of the final commit 5b3648d (new git clone, frozen lockfiles, no caches): ruff ok,
+  pyright 0 errors, pytest 1471 passed / 30 deselected (55 min), renderer 75 pass / 0 fail, biome ok, tsc ok, vitest
+  313 passed, e2e 433 passed / 24 skipped / 0 failed, databases 137/137. CI for 5b3648d green on every job; the
+  home-k8s agent rolled sha-5b3648d out (healthz and readyz 200 at 0013). Key rev 4 is ready: all 230 words match
+  the script, frames at 0:05, 0:30, 0:52, 1:06 opened.
