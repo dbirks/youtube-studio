@@ -976,6 +976,27 @@ body[data-screen="review"] .shell-panel {
   align-items: center;
   gap: 8px;
 }
+/* With more videos than fit beside the title the row scrolls sideways
+   (PhoneSheet scrolls the playing one into view) while the title and the
+   rev line keep at least ~140 px (walk-fixes2: 8 videos used to squeeze
+   the title to "Key ..." with the meta wrapped into a narrow column). */
+.phone-thumbs__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  /* Room for the playing ring (2 px outline + 2 px offset) and the ::after
+     touch target, cancelled by the negative margins so the drawn row and
+     the sheet height stay where they were. */
+  padding: 6px 8px;
+  margin: -6px -8px;
+  scrollbar-width: none;
+}
+.phone-thumbs__row::-webkit-scrollbar {
+  display: none;
+}
 .phone-thumb {
   position: relative;
   width: 30px;
@@ -1024,12 +1045,14 @@ body[data-screen="review"] .shell-panel {
   border-radius: 6px;
 }
 .phone-thumbs__meta {
-  flex: 1;
-  min-width: 0;
+  /* Never squeezed below ~140 px (walk-fixes2); a very long title gets an
+     ellipsis at the max instead of pushing the thumbs out. */
+  flex: 0 1 auto;
+  min-width: 144px;
+  max-width: 168px;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-left: 4px;
 }
 .phone-thumbs__title {
   font-size: 15px;
@@ -1041,6 +1064,8 @@ body[data-screen="review"] .shell-panel {
 .phone-thumbs__rev {
   font-size: 11px;
   color: var(--muted);
+  /* One line, never wrapped into the narrow column. */
+  white-space: nowrap;
 }
 /* The scrubber with scene ticks and the scene/time row (handoff 14, kept:
    nothing between the ticks and the scene row — visual review 4). */

@@ -8,7 +8,7 @@ import { useNavigate } from 'react-router';
 import type { Candidate, HomeReady as HomeReadyData, RevisionSummary } from '../../api/types';
 import { SectionLabel } from '../../ui';
 import { formatTimecode } from './format';
-import { ReadyPoster } from './ReadyPoster';
+import { posterRevisionFor, ReadyPoster } from './ReadyPoster';
 
 /** The newest ready revision summary across candidates (poster source). */
 function latestReadyRevision(candidates: Candidate[]): RevisionSummary | null {
@@ -109,7 +109,10 @@ function CandidateChips({ candidates }: { candidates: Candidate[] }) {
 
 export function HomeReadyCard({ ready }: { ready: HomeReadyData }) {
   const navigate = useNavigate();
-  const posterRevision = latestReadyRevision(ready.candidates);
+  /* The latest ready revision represents the project, unless it serves no
+     poster and an earlier ready one does (walk-fixes1: the thumbnail was an
+     empty dark box on the real app). */
+  const posterRevision = posterRevisionFor(latestReadyRevision(ready.candidates), ready.candidates);
   const project = ready.project;
   const line = readyLine(project.status_line, namedSuggestion(ready));
 

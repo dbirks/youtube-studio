@@ -16,6 +16,7 @@ import { createPortal } from 'react-dom';
 import { Link, useParams } from 'react-router';
 import { isNotFound } from '../../api/client';
 import { isLiveState } from '../../capture/states';
+import { usePhoneHeaderOverride } from '../../shell/HeaderOverride';
 import { ProjectNotFound, RevisionFailure } from '../../ui';
 import { useCaptureController } from '../capture/useCaptureController';
 import { formatAgo, formatTimecode } from '../home/format';
@@ -42,7 +43,13 @@ export default function ReviewScreen() {
   const model = useReviewModel(projectId);
   const isPhone = useIsPhone();
   const panelSlot = useShellPanelSlot();
-  useBodyScreen('review');
+  /* A 404 is not the full-screen review page (walk-fixes1): the phone keeps
+     its normal header — raised through the override channel — and the
+     body-screen marker switches so the review CSS that hides the header on
+     the phone does not apply. */
+  const projectNotFound = model.projectQuery.isError && isNotFound(model.projectQuery.error);
+  useBodyScreen(projectNotFound ? 'review-not-found' : 'review');
+  usePhoneHeaderOverride(projectNotFound ? 'Project not found' : null);
   const queryClient = useQueryClient();
   /* The shared capture controller: one instance for the whole page load, so
      leaving this page mid-recording never stops the audio (handoff 4). */
@@ -191,7 +198,7 @@ export default function ReviewScreen() {
          (ui-review-fit2 item 3). */
       return (
         <div className="review" data-testid="review-not-found">
-          <ProjectNotFound />
+          <ProjectNotFound hideHeading={isPhone} />
         </div>
       );
     }

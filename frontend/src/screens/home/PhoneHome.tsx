@@ -9,10 +9,10 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import type { Candidate, Card, HomeResponse, RevisionSummary } from '../../api/types';
+import type { Card, HomeResponse, RevisionSummary } from '../../api/types';
 import { CardView, fallbackText, validateCard } from '../../cards';
 import { MicButton, SectionLabel, Sheet } from '../../ui';
-import { ReadyPoster } from './ReadyPoster';
+import { posterRevisionFor, ReadyPoster } from './ReadyPoster';
 
 export interface PhoneHomeProps {
   data: HomeResponse;
@@ -22,22 +22,32 @@ export interface PhoneHomeProps {
 function posterRevisionOf(ready: HomeResponse['ready']): RevisionSummary | null {
   if (ready === null) return null;
   const suggested = ready.project.suggested_revision_id;
+  let primary: RevisionSummary | null = null;
   if (suggested !== null) {
-    for (const candidate of ready.candidates as Candidate[]) {
+    for (const candidate of ready.candidates) {
       const revision = candidate.revisions.find((item) => item.id === suggested);
-      if (revision !== undefined) return revision;
+      if (revision !== undefined) {
+        primary = revision;
+        break;
+      }
     }
   }
-  let best: { readyAt: string; revision: RevisionSummary } | null = null;
-  for (const candidate of ready.candidates as Candidate[]) {
-    const id = candidate.latest_ready_revision_id;
-    if (id === null) continue;
-    const revision = candidate.revisions.find((item) => item.id === id);
-    if (revision === undefined) continue;
-    const readyAt = revision.ready_at ?? '';
-    if (best === null || readyAt > best.readyAt) best = { readyAt, revision };
+  if (primary === null) {
+    let best: { readyAt: string; revision: RevisionSummary } | null = null;
+    for (const candidate of ready.candidates) {
+      const id = candidate.latest_ready_revision_id;
+      if (id === null) continue;
+      const revision = candidate.revisions.find((item) => item.id === id);
+      if (revision === undefined) continue;
+      const readyAt = revision.ready_at ?? '';
+      if (best === null || readyAt > best.readyAt) best = { readyAt, revision };
+    }
+    primary = best?.revision ?? null;
   }
-  return best?.revision ?? null;
+  /* Walk-fixes1: the suggested revision can be missing its poster while the
+     project's other videos have one; the thumbnail then shows the first
+     ready revision that serves a poster instead of an empty box. */
+  return posterRevisionFor(primary, ready.candidates);
 }
 
 /** One-line summaries for the compact cards; the full card lives in the sheet. */
@@ -154,7 +164,8 @@ export function PhoneHome({ data }: PhoneHomeProps) {
           <SectionLabel>READY FOR YOU</SectionLabel>
           <span className="phone-ready__title">{ready.project.title}</span>
           <span className="phone-ready__line text-2">
-            {readyCount} {readyCount === 1 ? 'candidate' : 'candidates'}
+            {/* The rest of the app counts videos, not candidates (walk-fixes1). */}
+            {readyCount} {readyCount === 1 ? 'video' : 'videos'}
             {suggestedTitle !== null ? `. Start with ${suggestedTitle}.` : '.'}
           </span>
           <span className="phone-ready__watch">Watch ›</span>

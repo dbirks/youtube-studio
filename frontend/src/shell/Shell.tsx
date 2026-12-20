@@ -1,6 +1,7 @@
-import { type ReactNode, Suspense } from 'react';
+import { type ReactNode, Suspense, useMemo, useState } from 'react';
 import { useLocation } from 'react-router';
 import { breadcrumbsFor, Header } from './Header';
+import { PhoneHeaderContext, type PhoneHeaderOverride } from './HeaderOverride';
 import { ShortcutsOverlay } from './ShortcutsOverlay';
 import { SideMenu } from './SideMenu';
 import { useShellData } from './useShellData';
@@ -21,18 +22,25 @@ export function Shell({ children }: ShellProps) {
   const data = useShellData();
   const { registry, overlayOpen, openOverlay, closeOverlay } = useShortcuts();
   const crumbs = breadcrumbsFor(location.pathname);
+  /* The phone header title override (walk-fixes1): a screen that is not a
+     page of its own — an unknown route, a project the server does not know
+     — raises a fixed title and back target for the phone header. */
+  const [override, setOverride] = useState<PhoneHeaderOverride | null>(null);
+  const headerController = useMemo(() => ({ override, setOverride }), [override]);
 
   return (
-    <div className="shell">
-      <Header data={data} crumbs={crumbs} onShowShortcuts={openOverlay} />
-      <div className="shell-body">
-        <SideMenu data={data} />
-        <main className="shell-main" data-testid="shell-main">
-          <Suspense fallback={<p className="muted">Loading…</p>}>{children}</Suspense>
-        </main>
-        <aside className="shell-panel" data-testid="shell-panel" aria-label="Context panel" />
+    <PhoneHeaderContext.Provider value={headerController}>
+      <div className="shell">
+        <Header data={data} crumbs={crumbs} onShowShortcuts={openOverlay} />
+        <div className="shell-body">
+          <SideMenu data={data} />
+          <main className="shell-main" data-testid="shell-main">
+            <Suspense fallback={<p className="muted">Loading…</p>}>{children}</Suspense>
+          </main>
+          <aside className="shell-panel" data-testid="shell-panel" aria-label="Context panel" />
+        </div>
+        <ShortcutsOverlay open={overlayOpen} onClose={closeOverlay} registry={registry} />
       </div>
-      <ShortcutsOverlay open={overlayOpen} onClose={closeOverlay} registry={registry} />
-    </div>
+    </PhoneHeaderContext.Provider>
   );
 }

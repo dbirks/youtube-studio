@@ -8,7 +8,14 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Candidate, Revision } from '../../api/types';
 import type { CaptureController, CaptureSnapshot } from '../../capture/controller';
-import { clampSheetHeight, FLICK_VELOCITY_PX_MS, PhoneSheet, resolveSheetSnap } from './PhoneSheet';
+import {
+  centeredScrollDelta,
+  clampSheetHeight,
+  FLICK_VELOCITY_PX_MS,
+  PhoneSheet,
+  resolveSheetSnap,
+  scrollPlayingThumbIntoView,
+} from './PhoneSheet';
 import type { ReviewModel } from './useReview';
 
 const SMALL = 240;
@@ -183,6 +190,50 @@ describe('resolveSheetSnap (two positions, flick vs nearest)', () => {
   });
 });
 
+describe('thumbnail row scrolling (walk-fixes2)', () => {
+  it('centeredScrollDelta centres the thumb and scrolls right for later ones', () => {
+    // A 30 px thumb in a 200 px row: centred means left = (200 - 30) / 2.
+    expect(centeredScrollDelta(0, 85, 200, 30)).toBe(0);
+    // A thumb further right needs a positive scrollLeft.
+    expect(centeredScrollDelta(0, 260, 200, 30)).toBe(175);
+    // The row's own offset cancels out: only the relative left matters.
+    expect(centeredScrollDelta(20, 280, 200, 30)).toBe(175);
+    // A thumb left of centre gives a negative delta (the browser clamps).
+    expect(centeredScrollDelta(0, 0, 200, 30)).toBe(-85);
+  });
+
+  it('scrollPlayingThumbIntoView scrolls the row so the playing thumb is centred', () => {
+    const row = document.createElement('div');
+    const first = document.createElement('button');
+    const playing = document.createElement('button');
+    first.dataset.candidateId = 'c1';
+    playing.dataset.candidateId = 'c2';
+    playing.dataset.playing = 'true';
+    row.append(first, playing);
+    let scrollLeft = 0;
+    Object.defineProperty(row, 'scrollLeft', {
+      get: () => scrollLeft,
+      set: (value: number) => {
+        scrollLeft = value;
+      },
+    });
+    Object.defineProperty(row, 'clientWidth', { value: 200 });
+    row.getBoundingClientRect = () => ({ left: 16 }) as DOMRect;
+    first.getBoundingClientRect = () => ({ left: 16, width: 30 }) as DOMRect;
+    playing.getBoundingClientRect = () => ({ left: 260, width: 30 }) as DOMRect;
+    scrollPlayingThumbIntoView(row, 'c2');
+    expect(scrollLeft).toBe(159);
+  });
+
+  it('scrollPlayingThumbIntoView does nothing without a row or a playing thumb', () => {
+    scrollPlayingThumbIntoView(null, 'c1');
+    const row = document.createElement('div');
+    row.append(document.createElement('button'));
+    scrollPlayingThumbIntoView(row, 'c1'); // no [data-playing] thumb
+    expect(row.scrollLeft).toBe(0);
+  });
+});
+
 describe('PhoneSheet behaviour', () => {
   it('a tap on the handle toggles between the two positions', () => {
     const { setSheetExpanded } = Harness({ expanded: false });
@@ -244,6 +295,26 @@ describe('PhoneSheet behaviour', () => {
     const thumbs = screen.getAllByTestId('phone-video-thumb');
     fireEvent.click(thumbs[0] as HTMLElement);
     expect(onPickVideo).toHaveBeenCalledWith('c1');
+  });
+
+  it('eight videos: the thumbs sit in one scrolling row beside the title', () => {
+    /* walk-fixes2: the row used to squeeze the title to "Key ..." with
+       the rev line wrapped. The thumbs now live in their own sideways-
+       scrolling row; the title and rev keep a minimum width. */
+    const candidates = Array.from({ length: 8 }, (_, index) =>
+      readyCandidate(`c${index + 1}`, `Video ${index + 1}`, index + 1),
+    );
+    Harness({ candidates, candidateId: 'c4' });
+    const row = screen.getByTestId('phone-thumbs-row');
+    expect(row.querySelectorAll('[data-testid="phone-video-thumb"]')).toHaveLength(8);
+    expect(row.querySelector('[data-candidate-id="c4"]')?.getAttribute('data-playing')).toBe(
+      'true',
+    );
+    // The title and the rev line stay outside the scrolling row.
+    expect(row.contains(screen.getByTestId('phone-video-title'))).toBe(false);
+    expect(row.contains(screen.getByTestId('phone-rev-line'))).toBe(false);
+    expect(screen.getByTestId('phone-video-title').textContent).toBe('Video 4');
+    expect(screen.getByTestId('phone-rev-line').textContent).toBe('rev 3 · 8 of 8 ready');
   });
 
   it('while talking: the mic becomes Stop and the pin line names the anchor', () => {

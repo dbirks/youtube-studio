@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { breadcrumbsFor, Header } from './Header';
+import { PhoneHeaderContext, type PhoneHeaderController } from './HeaderOverride';
 import type { ShellData } from './useShellData';
 
 const EMPTY: ShellData = {
@@ -29,6 +30,21 @@ function renderHeader(path: string, data: ShellData = EMPTY) {
     <MemoryRouter initialEntries={[path]}>
       <Header data={data} crumbs={breadcrumbsFor(path)} onShowShortcuts={vi.fn()} />
     </MemoryRouter>,
+  );
+}
+
+function renderHeaderWith(
+  path: string,
+  override: PhoneHeaderController['override'],
+  data: ShellData = EMPTY,
+) {
+  const controller: PhoneHeaderController = { override, setOverride: vi.fn() };
+  return render(
+    <PhoneHeaderContext.Provider value={controller}>
+      <MemoryRouter initialEntries={[path]}>
+        <Header data={data} crumbs={breadcrumbsFor(path)} onShowShortcuts={vi.fn()} />
+      </MemoryRouter>
+    </PhoneHeaderContext.Provider>,
   );
 }
 
@@ -101,5 +117,40 @@ describe('phone header', () => {
     stubPhone(true);
     renderHeader('/');
     expect(screen.getByTestId('phone-menu-button')).toBeTruthy();
+  });
+
+  it('hides the header on the full-screen phone review route', () => {
+    stubPhone(true);
+    renderHeader('/projects/p1/review');
+    expect(screen.queryByTestId('shell-header')).toBeNull();
+  });
+
+  it('raises the header for a screen that overrode the title (project not found)', () => {
+    /* Walk-fixes1: the review route's not-found state raises the normal
+     * phone header — title "Project not found", back to Home, menu. */
+    stubPhone(true);
+    renderHeaderWith('/projects/00000000-0000-0000-0000-000000000000/review', {
+      title: 'Project not found',
+      backTo: '/',
+    });
+    expect(screen.getByTestId('shell-header')).toBeTruthy();
+    expect(screen.getByText('Project not found')).toBeTruthy();
+    const back = screen.getByTestId('header-back');
+    expect(back.getAttribute('href')).toBe('/');
+    expect(screen.getByTestId('phone-menu-button')).toBeTruthy();
+    /* The menu offers no link to the project that does not exist. */
+    fireEvent.click(screen.getByTestId('phone-menu-button'));
+    const panel = screen.getByTestId('phone-menu-panel');
+    expect(panel.textContent).not.toContain('00000000');
+    expect(panel.textContent).not.toContain('Current project');
+  });
+
+  it('titles an unknown route "Not found" instead of the raw path', () => {
+    /* Walk-fixes1: the phone header used to print the raw path segment. */
+    stubPhone(true);
+    renderHeaderWith('/no-such-page', { title: 'Not found', backTo: '/' });
+    expect(screen.getByText('Not found')).toBeTruthy();
+    expect(screen.getByTestId('header-back').getAttribute('href')).toBe('/');
+    expect(screen.queryByText('no-such-page')).toBeNull();
   });
 });

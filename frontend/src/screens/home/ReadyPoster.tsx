@@ -9,11 +9,39 @@
 
 import { useState } from 'react';
 import { useRevision } from '../../api/queries';
-import type { RevisionSummary } from '../../api/types';
+import type { Candidate, RevisionSummary } from '../../api/types';
 import { Poster } from '../../ui';
 
 /** How far into the video the still is taken (a few seconds in). */
 const STILL_SECONDS = 3;
+
+/** True when the revision serves a poster (a non-empty url). */
+export function revisionHasPoster(revision: RevisionSummary | null | undefined): boolean {
+  return revision !== null && revision !== undefined && (revision.poster_url ?? '') !== '';
+}
+
+/**
+ * The revision whose poster represents the READY FOR YOU project
+ * (walk-fixes1): the card's own pick — the suggested revision on the phone
+ * hub, the latest ready one on the desktop card — when it serves a poster;
+ * otherwise the first ready revision that does. The suggested revision can
+ * be missing its poster while the project's other videos have one (seen on
+ * the real app at d8f3c93), and the thumbnail must never be an empty box.
+ * When no ready revision has a poster the pick stands and ReadyPoster falls
+ * back to a still from the video.
+ */
+export function posterRevisionFor(
+  primary: RevisionSummary | null,
+  candidates: Candidate[],
+): RevisionSummary | null {
+  if (revisionHasPoster(primary)) return primary;
+  for (const candidate of candidates) {
+    for (const revision of candidate.revisions) {
+      if (revision.state === 'ready' && revisionHasPoster(revision)) return revision;
+    }
+  }
+  return primary;
+}
 
 export interface ReadyPosterProps {
   /** The revision whose poster represents the ready project, or null. */

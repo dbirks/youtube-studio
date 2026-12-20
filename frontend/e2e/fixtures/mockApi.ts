@@ -40,6 +40,13 @@ export interface MockOptions {
   /** The project answers 404: every project route must say it does not
    * exist instead of "can't reach the server" (ui-review-fit2 item 3). */
   projectNotFound?: boolean;
+  /**
+   * The suggested revision's poster is missing while the project's older
+   * ready revisions have one (seen on the real app, walk-fixes1): the Home
+   * card must fall back to the first ready revision that serves a poster
+   * instead of showing an empty dark box.
+   */
+  homePosterGap?: boolean;
 }
 
 function json(route: Route, body: unknown, status = 200): Promise<void> {
@@ -276,7 +283,23 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<vo
       return;
     }
     if (path === '/api/home') {
-      await json(route, data.homeResponse(state));
+      const home = data.homeResponse(state);
+      const ready = home.ready;
+      if (options.homePosterGap === true && ready !== null) {
+        /* The real app's suggested revision had no poster artifact while
+           other ready revisions did (walk-fixes1). */
+        const suggestedId = ready.project.suggested_revision_id;
+        home.ready = {
+          ...ready,
+          candidates: ready.candidates.map((candidate) => ({
+            ...candidate,
+            revisions: candidate.revisions.map((revision) =>
+              revision.id === suggestedId ? { ...revision, poster_url: null } : revision,
+            ),
+          })),
+        };
+      }
+      await json(route, home);
       return;
     }
     if (path === '/api/messages') {

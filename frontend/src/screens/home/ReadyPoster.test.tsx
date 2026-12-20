@@ -9,8 +9,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { apiGet } from '../../api/client';
-import type { Revision, RevisionSummary } from '../../api/types';
-import { ReadyPoster } from './ReadyPoster';
+import type { Candidate, Revision, RevisionSummary } from '../../api/types';
+import { posterRevisionFor, ReadyPoster, revisionHasPoster } from './ReadyPoster';
 
 vi.mock('../../api/client', () => ({
   ApiError: class ApiError extends Error {},
@@ -79,5 +79,60 @@ describe('ReadyPoster', () => {
     renderPoster(null);
     expect(screen.queryByTestId('ready-poster-video')).toBeNull();
     expect(apiGet).not.toHaveBeenCalled();
+  });
+});
+
+/* Walk-fixes1: the suggested/latest ready revision can be missing its
+ * poster while the project's other videos have one; the card shows the
+ * first ready revision that serves a poster instead of an empty box. */
+describe('posterRevisionFor', () => {
+  const withPoster = summary();
+  const withoutPoster = summary({ id: 'rev-2', poster_url: null });
+  const renderingWithPoster = summary({
+    id: 'rev-3',
+    state: 'rendering',
+    poster_url: '/api/media/poster-3.png',
+    ready_at: null,
+  });
+  const candidate = (revisions: RevisionSummary[]): Candidate[] => [
+    {
+      id: 'c1',
+      project_id: 'p1',
+      title: 'One',
+      idea: '',
+      position: 1,
+      latest_ready_revision_id: null,
+      revisions,
+    },
+  ];
+
+  it('keeps the primary revision when it serves a poster', () => {
+    expect(posterRevisionFor(withPoster, candidate([withoutPoster, withPoster]))).toBe(withPoster);
+    expect(revisionHasPoster(withPoster)).toBe(true);
+    expect(revisionHasPoster(withoutPoster)).toBe(false);
+    expect(revisionHasPoster(null)).toBe(false);
+  });
+
+  it('falls back to the first ready revision that has a poster', () => {
+    const picked = posterRevisionFor(
+      withoutPoster,
+      candidate([
+        renderingWithPoster,
+        withoutPoster,
+        summary({ id: 'rev-4', poster_url: '/api/media/poster-4.png' }),
+      ]),
+    );
+    expect(picked?.id).toBe('rev-4');
+  });
+
+  it('never picks a revision that is not ready, even with a poster', () => {
+    expect(posterRevisionFor(withoutPoster, candidate([renderingWithPoster]))).toBe(withoutPoster);
+  });
+
+  it('keeps the primary when no ready revision has a poster (the video still takes over)', () => {
+    expect(posterRevisionFor(withoutPoster, candidate([withoutPoster, renderingWithPoster]))).toBe(
+      withoutPoster,
+    );
+    expect(posterRevisionFor(null, candidate([withoutPoster]))).toBeNull();
   });
 });

@@ -168,6 +168,40 @@ function thumbInfos(model: ReviewModel): ThumbInfo[] {
   });
 }
 
+/**
+ * How far the thumbnail row must scroll to centre the playing thumb:
+ * positive scrolls right (walk-fixes2). The browser clamps the result to
+ * the scrollable range when it is applied.
+ */
+export function centeredScrollDelta(
+  rowLeftPx: number,
+  thumbLeftPx: number,
+  rowClientWidthPx: number,
+  thumbWidthPx: number,
+): number {
+  return thumbLeftPx - rowLeftPx - (rowClientWidthPx - thumbWidthPx) / 2;
+}
+
+/**
+ * With more videos than fit beside the title the thumb row scrolls
+ * sideways; the playing one is always scrolled into view (walk-fixes2).
+ */
+export function scrollPlayingThumbIntoView(row: HTMLDivElement | null, candidateId: string): void {
+  if (row === null) return;
+  const playing = [...row.querySelectorAll<HTMLElement>('[data-playing="true"]')].find(
+    (thumb) => thumb.dataset.candidateId === candidateId,
+  );
+  if (playing === undefined) return;
+  const thumbBox = playing.getBoundingClientRect();
+  const delta = centeredScrollDelta(
+    row.getBoundingClientRect().left,
+    thumbBox.left,
+    row.clientWidth,
+    thumbBox.width,
+  );
+  if (Math.abs(delta) > 1) row.scrollLeft += delta;
+}
+
 function VideoThumbs({
   model,
   onPickVideo,
@@ -175,35 +209,46 @@ function VideoThumbs({
   model: ReviewModel;
   onPickVideo: (candidateId: string) => void;
 }) {
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const candidateId = model.candidateId ?? '';
+  /* The playing thumb follows the scroll position, whenever the picked
+     video changes (a tap on a thumb further along the row). */
+  useEffect(() => {
+    scrollPlayingThumbIntoView(rowRef.current, candidateId);
+  }, [candidateId]);
   const infos = thumbInfos(model);
   const readyCount = model.candidates.filter(
     (candidate) => candidate.latest_ready_revision_id !== null,
   ).length;
   return (
     <div className="phone-thumbs" data-testid="phone-thumbs">
-      {infos.map(({ candidate, playing, posterUrl, pending }) => (
-        <button
-          key={candidate.id}
-          type="button"
-          className={`phone-thumb${playing ? ' phone-thumb--playing' : ''}${
-            pending !== null ? ' phone-thumb--pending' : ''
-          }`}
-          data-testid="phone-video-thumb"
-          data-candidate-id={candidate.id}
-          data-playing={playing ? 'true' : 'false'}
-          aria-label={playing ? `${candidate.title}, playing` : candidate.title}
-          aria-current={playing ? 'true' : undefined}
-          onClick={() => onPickVideo(candidate.id)}
-        >
-          {pending !== null ? (
-            <span className="phone-thumb__pending mono">{pending}</span>
-          ) : posterUrl !== null ? (
-            <img src={posterUrl} alt="" width={30} height={53} />
-          ) : (
-            <span className="phone-thumb__blank" aria-hidden="true" />
-          )}
-        </button>
-      ))}
+      {/* The row scrolls sideways when the videos do not fit next to the
+          title; the title and rev line keep their own minimum width. */}
+      <div className="phone-thumbs__row" data-testid="phone-thumbs-row" ref={rowRef}>
+        {infos.map(({ candidate, playing, posterUrl, pending }) => (
+          <button
+            key={candidate.id}
+            type="button"
+            className={`phone-thumb${playing ? ' phone-thumb--playing' : ''}${
+              pending !== null ? ' phone-thumb--pending' : ''
+            }`}
+            data-testid="phone-video-thumb"
+            data-candidate-id={candidate.id}
+            data-playing={playing ? 'true' : 'false'}
+            aria-label={playing ? `${candidate.title}, playing` : candidate.title}
+            aria-current={playing ? 'true' : undefined}
+            onClick={() => onPickVideo(candidate.id)}
+          >
+            {pending !== null ? (
+              <span className="phone-thumb__pending mono">{pending}</span>
+            ) : posterUrl !== null ? (
+              <img src={posterUrl} alt="" width={30} height={53} />
+            ) : (
+              <span className="phone-thumb__blank" aria-hidden="true" />
+            )}
+          </button>
+        ))}
+      </div>
       <div className="phone-thumbs__meta">
         <span className="phone-thumbs__title" data-testid="phone-video-title">
           {model.candidate?.title ?? ''}

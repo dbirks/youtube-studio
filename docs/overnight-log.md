@@ -382,3 +382,9 @@ Decisions made while building without David present, and what was observed. Newe
   apart from n-gram (DeepSeek Engram vs Qwen's n-gram embedding tables). Open, all minor: the recogniser hears "EN gram"
   as n-gram at times and "off-chip" as "off-ship"; a 0.32 s caption cue in Table Lives; an invented example row index in
   Lookup. None approved or published: that is David's.
+- 2026-12-20 10:30: final click-through of the real app at d8f3c93 (desktop 1440x900 and phone 390x844, every route,
+  the six Settings sections, an unknown page and an unknown project): no horizontal scroll, no raw error text. Fixed
+  from it: Home's ready card had an empty thumbnail; phone Home said "8 candidates"; the unknown page's phone header
+  showed the raw path and the body said both "Not built yet." and "That page does not exist."; "Project not found" had
+  no header on the phone; with 8 videos the phone Review sheet squeezed the title to "Key ...". Left: the desktop
+  breadcrumb of an unknown route still shows the raw path segment (harmless).

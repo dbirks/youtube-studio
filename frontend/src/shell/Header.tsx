@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { SETTINGS_MENU } from '../screens/settings/types';
 import { Icon } from '../ui';
+import { PhoneHeaderContext } from './HeaderOverride';
 import type { ShellData } from './useShellData';
 
 interface Crumb {
@@ -112,7 +113,6 @@ function PhoneMenu({ data, pathname }: { data: ShellData; pathname: string }) {
   const currentProject = projectId
     ? data.activeProjects.find((item) => item.id === projectId)
     : data.activeProjects[0];
-  const currentProjectId = projectId ?? currentProject?.id;
   const items: { to: string; label: string }[] = [
     { to: '/', label: 'Home' },
     { to: '/library', label: 'Library' },
@@ -120,10 +120,13 @@ function PhoneMenu({ data, pathname }: { data: ShellData; pathname: string }) {
     { to: '/conversation', label: 'Conversation' },
     { to: '/settings', label: 'Settings' },
   ];
-  if (currentProjectId !== undefined) {
+  /* The current-project row only for a project the shell actually knows:
+     an unknown id (the review route's "Project not found", walk-fixes1)
+     must not offer a link to a project that does not exist. */
+  if (currentProject !== undefined) {
     items.push({
-      to: `/projects/${currentProjectId}/${currentProject?.hasVideo ? 'review' : 'research'}`,
-      label: currentProject?.name ?? 'Current project',
+      to: `/projects/${currentProject.id}/${currentProject.hasVideo ? 'review' : 'research'}`,
+      label: currentProject.name,
     });
   }
   return (
@@ -186,8 +189,12 @@ export function Header({ data, crumbs, onShowShortcuts }: HeaderProps) {
   const isPhone = useIsPhone();
   const { pathname } = useLocation();
   const running = data.runningTasks.length;
+  /* A screen can raise a fixed phone header title (walk-fixes1): an unknown
+     route ("Not found") or a project the server does not know ("Project not
+     found" on the full-screen review route). The desktop header ignores it. */
+  const override = useContext(PhoneHeaderContext)?.override ?? null;
 
-  if (isPhone && /^\/projects\/[^/]+\/review$/.test(pathname)) {
+  if (isPhone && /^\/projects\/[^/]+\/review$/.test(pathname) && override === null) {
     return null; // Phone review is full screen; the back button lives on the stage.
   }
 
@@ -215,13 +222,21 @@ export function Header({ data, crumbs, onShowShortcuts }: HeaderProps) {
     const current = crumbs[crumbs.length - 1];
     const previous = crumbs.length > 1 ? crumbs[crumbs.length - 2] : undefined;
     // Top-level pages (Library, Settings, …) have no parent crumb: back
-    // goes Home, so the phone never dead-ends.
+    // goes Home, so the phone never dead-ends. A raised override brings
+    // its own back target (Home for both not-found states).
     const parentTo =
-      previous === undefined
+      override?.backTo ??
+      (previous === undefined
         ? '/'
         : previous.projectId !== undefined
           ? `/projects/${previous.projectId}/review`
-          : (previous.to ?? '/');
+          : (previous.to ?? '/'));
+    const crumbTitle =
+      current === undefined
+        ? null
+        : /^\/projects\/[^/]+\/narrate$/.test(pathname)
+          ? 'Record narration'
+          : crumbLabel(current, data);
     return (
       <header className="shell-header shell-header--phone" data-testid="shell-header">
         {parentTo !== null ? (
@@ -235,11 +250,7 @@ export function Header({ data, crumbs, onShowShortcuts }: HeaderProps) {
           </Link>
         ) : null}
         <span className="shell-header__phone-current" aria-current="page">
-          {current === undefined
-            ? null
-            : /^\/projects\/[^/]+\/narrate$/.test(pathname)
-              ? 'Record narration'
-              : crumbLabel(current, data)}
+          {override?.title ?? crumbTitle}
         </span>
         {running > 0 ? (
           <Link

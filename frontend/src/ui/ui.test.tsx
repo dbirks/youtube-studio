@@ -6,6 +6,7 @@ import { Card } from './Card';
 import { Chip } from './Chip';
 import { MicButton } from './MicButton';
 import { ProgressBar } from './ProgressBar';
+import { ProjectNotFound } from './ProjectNotFound';
 import { Sheet } from './Sheet';
 import { Tag } from './Tag';
 
@@ -109,5 +110,25 @@ describe('Sheet', () => {
       </Sheet>,
     );
     expect(screen.getByRole('dialog', { name: 'Context' })).toBeTruthy();
+  });
+});
+
+/* Walk-fixes1: the phone review route's not-found state raises the phone
+ * header itself, so the body skips its heading there (phone rule 1). */
+describe('ProjectNotFound', () => {
+  it('shows the heading and the library link by default', () => {
+    render(<ProjectNotFound />);
+    expect(screen.getByRole('heading', { name: 'Project not found' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Go to Library' }).getAttribute('href')).toBe(
+      '/library',
+    );
+  });
+
+  it('skips the heading when the header already carries the title', () => {
+    render(<ProjectNotFound hideHeading />);
+    expect(screen.queryByRole('heading')).toBeNull();
+    expect(screen.getByTestId('project-not-found').textContent).toContain(
+      'The link may be old, or the project was removed.',
+    );
   });
 });
