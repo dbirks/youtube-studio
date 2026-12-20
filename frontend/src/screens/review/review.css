@@ -1235,3 +1235,17 @@ body[data-screen="review"] .shell-panel {
     min-height: 44px;
   }
 }
+
+/* A newer revision being made, or one that failed (NewerRevision.tsx). */
+.review__newer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.review__newer--failed {
+  color: var(--needs-you);
+}

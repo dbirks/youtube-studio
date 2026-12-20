@@ -27,6 +27,7 @@ import { CaptureStateBanners } from '../../capture/states';
 import { formatClock } from '../capture/useCaptureController';
 import { formatTimecode, formatTimecodeRange } from '../home/format';
 import { serverLine } from './FeedbackDock';
+import { NewerRevision } from './NewerRevision';
 import { Scrubber } from './Scrubber';
 import {
   PanelClaimsBody,
@@ -613,6 +614,7 @@ export function PhoneSheet({
               </span>
             </div>
           ) : null}
+          <NewerRevision candidate={model.candidate} watchingNumber={revision?.number ?? null} />
           {recording ? (
             <div className="phone-talking" data-testid="phone-talking">
               <span className="phone-talking__dot" aria-hidden="true" />

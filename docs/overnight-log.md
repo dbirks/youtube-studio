@@ -421,3 +421,14 @@ that a short pass hears; the e2e teardown "database in use" was seen once by a w
   said "Research usually takes about 20 minutes." while the director read it: now "If this starts research, it usually
   takes about 20 minutes." With this the owner pass is complete: voice note, finished video, spoken review, revision,
   export.
+- 2026-12-20 12:40: Engram vs n-gram, final check of the four round-2 videos. The two words are pronounced alike
+  (Engram, n-gram), so wording keeps them apart. Spoken forms in the final scripts: Table Lives and One Citation always
+  say "DeepSeek's Engram paper" / "the Engram module from DeepSeek" (word check clean); Key says "while Engram uses"
+  bare (word check clean); Lookup l10 starts "Engram reads through ..." bare, and the word check heard n-gram there and
+  in l9. Measured (Kokoro af_heart, qwen3-asr, 2 runs each): "DeepSeek's Engram module ..." and "The Engram module
+  from DeepSeek ..." heard right 4/4. Spoken reviews on Lookup and Key asked for "DeepSeek's Engram module" at every
+  mention; both revisions failed with "the revision scene writer did not return valid code", and Review showed
+  nothing: the director had said "I will change ...", and the screen still said "rev 3 · latest". Fixed: Review (desktop
+  and phone sheet) says when a newer revision is being made or failed, in plain words, with Try again; the scene
+  writer's failure reads "The picture for this change could not be drawn this time; try again."; the scene model's
+  own reason is now logged (it was dropped).

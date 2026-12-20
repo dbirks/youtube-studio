@@ -186,7 +186,10 @@ interface WalkState {
 
 function watchPage(page: Page, state: WalkState): void {
   page.on('console', (message) => {
-    if (message.type() === 'error') state.consoleErrors.push(message.text());
+    // The location names the resource: a bare "Failed to load resource: 404" says nothing (seen once in a gate).
+    if (message.type() === 'error') {
+      state.consoleErrors.push(`${message.text()} (${message.location().url})`);
+    }
   });
   page.on('pageerror', (error) => state.consoleErrors.push(String(error)));
   page.on('response', (response) => {
@@ -209,8 +212,14 @@ function watchPage(page: Page, state: WalkState): void {
 }
 
 async function expectClean(state: WalkState, where: string): Promise<void> {
-  expect(state.consoleErrors, `console errors ${where}`).toEqual([]);
-  expect(state.failedRequests, `failed requests ${where}`).toEqual([]);
+  // One assertion, so a console 404 is reported with the failed request that caused it.
+  expect(
+    { console: state.consoleErrors, requests: state.failedRequests },
+    `errors ${where}`,
+  ).toEqual({
+    console: [],
+    requests: [],
+  });
 }
 
 /** Navigate, wait for the screen, check no horizontal scroll, screenshot. */

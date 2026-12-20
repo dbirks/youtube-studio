@@ -10,6 +10,7 @@ Every call uses the scripting retry ladder for 429 / temporary errors.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -43,6 +44,15 @@ from studio.production.creative.schemas import SceneCodeOut, Usage
 from studio.production.creative.scripting.retry import retry_call
 
 PLAN_MAX_TOKENS = 8000
+
+
+logger = logging.getLogger(__name__)
+
+
+def _log_model_failure(label: str, exc: UnexpectedModelBehavior) -> None:
+    """The scene model's own reason (it is otherwise lost behind a plain RuntimeError)."""
+    body = (exc.body or "")[:1500]
+    logger.warning("%s: the model output was unusable: %s; body: %s", label, exc.message, body)
 
 
 class SceneRevisionOut(BaseModel):
@@ -126,6 +136,7 @@ def _plan_text_call(
         try:
             result = await agent.run(prompt)
         except UnexpectedModelBehavior as exc:
+            _log_model_failure(f"the {role_hint} did not return text", exc)
             raise RuntimeError(f"the {role_hint} did not return text") from exc
         text = str(result.output).strip()
         if not text:
@@ -261,6 +272,7 @@ async def run_scene_code_from_plan(
         try:
             result = await agent.run(prompt)
         except UnexpectedModelBehavior as exc:
+            _log_model_failure("the scene writer did not return valid scene code", exc)
             raise RuntimeError("the scene writer did not return valid scene code") from exc
         return _clean_code(result.output.scene_ts), _usage(result, "scene_candidate", model_name)
 
@@ -299,6 +311,7 @@ async def run_scene_compile_fix(
         try:
             result = await agent.run(prompt)
         except UnexpectedModelBehavior as exc:
+            _log_model_failure("the scene writer did not return a valid compile fix", exc)
             raise RuntimeError("the scene writer did not return a valid compile fix") from exc
         return _clean_code(result.output.scene_ts), _usage(result, "scene_fix", model_name)
 
@@ -340,6 +353,7 @@ async def run_scene_during_fix(
         try:
             result = await agent.run(prompt)
         except UnexpectedModelBehavior as exc:
+            _log_model_failure("the scene writer did not return a during fix", exc)
             raise RuntimeError("the scene writer did not return a during fix") from exc
         return _clean_code(result.output.scene_ts), _usage(result, "scene_during_fix", model_name)
 
@@ -408,6 +422,7 @@ async def run_scene_edit(
         try:
             result = await agent.run(prompt)
         except UnexpectedModelBehavior as exc:
+            _log_model_failure("the scene writer did not return a valid edit", exc)
             raise RuntimeError("the scene writer did not return a valid edit") from exc
         return _clean_code(result.output.scene_ts), _usage(result, "scene_edit", model_name)
 
@@ -466,6 +481,7 @@ async def run_revision_scene(
         try:
             result = await agent.run(parts)
         except UnexpectedModelBehavior as exc:
+            _log_model_failure("the revision scene writer did not return valid code", exc)
             raise RuntimeError("the revision scene writer did not return valid code") from exc
         return (
             _clean_code(result.output.scene_ts),

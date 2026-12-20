@@ -13,6 +13,8 @@ const RENDERER_UNREACHABLE =
  * missing from the alignment (span 'up?' -> 225:226)"): internal jargon,
  * never the owner's first line (ui-review-fit2 item 4). */
 const ALIGNMENT_MISMATCH = /written span references spoken tokens|missing from the alignment/i;
+/** The scene model returned output that did not parse (seen live on a spoken revision). */
+const SCENE_WRITER_INVALID = /scene writer did not return valid code/i;
 
 /** "<label> failed: <detail>" is the check ring's own wording; the detail
  * after it is the plainer sentence ("the voice was unclear in 2 sentences"). */
@@ -79,6 +81,9 @@ export function plainFailureSummary(
   const text = (error ?? '').trim();
   if (text === '') return 'The render failed. Partial results are kept.';
   if (RENDERER_UNREACHABLE.test(text)) return 'The renderer could not be reached.';
+  if (SCENE_WRITER_INVALID.test(text)) {
+    return 'The picture for this change could not be drawn this time; try again.';
+  }
   if (ALIGNMENT_MISMATCH.test(text)) {
     return "The words didn't line up with the audio; try again.";
   }

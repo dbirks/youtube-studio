@@ -24,6 +24,7 @@ import { useBodyScreen, useIsPhone, useShellPanelSlot } from '../home/screenHook
 import { CandidateList } from './CandidateList';
 import { recordContext, setCaptureContextApi } from './captureBridge';
 import { FeedbackDock } from './FeedbackDock';
+import { NewerRevision } from './NewerRevision';
 import { PhoneReview } from './PhoneReview';
 import { SidePanel } from './SidePanel';
 import { useSessionAnchor } from './sessionAnchor';
@@ -374,6 +375,7 @@ export default function ReviewScreen() {
     <>
       <div className="review__main">
         {titleRow}
+        <NewerRevision candidate={candidate} watchingNumber={revision?.number ?? null} />
         {revision.state === 'failed' ? (
           /* One plain sentence first; the raw server text stays behind
              "Show details" (the candidate row is a button: it shows the

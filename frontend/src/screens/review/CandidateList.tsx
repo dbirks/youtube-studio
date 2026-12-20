@@ -22,7 +22,7 @@ function latestReady(candidate: Candidate): RevisionSummary | null {
   return candidate.revisions.find((r) => r.id === candidate.latest_ready_revision_id) ?? null;
 }
 
-function newestRevision(candidate: Candidate): RevisionSummary | null {
+export function newestRevision(candidate: Candidate): RevisionSummary | null {
   return [...candidate.revisions].sort((a, b) => b.number - a.number)[0] ?? null;
 }
 
