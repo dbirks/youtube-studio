@@ -56,12 +56,12 @@ def _parse_uuid(value: str, field: str) -> uuid.UUID:
 
 
 @router.get("/shell", response_model=ShellResponse)
-async def get_shell(session: AsyncSession = Depends(get_session)):
+async def get_shell(session: AsyncSession = Depends(get_session, scope="function")):
     return await projects.get_shell(session)
 
 
 @router.get("/home", response_model=HomeResponse)
-async def get_home(session: AsyncSession = Depends(get_session)):
+async def get_home(session: AsyncSession = Depends(get_session, scope="function")):
     return await projects.get_home(session)
 
 
@@ -70,7 +70,7 @@ async def list_messages(
     project_id: str | None = Query(default=None),
     before: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
 ):
     pid = _parse_uuid(project_id, "project_id") if project_id else None
     return await messages.list_messages(session, project_id=pid, before=before, limit=limit)
@@ -79,7 +79,7 @@ async def list_messages(
 @router.post("/messages", status_code=201, response_model=MessageOut)
 async def create_message(
     body: CreateMessageRequest,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     launcher: JobLauncher = Depends(get_launcher),
 ):
     pid = _parse_uuid(body.project_id, "project_id") if body.project_id else None
@@ -87,14 +87,14 @@ async def create_message(
 
 
 @router.get("/projects", response_model=list[ProjectOut])
-async def list_projects(session: AsyncSession = Depends(get_session)):
+async def list_projects(session: AsyncSession = Depends(get_session, scope="function")):
     return await projects.list_projects(session)
 
 
 @router.get("/projects/{project_id}", response_model=ProjectDetailResponse)
 async def get_project(
     project_id: uuid.UUID,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
 ):
     return await projects.get_project(session, project_id)
 
@@ -102,7 +102,7 @@ async def get_project(
 @router.get("/revisions/{revision_id}", response_model=RevisionOut)
 async def get_revision(
     revision_id: uuid.UUID,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
 ):
     return await revisions.get_revision(session, revision_id)
 
@@ -111,7 +111,7 @@ async def get_revision(
 async def restore_revision(
     revision_id: uuid.UUID,
     body: RestoreRevisionRequest,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
 ):
     return await revisions.restore_revision(session, revision_id, body.as_)
 
@@ -119,7 +119,7 @@ async def restore_revision(
 @router.post("/revisions/{revision_id}/retry", status_code=202, response_model=RevisionSummaryOut)
 async def retry_revision(
     revision_id: uuid.UUID,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     launcher: JobLauncher = Depends(get_launcher),
 ):
     return await revisions.retry_revision(session, launcher, revision_id)
@@ -129,7 +129,7 @@ async def retry_revision(
 async def retry_capture_transcription(
     capture_id: uuid.UUID,
     request: Request,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     launcher: JobLauncher = Depends(get_launcher),
 ):
     """Queue a failed voice-note transcription again; 202 with the capture.
@@ -147,7 +147,7 @@ async def retry_capture_transcription(
 @router.post("/revisions/{revision_id}/stop", status_code=202, response_model=RevisionOut)
 async def stop_revision(
     revision_id: uuid.UUID,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     launcher: JobLauncher = Depends(get_launcher),
 ):
     """Stop a video being made; the worker cancels it and keeps the work."""
@@ -159,7 +159,7 @@ async def stop_revision(
 async def combine_revisions(
     project_id: uuid.UUID,
     body: CombineRevisionsRequest,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     launcher: JobLauncher = Depends(get_launcher),
 ):
     vis_id = _parse_uuid(body.visuals_revision_id, "visuals_revision_id")
@@ -173,7 +173,7 @@ async def combine_revisions(
 async def request_more(
     project_id: uuid.UUID,
     body: MoreRequest,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     launcher: JobLauncher = Depends(get_launcher),
 ):
     return await projects.request_more(session, launcher, project_id, body.note)
@@ -183,7 +183,7 @@ async def request_more(
 async def act_on_card(
     card_id: uuid.UUID,
     body: CardActionRequest,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     launcher: JobLauncher = Depends(get_launcher),
 ):
     return await cards.act_on_card(session, launcher, card_id, body.intent, body.args)
@@ -192,7 +192,7 @@ async def act_on_card(
 @router.post("/tasks/{task_id}/stop", response_model=TaskOut)
 async def stop_task(
     task_id: uuid.UUID,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     launcher: JobLauncher = Depends(get_launcher),
 ):
     return await tasks.stop_task(session, launcher, task_id)
@@ -201,7 +201,7 @@ async def stop_task(
 @router.post("/tasks/{task_id}/retry", response_model=TaskOut)
 async def retry_task(
     task_id: uuid.UUID,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     launcher: JobLauncher = Depends(get_launcher),
 ):
     return await tasks.retry_task(session, launcher, task_id)

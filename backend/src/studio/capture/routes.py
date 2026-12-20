@@ -65,7 +65,7 @@ def _parse_datetime(value: str, field: str) -> datetime:
 async def create_capture(
     request: Request,
     body: dict[str, Any],
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     settings: Settings = Depends(get_settings),
 ):
     try:
@@ -95,7 +95,7 @@ async def create_capture(
 
 @router.get("")
 async def list_captures(
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     settings: Settings = Depends(get_settings),
     state: str | None = Query(default=None),
     interrupted: bool | None = Query(default=None),
@@ -107,7 +107,7 @@ async def list_captures(
 @router.get("/{capture_id}")
 async def get_capture(
     capture_id: uuid.UUID,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     settings: Settings = Depends(get_settings),
 ):
     return await service.get_capture(session, settings, capture_id)
@@ -183,7 +183,7 @@ async def put_chunk(
     request: Request,
     capture_id: uuid.UUID,
     seq: int = Path(ge=0),
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     settings: Settings = Depends(get_settings),
     storage: ChunkStorage = Depends(get_storage),
 ):
@@ -219,7 +219,7 @@ async def put_chunk(
 async def add_events(
     capture_id: uuid.UUID,
     body: EventsRequest,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
 ):
     events = [
         {
@@ -242,7 +242,7 @@ async def add_events(
 async def finalize(
     capture_id: uuid.UUID,
     body: FinalizeRequest,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     settings: Settings = Depends(get_settings),
     runner: FinalizeRunner = Depends(get_runner),
 ):
@@ -254,7 +254,7 @@ async def finalize(
 @router.post("/{capture_id}/discard")
 async def discard(
     capture_id: uuid.UUID,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     settings: Settings = Depends(get_settings),
 ):
     return await service.discard_capture(session, settings, capture_id)
@@ -263,7 +263,7 @@ async def discard(
 @router.delete("/{capture_id}/audio", status_code=204)
 async def purge_audio(
     capture_id: uuid.UUID,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     storage: ChunkStorage = Depends(get_storage),
 ):
     await service.purge_audio(session, storage, capture_id)
@@ -273,7 +273,7 @@ async def purge_audio(
 @router.get("/{capture_id}/audio")
 async def get_audio(
     capture_id: uuid.UUID,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     storage: ChunkStorage = Depends(get_storage),
 ):
     path = await service.resolve_audio_path(session, storage, capture_id)

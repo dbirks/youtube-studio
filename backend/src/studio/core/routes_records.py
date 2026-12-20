@@ -23,7 +23,7 @@ async def get_session(request: Request):
 
 # Module-level Depends singleton (the repo lints B008; this file avoids the
 # per-file-ignore like routes_narration does).
-SessionDep = Depends(get_session)
+SessionDep = Depends(get_session, scope="function")
 
 
 @router.get("/messages/{message_id}/transcripts")

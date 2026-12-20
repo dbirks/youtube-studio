@@ -432,3 +432,17 @@ that a short pass hears; the e2e teardown "database in use" was seen once by a w
   and phone sheet) says when a newer revision is being made or failed, in plain words, with Try again; the scene
   writer's failure reads "The picture for this change could not be drawn this time; try again."; the scene model's
   own reason is now logged (it was dropped).
+- 2026-12-20 15:10: why the two Engram revisions failed, now that the model's reason is logged: "Model token limit
+  (12000) exceeded while generating structured output, resulting in incomplete JSON". Every scene call returns the
+  whole scene.ts inside JSON and scenes reach about 27 KB; Key's revision hit the limit twice in a row. Scene calls
+  now get 20000 tokens (request timeout cap 240 s -> 420 s to cover it). Live on the local stack: Key's revision passed
+  the scene step on the first try; Lookup rev 4 is ready (its scene fit, the first failure was the same cut-off):
+  both Engram mentions now say "DeepSeek's Engram module" in speech, caption and label, and the word check no longer
+  hears n-gram (only "token's"/"tokens" and "a hundred billion"/"100 billion" remain). Frames at 0:20, 0:45, 0:51,
+  1:02 opened: labels apart, nothing cut off.
+- 2026-12-20 15:20: after Try again the open Review page kept saying the revision could not be finished, although
+  it was running. Cause, read in FastAPI 0.168's routing: request-scoped dependency exit code, where our session
+  commits, runs after the response is sent, so the page's immediate refetch read the old row. All route session
+  dependencies are function-scoped now (the commit happens before the response); a test sends the retry as raw ASGI
+  and reads the row in another connection when the response starts ("failed" before, "queued" now). The SSE stream
+  keeps its own sessions. The retry button no longer stays "Retrying…" after a retry that failed again.

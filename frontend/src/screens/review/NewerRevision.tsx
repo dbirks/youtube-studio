@@ -22,7 +22,8 @@ export function newerRevisionOf(candidate: Candidate | null, watchingNumber: num
 /** Its own component so the notice needs a query client only when it offers Retry. */
 function RetryNewer({ revisionId, stopped }: { revisionId: string; stopped: boolean }) {
   const retry = useRevisionRetry();
-  const busy = retry.isPending || retry.isSuccess;
+  // Only while the request is in flight: a retry that fails again must offer Try again again (seen live).
+  const busy = retry.isPending;
   return (
     <button
       type="button"

@@ -24,7 +24,10 @@ MIN_DURATION_S = 45.0
 MAX_DURATION_S = 90.0
 #: Max output budget for script / rewrite / critique calls.
 SCRIPT_MAX_TOKENS = 12288
-SCENE_MAX_TOKENS = 12000
+#: Every scene call returns the whole scene.ts inside JSON. Scenes reach about 27 KB
+#: (measured 2026-12-20), and a revision of one ran out of 12000 tokens mid-JSON
+#: ("token limit exceeded ... incomplete JSON"), twice in a row.
+SCENE_MAX_TOKENS = 20000
 REVIEW_MAX_TOKENS = 8192
 
 #: Render review budgets from the task.

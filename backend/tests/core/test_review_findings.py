@@ -103,3 +103,48 @@ async def test_an_older_revision_finishing_late_is_not_the_latest(db_session, co
         await db_session.commit()
     cand = await db_session.get(Candidate, cand_id, populate_existing=True)
     assert cand.latest_ready_revision_id == new
+
+
+async def test_a_retry_is_committed_before_the_response_starts(core_app, db_session, database_url):
+    """Seen live: after Try again the page refetched at once and still read "failed".
+
+    FastAPI runs request-scoped dependency exit code (the session commit) after the response
+    is sent, so a client acting on the response could read the old row. The session
+    dependencies are function-scoped now: the change is committed when the response starts.
+    """
+    from studio.db import make_engine, make_session_factory
+
+    _, (failed,) = await _candidate(db_session, ["failed"])
+    engine = make_engine(database_url)
+    factory = make_session_factory(engine)
+    seen: dict[str, str | None] = {}
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            seen["status"] = str(message["status"])
+            async with factory() as other:
+                row = await other.get(Revision, failed)
+                seen["state"] = row.state if row is not None else None
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": f"/api/revisions/{failed}/retry",
+        "raw_path": f"/api/revisions/{failed}/retry".encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"testserver")],
+        "client": ("127.0.0.1", 1),
+        "server": ("testserver", 80),
+    }
+    try:
+        await core_app(scope, receive, send)
+    finally:
+        await engine.dispose()
+    assert seen == {"status": "202", "state": "queued"}

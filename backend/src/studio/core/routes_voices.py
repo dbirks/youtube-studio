@@ -48,7 +48,7 @@ def get_settings_dep(request: Request) -> Settings:
 
 # Module-level Depends singletons (the repo lints B008; pyproject is owned by
 # another slice, so this file avoids the per-file-ignore route).
-SessionDep = Depends(get_session_dep)
+SessionDep = Depends(get_session_dep, scope="function")
 SettingsDep = Depends(get_settings_dep)
 
 

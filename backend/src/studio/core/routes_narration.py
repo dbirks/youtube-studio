@@ -36,7 +36,7 @@ def get_launcher(request: Request) -> JobLauncher:
 
 # Module-level Depends singletons (the repo lints B008; only older route files
 # carry the per-file-ignore, so this file avoids it like routes_voices does).
-SessionDep = Depends(get_session)
+SessionDep = Depends(get_session, scope="function")
 LauncherDep = Depends(get_launcher)
 
 

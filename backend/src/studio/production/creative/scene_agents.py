@@ -101,7 +101,8 @@ def _usage(result: object, step: str, model: str) -> Usage:
 
 
 def _settings(*, effort: str, temperature: float, max_tokens: int) -> Any:
-    timeout = min(240.0, max(90.0, 60.0 + max_tokens / 60.0))
+    # The whole budget must fit in the timeout: 20000 tokens at the measured ~60 tokens/s.
+    timeout = min(420.0, max(90.0, 60.0 + max_tokens / 60.0))
     return OpenAIChatModelSettings(
         temperature=temperature,
         max_tokens=max_tokens,

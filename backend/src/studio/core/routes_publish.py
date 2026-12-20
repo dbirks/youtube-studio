@@ -33,7 +33,7 @@ def get_settings(request: Request) -> Settings:
 
 
 # Module-level Depends singletons (the repo lints B008 on default-Depends).
-SessionDep = Depends(get_session)
+SessionDep = Depends(get_session, scope="function")
 SettingsDep = Depends(get_settings)
 
 

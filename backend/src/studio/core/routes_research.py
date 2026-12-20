@@ -24,7 +24,7 @@ async def get_session(request: Request):
 
 # Module-level Depends singleton (the repo lints B008; this file avoids the
 # per-file-ignore the way routes_records does).
-SessionDep = Depends(get_session)
+SessionDep = Depends(get_session, scope="function")
 
 
 @router.get("/projects/{project_id}/research")

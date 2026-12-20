@@ -43,7 +43,7 @@ async def get_session(request: Request):
 async def get_library(
     q: str = Query(default=""),
     filter: str = Query(default=""),
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
 ):
     return await library.search_library(session, q=q, filter_value=filter)
 
@@ -52,7 +52,7 @@ async def get_library(
 async def get_media(
     artifact_id: uuid.UUID,
     request: Request,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     app_settings: Settings = Depends(get_settings),
 ):
     art = (
@@ -71,7 +71,7 @@ async def get_media(
 @router.get("/settings/{section}", response_model=SettingResponse)
 async def get_setting(
     section: str,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     app_settings: Settings = Depends(get_settings),
 ):
     return await settings_service.get_setting(session, app_settings, section)
@@ -81,21 +81,21 @@ async def get_setting(
 async def put_setting(
     section: str,
     body: dict[str, Any],
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
     app_settings: Settings = Depends(get_settings),
 ):
     return await settings_service.put_setting(session, app_settings, section, body)
 
 
 @router.get("/guidance", response_model=GuidanceResponse)
-async def get_guidance(session: AsyncSession = Depends(get_session)):
+async def get_guidance(session: AsyncSession = Depends(get_session, scope="function")):
     return await guidance.get_guidance(session)
 
 
 @router.post("/guidance/proposals/{proposal_id}/accept", response_model=GuidanceActionResponse)
 async def accept_guidance_proposal(
     proposal_id: uuid.UUID,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
 ):
     return await guidance.accept_proposal(session, proposal_id)
 
@@ -103,7 +103,7 @@ async def accept_guidance_proposal(
 @router.post("/guidance/proposals/{proposal_id}/reject", response_model=GuidanceActionResponse)
 async def reject_guidance_proposal(
     proposal_id: uuid.UUID,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
 ):
     return await guidance.reject_proposal(session, proposal_id)
 
@@ -112,7 +112,7 @@ async def reject_guidance_proposal(
 async def edit_guidance_proposal(
     proposal_id: uuid.UUID,
     body: GuidanceEditRequest,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
 ):
     return await guidance.edit_proposal(
         session,
@@ -131,7 +131,7 @@ async def edit_guidance_proposal(
 async def project_only_guidance_proposal(
     proposal_id: uuid.UUID,
     body: GuidanceProjectOnlyRequest | None = None,
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_session, scope="function"),
 ):
     pid: uuid.UUID | None = None
     if body and body.project_id:
