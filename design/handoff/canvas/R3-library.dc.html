@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Phone library</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F12}
+a{color:#ECEDEF;text-decoration:none}a:hover{color:#FFFFFF}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #0E0F12; color: #ECEDEF; font-family: 'IBM Plex Sans', system-ui, sans-serif; overflow: hidden; position: relative"><header style="height: 56px; display: flex; align-items: center; gap: 4px; padding: 44px 8px 0; box-sizing: content-box; border-bottom: 1px solid #23262E">
+      <a href="#" aria-label="Back to Home" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ECEDEF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></a>
+      <span style="flex: 1; font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Library</span><a href="#" aria-label="4 running" style="height: 36px; padding: 0 10px; display: flex; align-items: center; gap: 6px; font-size: 13px; color: #C9CCD3"><span style="width: 8px; height: 8px; border-radius: 4px; background: #7FB2FF"></span>2</a>
+      <button aria-label="Menu" style="width: 44px; height: 44px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ECEDEF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"></path></svg></button></header>
+  <div style="padding: 16px 0 0 16px; display: flex; flex-direction: column; gap: 12px">
+    <div style="padding-right: 16px"><input aria-label="Search" placeholder="Search projects, notes, scripts" style="height: 48px; padding: 0 14px; border-radius: 8px; border: 1px solid #343842; background: #0E0F12; color: #ECEDEF; font: inherit; font-size: 16px; box-sizing: border-box; width: 100%"></div>
+    <div style="display: flex; gap: 8px; overflow: hidden"><span style="height: 36px; padding: 0 14px; border-radius: 18px; display: flex; align-items: center; font-size: 14px; white-space: nowrap; flex: none; background: #ECEDEF; color: #0E0F12">All</span><span style="height: 36px; padding: 0 14px; border-radius: 18px; display: flex; align-items: center; font-size: 14px; white-space: nowrap; flex: none; border: 1px solid #343842; color: #C9CCD3">Published</span><span style="height: 36px; padding: 0 14px; border-radius: 18px; display: flex; align-items: center; font-size: 14px; white-space: nowrap; flex: none; border: 1px solid #343842; color: #C9CCD3">Drafts</span><span style="height: 36px; padding: 0 14px; border-radius: 18px; display: flex; align-items: center; font-size: 14px; white-space: nowrap; flex: none; border: 1px solid #343842; color: #C9CCD3">Research only</span><span style="height: 36px; padding: 0 14px; border-radius: 18px; display: flex; align-items: center; font-size: 14px; white-space: nowrap; flex: none; border: 1px solid #343842; color: #C9CCD3">LLM inference</span></div>
+    <div style="padding-right: 16px; display: flex; flex-direction: column"><a href="#" style="display: flex; gap: 12px; align-items: center; min-height: 72px; padding: 10px 0; border-bottom: 1px solid #23262E"><div style="width: 36px; height: 64px; border-radius: 4px; overflow: hidden; flex: none"><dc-import name="Clip" variant="{{ 0 }}" show-caption="{{ false }}" hint-size="36px,64px"></dc-import></div><div style="flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0"><span style="font-size: 15px">KV cache growth</span><span style="font-size: 13px; color: #9EA2AC">3 videos ready</span></div><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5D616B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"></path></svg></a><a href="#" style="display: flex; gap: 12px; align-items: center; min-height: 72px; padding: 10px 0; border-bottom: 1px solid #23262E"><div style="width: 36px; height: 64px; border-radius: 4px; overflow: hidden; flex: none"><dc-import name="Clip" variant="{{ 1 }}" show-caption="{{ false }}" hint-size="36px,64px"></dc-import></div><div style="flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0"><span style="font-size: 15px">What GQA actually shares</span><span style="font-size: 13px; color: #9EA2AC">published Nov 21</span></div><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5D616B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"></path></svg></a><a href="#" style="display: flex; gap: 12px; align-items: center; min-height: 72px; padding: 10px 0; border-bottom: 1px solid #23262E"><div style="width: 36px; height: 64px; border-radius: 4px; overflow: hidden; flex: none"><dc-import name="Clip" variant="{{ 2 }}" show-caption="{{ false }}" hint-size="36px,64px"></dc-import></div><div style="flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0"><span style="font-size: 15px">Prefill is one big pass</span><span style="font-size: 13px; color: #9EA2AC">published Nov 30</span></div><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5D616B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"></path></svg></a><a href="#" style="display: flex; gap: 12px; align-items: center; min-height: 72px; padding: 10px 0; border-bottom: 1px solid #23262E"><div style="width: 36px; height: 64px; border-radius: 4px; overflow: hidden; flex: none"><dc-import name="Clip" variant="{{ 3 }}" show-caption="{{ false }}" hint-size="36px,64px"></dc-import></div><div style="flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0"><span style="font-size: 15px">Paged attention, drawn</span><span style="font-size: 13px; color: #9EA2AC">research only</span></div><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5D616B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"></path></svg></a></div>
+  </div></div></x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

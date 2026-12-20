@@ -1,6 +1,6 @@
 # Admin interface: design handoff for the coding agent
 
-Last updated: 2026-12-16 (design approved by David). Owner: David. A copy lives in the claude.ai "dev" project as `claude/youtube-studio-design-handoff.md`; keep the two in sync.
+Last updated: 2026-12-19 (round 5: phone fixes after David used the app). Design approved 2026-12-16. Owner: David. A copy lives in the claude.ai "dev" project as `claude/youtube-studio-design-handoff.md`; keep the two in sync.
 
 This folder is the brief for building the studio's admin interface (the Vite/React app in [ADR 0005](../../docs/adr/0005-agent-driven-ui.md)). It records what David decided, what each screen shows and does, the speech-capture rules he asked for, the cards the director may put on screen, the tokens, and what to check while building. It completes the design rounds in [`docs/ux-design-brief.md`](../../docs/ux-design-brief.md). Where this file is more specific than the brief, this file wins.
 
@@ -12,6 +12,7 @@ It is a design handoff, not an implementation plan. The repo's working agreement
 |---|---|
 | `README.md` | This handoff. |
 | `screens/01-15*.png` | **The target design**, one picture per screen. Rendered from the canvas in a sandbox that could not load IBM Plex, so type shows in a fallback face: the real faces are **IBM Plex Sans** and **IBM Plex Mono** (see Visual system). Video frames are drawn stand-ins (mock data). The cards picture is slightly scaled down. |
+| `screens/20-27*.png` | **Phone fixes (round 5, Dec 19).** These replace `14-phone-review.png` and set the rules for every phone page. See "Phone (round 5)" below. |
 | `screens/x-round1-review-superseded.png` | The round 1 review screen with tabs. Superseded by `02-review.png`; kept for the record. |
 | `canvas/*.dc.html`, `canvas/canvas.json` | Source of the design canvas (an HTML-like design format). Reference only: read it for exact colours, sizes, spacing and copy; do not import it. `R2-*` and `ANav`/`Clip` are the chosen design; `A-*`, `B-*`, `C-*`, `D-*`, `Main` are round 1 directions; `R2-panel-*` are the four panel options. |
 
@@ -31,6 +32,7 @@ Design canvas (live, David's, clickable with Play): https://claude.ai/artifact/R
   - **Voices** settings: optional. He may pick one voice and keep it.
   - Library, Guidance, phone screens: approved as drawn.
 - **R4:** combined panel confirmed. **Dark only.** Director cards and tokens drawn. Handoff approved.
+- **R5 (Dec 19), after David used the app on his phone (main at `68d0554`):** the phone pages "look like a bunch of random buttons together", Settings worst of all; on review, after Watch the panel was stuck open and couldn't be slid down; he expected it **small by default with play/pause and the mic**, and **could not find how to switch between the three videos**. Part of this was the design: screen 14 had no visible switcher, no play control and a fixed-height panel. Redrawn as screens 20–27 with phone page rules (below).
 
 ## Visual system (A · Editing bay)
 
@@ -101,9 +103,66 @@ Settings pages not drawn (Models and endpoints, Proactive work, Limits and queue
 
 **13 Phone capture, offline.** Recording continues; warn banner "No connection. Keep talking. Audio is saved on this phone; 3:10 will upload when you're back online. Saved on the server through 10:52." Transcript paused with "The rest appears after upload". Stop still works (sends when online).
 
-**14 Phone review.** Video at the top (9:16, letterboxed on the phone's grey), back button, scrubber with **scene ticks** and "Scene 2 of 4 · name" plus timecode under it, swipe left/right for candidates, then a pull-up sheet with the same chips (Now · Model · Claims · Script · Director) and the Now content, and the mic ("Remarks pin to 0:14 and this panel").
+**14 Phone review (superseded by 20–23, round 5).** Video at the top (9:16, letterboxed on the phone's grey), back button, scrubber with **scene ticks** and "Scene 2 of 4 · name" plus timecode under it, swipe left/right for candidates, then a pull-up sheet with the same chips (Now · Model · Claims · Script · Director) and the Now content, and the mic ("Remarks pin to 0:14 and this panel").
 
 **15 Director cards and tokens.** See below.
+
+## Phone (round 5)
+
+Canvas page "Round 3 · Phone fixes". Build these before more desktop work; test on David's phone.
+
+### Phone page rules
+
+1. **Header:** back (44px target), the page title, a compact running count (dot + number), the menu. The page body does **not** repeat the title as a heading and does **not** add a second back link ("← Review", "← Home").
+2. **Places to go are a list**, not buttons: grouped rows, 56px tall, label left, current value right, chevron. Settings is such an index; each section is its own page whose back goes to Settings.
+3. **One choice, one control.** Choosing one of several videos is one picker (a select or a bottom sheet list showing "Growing shelf · 1 of 5"), never a block of chips that wraps.
+4. **Filter chips stay on one line** and scroll sideways; nothing wraps into a grid.
+5. **Search or the main input is full width** under the header, not beside the title.
+6. **List rows** are thumbnail left, text right, chevron; never a thumbnail stacked above its text.
+7. **Save** for forms sits in a bottom bar that appears only when something changed ("1 unsaved change · Undo · Save"). No disabled grey Save buttons sitting under the form.
+8. **Colour keeps its meaning.** needs-you (`#FFB08F`) only for things that need David ("not connected", a question). Descriptions such as a voice's language are muted text.
+9. **Touch targets ≥44px; type ≥14px** for anything tappable or read; 16px in inputs (stops iOS zoom).
+10. **The menu** lists Home, Library, Publishing, Conversation, Settings and the current project, as 56px rows.
+
+### Review on the phone (20–23)
+
+**20 Default.** The video fills everything above a **small sheet** (about 240px). The sheet always shows: a drag handle; a **row of the project's videos as thumbnails** (the playing one ringed; a rendering one dashed with %), the playing video's title and "rev 3 · 1 of 3 ready"; the scrubber with scene ticks, "Scene 2 of 4 · name" and the time; and the **transport: −5 s, play/pause, +5 s, and the mic**. Tapping a thumbnail switches video and starts it from 0:00. Swiping the video sideways also switches (kept from before).
+
+**21 Dragged up.** Dragging the sheet up (or tapping the handle, or a chip) moves it to a tall position (about 60% of the screen). The video shrinks to a mini player above it with its scrubber; it keeps playing. The sheet shows title + "Scene 2 · 0:14", the chips Now · Model · Claims · Script · Director, the section's content (scrolls inside the sheet), and **the same transport pinned at the bottom**. Dragging down returns to the small sheet. There are exactly two positions; the controls are never hidden.
+
+**22 Talking.** Same layout. The mic becomes Stop; next to it the live level, elapsed time and "saved through". A line above says what remarks pin to ("Talking about Growing shelf rev 3 · pinned to 0:14") with Pause; the provisional transcript shows under it. Switching video or seeking while talking re-anchors the remarks (handoff speech rule 7).
+
+**23 First visit.** The first time review opens on the phone, a one-line hint over the video ("Swipe sideways or tap a thumbnail") and a slim edge tab at the right side. Shown once, then remembered.
+
+Build notes: the sheet is a real drag (pointer events on the handle and the sheet header, snap to the nearest of two positions, a quick flick moves one position); the video box resizes to the space above the sheet rather than sitting under it; respect `prefers-reduced-motion` (snap without animation). In code today the sheet starts expanded (`useReview.ts`, `sheetExpanded` initial `true`), only toggles from the 72×44 handle, hides the mic when collapsed, and leaves the freed space empty (`PhoneReview.tsx`).
+
+### Other phone pages (24–27)
+
+**24 Settings** is an index: groups *Making videos* (Voice, Guidance, Proactive work), *Machines* (Models and endpoints, Limits and queues), *Publishing* (YouTube channel), each row showing its current value. **25** a section page: the header says the section and goes back to Settings; fields full width, 48px tall; the save bar from rule 7. **26 Versions**: one video picker ("Growing shelf · 1 of 5"), then the revision rows. **27 Library**: full-width search, one scrolling filter row, list rows.
+
+### Fix list from the Dec 19 walk of `main` (68d0554, 390×844, mocked API)
+
+| Where | Seen | Do |
+|---|---|---|
+| Review (`screens/review/PhoneReview.tsx`, `useReview.ts`) | Sheet opens tall and only toggles from the handle; collapsed state hides the mic and leaves empty space; no play/pause control; no visible way to switch videos | Screens 20–23 and the build notes above |
+| Settings (`screens/settings`) | Six section pills wrap into three rows above the page; voice language shown in needs-you orange; grey Save under each form | Index (24) + section pages (25); rules 7 and 8 |
+| Every phone page header | Title repeated as an H1 (Compare, Versions, Conversation, Publishing); a second back link on Narrate ("← Review") and Conversation ("← Home") | Rule 1 |
+| Versions | Five video chips wrap into three rows | One picker (26) |
+| Library | Title squeezed beside the search box; filters wrap to two rows | 27 |
+| Publishing list | Thumbnail stacked above the title | Rule 6 |
+| Narrate | Title, meta and back link crowd one row | Rule 1; meta on its own line |
+| Phone menu | Only Home, Library, Settings | Rule 10 |
+| Compare on the phone | Two players stacked, the second below the fold | Suggestion: one player with an A / B toggle that keeps the time, plus the same transport as review |
+| Publish without `?revision=` | With the base mock the page crashed ("Cannot read properties of undefined (reading 'candidate_id')") | Check the real route without a revision; show the empty state instead of crashing |
+
+### Phone acceptance checks (Playwright, 390×844, `hasTouch`)
+
+- Review opens with the small sheet; play/pause, ±5 s, the mic and every video thumbnail are visible without scrolling or tapping.
+- Dragging the handle up ~200px snaps to tall; down snaps to small; the mic is visible in both; the video never sits under the sheet.
+- Tapping the second thumbnail plays the second video; swiping the video does the same.
+- `/settings` shows a list of six rows and no pill row; a section's back goes to `/settings`; editing a field shows the save bar.
+- No phone page shows its title twice or two back links; no row of chips wraps.
+- Screenshots of every phone page compared side by side with `screens/10-13` and `20-27`.
 
 ## Speech capture (hard requirements)
 
