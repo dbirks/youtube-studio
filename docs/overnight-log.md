@@ -388,3 +388,31 @@ Decisions made while building without David present, and what was observed. Newe
   showed the raw path and the body said both "Not built yet." and "That page does not exist."; "Project not found" had
   no header on the phone; with 8 videos the phone Review sheet squeezed the title to "Key ...". Left: the desktop
   breadcrumb of an unknown route still shows the raw path segment (harmless).
+- 2026-12-20 12:40: fresh clone of ac9e247 (new git clone, uv sync --frozen, pnpm install --frozen-lockfile, no
+  caches): ruff ok, pyright 0 errors, pytest 1470 passed / 30 deselected (58 min), renderer 75 pass / 0 fail, biome
+  ok, tsc ok, vitest 308 passed, e2e 429 passed / 4 failed / 24 skipped, databases 137/137. The 4 failures were a
+  fresh-clone flake: out/test-media was empty, so each worker's first mock encoded the sample video with ffmpeg inside
+  its test (about 28 s) and four conversation tests ran past their 30 s. Fixed: global setup makes every fixture video,
+  poster and sound before the tests start. From empty test media again: e2e 433 passed / 24 skipped, first tests 1 s.
+  sha-ac9e247 (CI all green) is live on the owner's cluster, rolled out by the home-k8s agent.
+
+## 2026-12-20: where it stands, what's left, what needs David
+
+Done this session, all through gate scripts with the full suites: the round-1 worker results and the white-slab fix
+(0c44809, 68d0554); the owner pass as David on the Docker app (voice note, finished video, spoken review, revision,
+export) and its fixes (7fbbb83); round-2 videos revised and checked frame by frame (all four ready, see 06:50 above);
+design round 5 phone fixes (d8f3c93) and the final click-through fixes (ac9e247).
+
+Needs David:
+- Watch the four round-2 videos and listen: the recogniser sometimes hears "EN gram" as n-gram (the two words sound
+  alike; the sentences say whose system each is and the picture labels them). Nothing is approved or published.
+- Confirm "Discard for good" should delete a recording's raw audio (it does now).
+- The Collective's shared model name qwen4-35b-a3b is broken; the local stack and the cluster use david-birks/qwen4-35b-a3b.
+- ADRs 0018-0021 are built and tested; acceptance is still proposed.
+- Try the phone pages on a real phone (round 5 was checked at 390x844 in Chromium, not on a device), including the mic.
+- A new /goal for design work, if wanted: the home-k8s agent asked for one on David's behalf; the active goal was kept.
+
+Left, small and written down above: the desktop breadcrumb of an unknown route shows the raw path; the phone Limits
+page shows the capture chunk size in raw bytes; the not-found pages have a lighter lower half; Lookup labels an
+example row "row 4,281,903"; a 0.32 s caption cue in Table Lives; the full-length recogniser sometimes drops words
+that a short pass hears; the e2e teardown "database in use" was seen once by a worker and not reproduced.
