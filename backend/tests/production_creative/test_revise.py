@@ -732,3 +732,38 @@ def test_revise_compare_frames_follow_the_named_sentence(
     row = revision_row(database_url, new_id)
     assert row is not None and row["change_summary"]
     assert json.loads(result)["change_summary"] == row["change_summary"]
+
+
+def test_revise_compare_takes_the_quote_from_the_request(database_url, tmp_path, dbos_schema):
+    """Seen live: the check model retyped a quote's punctuation on every retry and the whole
+    rendered revision failed. The quote now comes from the request, never from the model."""
+    quote = "Only show numbers. The narration says."
+    result = _run_revise(
+        database_url,
+        tmp_path,
+        dbos_schema,
+        "revise_compare_retyped_quote",
+        [(12000, quote, "Numbers")],
+    )
+    new = result["new"]
+    assert new["state"] == "ready", new["error"]
+    outcomes = result["new_artifacts"]["revision_compare"][0]["content"]["outcomes"]
+    assert [outcome["quote"] for outcome in outcomes] == [quote]
+
+
+def test_revise_keeps_the_video_when_the_comparison_is_unusable(
+    database_url, tmp_path, dbos_schema
+):
+    """An unusable comparison answer leaves a finished video with a warning, not a failure."""
+    result = _run_revise(
+        database_url,
+        tmp_path,
+        dbos_schema,
+        "revise_compare_unusable",
+        [(12000, "Make the table shelf brighter here.", "Brighter shelf")],
+    )
+    new = result["new"]
+    assert new["state"] == "ready", new["error"]
+    check = next(c for c in new["checks"] if c["code"] == "change_requests")
+    assert check["status"] == "warn"
+    assert new["change_summary"].startswith('Not checked: "Make the table shelf brighter here."')

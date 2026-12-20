@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import time
 import uuid
 from pathlib import Path
@@ -22,6 +23,7 @@ from studio.core.media import resolve_artifact_path
 from studio.director.db import get_sync_engine, utcnow
 from studio.director.policy import plain_style
 from studio.production.creative import hooks
+from studio.production.creative.agents import ModelRepairFailed
 from studio.production.creative.common_steps import (
     close_client,
     database_url,
@@ -64,7 +66,7 @@ from studio.production.creative.scene_agents import (
     run_revision_scene,
     run_scene_compile_fix,
 )
-from studio.production.creative.schemas import ScreenScript
+from studio.production.creative.schemas import RevisionComparison, ScreenScript
 from studio.production.creative.screen_words import (
     screen_number_facts,
     spoken_words_not_shown,
@@ -96,6 +98,8 @@ from studio.production.media.narration import renarrate_reworded
 from studio.production.media.script import CheckRow
 from studio.production.media.timing import caption_timing_warning
 from studio.production.media.timing import time as time_stage
+
+logger = logging.getLogger(__name__)
 
 
 def _json(data: Any) -> str:
@@ -1308,13 +1312,29 @@ async def step_revise_compare(
                 if entry.get("sentence"):
                     frame["sentence"] = str(entry["sentence"])
             frames.append(frame)
-    comparison, usage = await run_revision_compare(resolved, frames, models_config())
+    # The comparison checks a finished video; an unusable answer from the check model must not
+    # throw that video away (seen live: "returned invalid outcomes" failed a rendered revision).
+    comparison: RevisionComparison | None
+    usages: list[dict[str, Any]] = []
+    try:
+        comparison, usage = await run_revision_compare(resolved, frames, models_config())
+        usages.append(usage.model_dump())
+    except ModelRepairFailed as exc:
+        logger.warning("revision comparison unusable (%s); keeping the video", str(exc)[:200])
+        comparison = None
     labels = {"done": "Done", "partly": "Partly", "not_done": "Not done"}
-    lines = [
-        f'{labels[outcome.status]}: "{outcome.quote}" at {outcome.at_ms} ms — '
-        f"{outcome.detail} (before {outcome.before_frame}, after {outcome.after_frame})"
-        for outcome in comparison.outcomes
-    ]
+    if comparison is not None:
+        lines = [
+            f'{labels[outcome.status]}: "{outcome.quote}" at {outcome.at_ms} ms — '
+            f"{outcome.detail} (before {outcome.before_frame}, after {outcome.after_frame})"
+            for outcome in comparison.outcomes
+        ]
+    else:
+        lines = [
+            f'Not checked: "{request["quote"]}" - the before and after frames could not be '
+            "compared this time; watch the new version to see whether it changed."
+            for request in resolved
+        ]
     # A script repair (the repeated-clause rule over the whole revised script)
     # is part of what changed in this revision: it is recorded here, next to
     # the requested changes.
@@ -1327,14 +1347,20 @@ async def step_revise_compare(
                 f"from line {repair.get('line_id', '')} - it repeated the clause "
                 f'"{repair.get("clause", "")}" word for word.'
             )
+    model_summary = comparison.summary if comparison is not None else ""
     change_summary = "\n".join([*lines, *repair_lines]) + (
-        "\n" + comparison.summary if comparison.summary else ""
+        "\n" + model_summary if model_summary else ""
     )
     cause_quote = (
         str(start.get("note") or resolved[0]["quote"]) if resolved else str(start.get("note") or "")
     )
     await asyncio.to_thread(_write_change_summary, revision_id_str, change_summary, cause_quote)
-    status = "pass" if all(outcome.status == "done" for outcome in comparison.outcomes) else "warn"
+    status = (
+        "pass"
+        if comparison is not None
+        and all(outcome.status == "done" for outcome in comparison.outcomes)
+        else "warn"
+    )
     comparison_check = {
         "code": "change_requests",
         "label": "Requested changes",
@@ -1343,10 +1369,12 @@ async def step_revise_compare(
     }
     payload = {
         "requests": resolved,
-        "outcomes": [outcome.model_dump() for outcome in comparison.outcomes],
+        "outcomes": (
+            [outcome.model_dump() for outcome in comparison.outcomes] if comparison else []
+        ),
         "change_summary": change_summary,
-        "model_summary": comparison.summary,
-        "usages": [usage.model_dump()],
+        "model_summary": model_summary,
+        "usages": usages,
         "comparison_check": comparison_check,
     }
     await asyncio.to_thread(

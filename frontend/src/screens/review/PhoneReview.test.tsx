@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
-import type { Revision } from '../../api/types';
+import type { Candidate, Revision } from '../../api/types';
 import type { CaptureController, CaptureSnapshot } from '../../capture/controller';
 import { PhoneReview } from './PhoneReview';
 import type { PanelSection, ReviewModel } from './useReview';
@@ -75,9 +75,17 @@ const revision: Revision = {
   render_sha256: null,
 };
 
-function Harness({ snapshot: snapshotOverride }: { snapshot?: Partial<CaptureSnapshot> } = {}) {
+function Harness({
+  snapshot: snapshotOverride,
+  candidates,
+  sheetExpanded: sheetExpandedInitial = true,
+}: {
+  snapshot?: Partial<CaptureSnapshot>;
+  candidates?: Candidate[];
+  sheetExpanded?: boolean;
+} = {}) {
   const [panelSection, setPanelSection] = useState<PanelSection>('now');
-  const [sheetExpanded, setSheetExpanded] = useState(true);
+  const [sheetExpanded, setSheetExpanded] = useState(sheetExpandedInitial);
   const model = {
     projectQuery: {
       data: {
@@ -98,8 +106,8 @@ function Harness({ snapshot: snapshotOverride }: { snapshot?: Partial<CaptureSna
       },
     },
     project: null,
-    candidates: [],
-    candidate: null,
+    candidates: candidates ?? [],
+    candidate: (candidates ?? [])[0] ?? null,
     candidateId: 'c1',
     revisionSummary: null,
     revision,
@@ -253,5 +261,70 @@ describe('PhoneReview panel tabs', () => {
     expect(status.textContent).not.toContain('Sent to the director.');
     const link = screen.getByTestId('phone-dock-reply-link');
     expect(link.getAttribute('href')).toBe('/conversation');
+  });
+});
+
+describe('PhoneReview first-visit hint (screen 23)', () => {
+  const twoCandidates: Candidate[] = [
+    {
+      id: 'c1',
+      project_id: 'p1',
+      title: 'Growing shelf',
+      idea: '',
+      position: 1,
+      latest_ready_revision_id: 'r1',
+      revisions: [],
+    },
+    {
+      id: 'c2',
+      project_id: 'p1',
+      title: 'Bytes per token',
+      idea: '',
+      position: 2,
+      latest_ready_revision_id: 'r2',
+      revisions: [],
+    },
+  ];
+
+  function renderHint(candidates: Candidate[] = twoCandidates) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/projects/p1/review']}>
+          <Routes>
+            <Route
+              path="/projects/:projectId/review"
+              element={<Harness candidates={candidates} sheetExpanded={false} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('shows the hint once on a first visit and remembers the dismissal', () => {
+    window.localStorage.clear();
+    renderHint();
+    const hint = screen.getByTestId('phone-review-hint');
+    expect(hint.textContent).toContain('Swipe sideways or tap a thumbnail');
+
+    // Tapping a thumbnail dismisses it and remembers.
+    const thumbs = screen.getAllByTestId('phone-video-thumb');
+    expect(thumbs.length).toBe(2);
+    fireEvent.click(thumbs[1] as HTMLElement);
+    expect(screen.queryByTestId('phone-review-hint')).toBeNull();
+    expect(window.localStorage.getItem('studio:phone-review-hint:seen')).toBe('1');
+
+    // A later visit stays quiet.
+    renderHint();
+    expect(screen.queryByTestId('phone-review-hint')).toBeNull();
+    window.localStorage.clear();
+  });
+
+  it('stays quiet for a project with a single video', () => {
+    window.localStorage.clear();
+    renderHint([twoCandidates[0] as Candidate]);
+    expect(screen.queryByTestId('phone-review-hint')).toBeNull();
+    window.localStorage.clear();
   });
 });

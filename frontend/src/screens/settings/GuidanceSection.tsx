@@ -11,6 +11,7 @@
 import { useState } from 'react';
 import './guidance.css';
 import { ApiError } from '../../api/client';
+import { useIsPhone } from '../../shell/Header';
 import { Button, SectionLabel } from '../../ui';
 import { formatDate } from '../publish/format';
 import { ProposalCard } from './ProposalCard';
@@ -48,6 +49,7 @@ function VersionRow({ version }: { version: GuidanceVersion }) {
 }
 
 export function GuidanceSection() {
+  const isPhone = useIsPhone();
   const guidance = useGuidance();
   const accept = useAcceptProposal();
   const reject = useRejectProposal();
@@ -115,7 +117,7 @@ export function GuidanceSection() {
   return (
     <section className="settings__section" data-testid="settings-guidance">
       <div className="settings__section-head">
-        <h2>Guidance</h2>
+        {isPhone ? null : <h2>Guidance</h2>}
         {current !== null ? (
           <span className="settings__guidance-meta" data-testid="guidance-current">
             teaching and visual guide v{String(current.version)} · accepted{' '}

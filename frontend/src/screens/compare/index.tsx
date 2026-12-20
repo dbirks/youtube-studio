@@ -26,6 +26,7 @@ import { ApiError, isNetworkFailure, isNotFound } from '../../api/client';
 import { useProject, useRevision, useRevisionRetry, useRevisionStop } from '../../api/queries';
 import type { Candidate, Revision, RevisionSummary } from '../../api/types';
 import { CaptureStateBanners, isLiveState } from '../../capture/states';
+import { useIsPhone } from '../../shell/Header';
 import { Button, Card, ProgressBar, ProjectNotFound, SectionLabel } from '../../ui';
 import { formatClock, useCaptureController } from '../capture/useCaptureController';
 import { MissingVideo } from '../review/MissingVideo';
@@ -296,6 +297,7 @@ function useBodyScreen(name: string): void {
 
 export default function CompareScreen() {
   useBodyScreen('compare');
+  const isPhone = useIsPhone();
   const { projectId = '' } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const projectQuery = useProject(projectId);
@@ -479,7 +481,7 @@ export default function CompareScreen() {
     const down = isEndpointDown(projectQuery.error);
     return (
       <div className="compare" data-testid={down ? 'compare-down' : 'compare-error'}>
-        <h1>Compare</h1>
+        {!isPhone ? <h1>Compare</h1> : null}
         <p className="muted compare__state-text">
           {down
             ? "Can't reach the studio server. Your revisions are safe; this page loads again when the server is back."
@@ -493,7 +495,7 @@ export default function CompareScreen() {
   if (readyRevisions.length < 2) {
     return (
       <div className="compare" data-testid="compare-few">
-        <h1>Compare</h1>
+        {!isPhone ? <h1>Compare</h1> : null}
         <p className="muted">
           This project has fewer than two finished revisions. Compare needs two.
         </p>
@@ -607,7 +609,7 @@ export default function CompareScreen() {
   return (
     <div className="compare" data-testid="compare">
       <div className="compare__title-row">
-        <h1>Compare</h1>
+        {!isPhone ? <h1>Compare</h1> : null}
         <span className="mono compare__sync-meta" data-testid="compare-sync-meta">
           playback synced · {formatTimecode(sync.timeMs)}
         </span>

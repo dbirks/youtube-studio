@@ -12,6 +12,7 @@
 import { type ReactNode, useEffect } from 'react';
 import { Link } from 'react-router';
 import { ApiError } from '../../api/client';
+import { useIsPhone } from '../../shell/Header';
 import { formatAgo } from '../publish/format';
 import { usePublishing, usePublishingEvents } from './queries';
 import { isFinishedState, type PublishingItem, publishingStateWord } from './types';
@@ -83,13 +84,14 @@ function Row({ item }: { item: PublishingItem }) {
 
 export default function PublishingScreen() {
   useBodyScreen('publishing');
+  const isPhone = useIsPhone();
   usePublishingEvents();
   const publishing = usePublishing();
 
   if (publishing.isPending) {
     return (
       <StateBlock testid="publishing-loading">
-        <h1>Publishing</h1>
+        {!isPhone ? <h1>Publishing</h1> : null}
         <p className="muted">Loading…</p>
       </StateBlock>
     );
@@ -99,7 +101,7 @@ export default function PublishingScreen() {
     const down = isEndpointDown(publishing.error);
     return (
       <StateBlock testid={down ? 'publishing-down' : 'publishing-error'}>
-        <h1>Publishing</h1>
+        {!isPhone ? <h1>Publishing</h1> : null}
         <p className="muted publishing__state-text">
           {down
             ? "Can't reach the studio server. Nothing is lost; this page loads again when the server is back."
@@ -123,7 +125,7 @@ export default function PublishingScreen() {
   return (
     <div className="publishing" data-testid="publishing">
       <div className="publishing__head">
-        <h1>Publishing</h1>
+        {!isPhone ? <h1>Publishing</h1> : null}
         <span className="publishing__meta">
           {items.length === 0
             ? 'nothing is uploading or published yet'

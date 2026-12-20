@@ -106,6 +106,11 @@ test.describe('narration layout', () => {
       expect((takesBox?.y ?? 0) > (prompterBox?.y ?? 0), 'takes are below the teleprompter').toBe(
         true,
       );
+      const buildBox = await page.locator('.narrate__build').boundingBox();
+      expect(
+        (buildBox?.y ?? 0) >= (takesBox?.y ?? 0) + (takesBox?.height ?? 0) - 1,
+        'the build controls do not overlap the takes list',
+      ).toBe(true);
     } else {
       // Video column: the video with "video muted" inside and the timecode
       // line below; teleprompter with the script; controls under it.

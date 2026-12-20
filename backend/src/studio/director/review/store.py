@@ -419,15 +419,20 @@ def _build_reply_facts(stored: dict[str, Any], database_url: str) -> dict[str, A
     return {"candidates": candidates, "which_video": which_video, "questions": questions}
 
 
+def _quoted(quote: str) -> str:
+    """The quote without its closing punctuation: the sentence adds one (seen: "stretch.'.")."""
+    return "'" + quote.strip().rstrip(".!;,: ") + "'"
+
+
 def _render_plain_reply(facts: dict[str, Any]) -> str:
     """The reply the code writes from the facts; always consistent with the jobs."""
     parts: list[str] = []
     for cand in facts["candidates"]:
         seg = f"For {cand['title']}: "
         if cand["changes"]:
-            seg += "I will change " + "; ".join(f"'{q}'" for q in cand["changes"]) + "."
+            seg += "I will change " + "; ".join(_quoted(q) for q in cand["changes"]) + "."
         if cand["kept"]:
-            seg += " I will keep " + "; ".join(f"'{q}'" for q in cand["kept"]) + "."
+            seg += " I will keep " + "; ".join(_quoted(q) for q in cand["kept"]) + "."
         parts.append(seg)
     if facts["which_video"]:
         parts.append(

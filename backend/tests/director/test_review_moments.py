@@ -497,3 +497,19 @@ def test_session_started_after_picking_a_video_keeps_its_revision() -> None:
         assert state.revision_id == rev
         assert state.candidate_id == cand
     assert timeline.snapshot(1760).video_at_ms == 40000
+
+
+def test_plain_reply_does_not_double_the_full_stop():
+    """Seen live: "…for this whole stretch.'." The quote's own full stop is dropped."""
+    from studio.director.review.store import _render_plain_reply
+
+    text = _render_plain_reply(
+        {
+            "candidates": [
+                {"title": "Where The Table Lives", "changes": ["Keep it in frame."], "kept": []}
+            ],
+            "which_video": [],
+            "questions": [],
+        }
+    )
+    assert text == "For Where The Table Lives: I will change 'Keep it in frame'."

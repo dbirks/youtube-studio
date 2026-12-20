@@ -440,10 +440,10 @@ test('real server: the finished screens on real server data', async ({ page }, t
     'review-phone',
     '[data-testid="phone-review"]',
   );
-  /* ---- Phone review geometry (usage review 2026-12): the sheet
-     reaches the bottom edge (the safe-area inset lives inside it), the
-     video starts at the very top, and the sheet starts near the design's
-     y≈486 — it used to start at 560 and end at 788, leaving a strip.
+  /* ---- Phone review geometry (round 5, screens 20–23): the sheet opens
+     small (about 240 px, content-driven) instead of the old expanded sheet
+     that started at y≈486; it still reaches the bottom edge (the safe-area
+     inset lives inside it) and the video still starts at the very top.
      The caption row says nothing before the first scene: the seeded scene
      starts at 12 s, so at t=0 there is no active scene. ---- */
   const sheetBox = await page.locator('.phone-sheet').boundingBox();
@@ -452,8 +452,8 @@ test('real server: the finished screens on real server data', async ({ page }, t
   expect(videoBox, 'phone video box').not.toBeNull();
   expect((sheetBox?.y ?? 0) + (sheetBox?.height ?? 0)).toBeGreaterThanOrEqual(843);
   expect(videoBox?.y ?? 99).toBeLessThanOrEqual(1);
-  expect(sheetBox?.y ?? 999).toBeGreaterThan(400);
-  expect(sheetBox?.y ?? 999).toBeLessThan(560);
+  expect(sheetBox?.y ?? 999).toBeGreaterThan(450);
+  expect(sheetBox?.y ?? 999).toBeLessThan(700);
   await expect(page.getByTestId('phone-scene-label')).toHaveText('');
   await page.screenshot({ path: resolve(SCREENSHOT_DIR, 'review-phone-sheet-390x844.png') });
   await walk(

@@ -13,7 +13,7 @@
 
 import { type ReactNode, useEffect, useState } from 'react';
 import { ApiError } from '../../api/client';
-import { Chip, Poster, SectionLabel } from '../../ui';
+import { Chip, Icon, Poster, SectionLabel } from '../../ui';
 import { Highlight } from './Highlight';
 import { useLibrary } from './queries';
 import {
@@ -100,6 +100,7 @@ export default function LibraryScreen() {
   const { projects, hits, playlists } = library.data;
   const searched = debounced !== '' || filter !== 'all';
   const nothing = projects.length === 0 && hits.length === 0;
+  const projectPosters = new Map(projects.map((project) => [project.id, project.poster_url]));
 
   return (
     <div className="library" data-testid="library">
@@ -110,7 +111,7 @@ export default function LibraryScreen() {
             aria-label="Search projects, research and transcripts"
             data-testid="library-search"
             value={input}
-            placeholder="Search"
+            placeholder="Search projects, notes, scripts"
             onChange={(event) => setInput(event.target.value)}
           />
         </label>
@@ -164,6 +165,7 @@ export default function LibraryScreen() {
                       {project.action_label}
                     </span>
                   </span>
+                  <Icon name="chevron-right" size={18} className="library__row-chevron" />
                 </a>
               ))}
             </div>
@@ -179,10 +181,16 @@ export default function LibraryScreen() {
                     href={libraryHitHref(hit)}
                     data-testid="library-hit"
                   >
-                    <span className="library__hit-meta">{libraryHitMeta(hit)}</span>
-                    <span className="library__hit-text">
-                      <Highlight hit={libraryHitExcerpt(hit)} />
+                    <span className="library__hit-thumb" aria-hidden="true">
+                      <Poster src={projectPosters.get(hit.project_id)} alt="" />
                     </span>
+                    <span className="library__hit-body">
+                      <span className="library__hit-meta">{libraryHitMeta(hit)}</span>
+                      <span className="library__hit-text">
+                        <Highlight hit={libraryHitExcerpt(hit)} />
+                      </span>
+                    </span>
+                    <Icon name="chevron-right" size={18} className="library__row-chevron" />
                   </a>
                 );
               })}

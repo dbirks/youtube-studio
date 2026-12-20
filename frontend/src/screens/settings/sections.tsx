@@ -2,8 +2,16 @@
  * Settings sections (task: Voices, Models and endpoints, Proactive work,
  * Limits and queues, YouTube channel). Each section loads
  * GET /api/settings/{section}, edits a local draft and saves with PUT after
- * an explicit Save click. Secrets render only as "Configured" / "Not
- * configured" with the environment variable to set — never an input.
+ * an explicit Save. Secrets render only as "Configured" / "Not configured"
+ * with the environment variable to set — never an input.
+ *
+ * Rule 7 (handoff "Phone page rules"): a form's Save lives in a bottom bar
+ * that appears only when something changed — "1 unsaved change · Undo ·
+ * Save" — never a disabled grey Save sitting under the form (phone and
+ * desktop). Undo restores the values the section loaded with.
+ *
+ * Rule 1: on the phone the shell header already says the section, so the
+ * body does not repeat the title as a heading.
  *
  * Sections only offer what the contract can do: the backend has no
  * voice-listing or sample endpoint, so the Voices section shows the current
@@ -12,6 +20,7 @@
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
+import { useIsPhone } from '../../shell/Header';
 import { Button } from '../../ui';
 import { formatDate } from '../publish/format';
 import { useSaveSetting, useSetting } from './queries';
@@ -24,74 +33,149 @@ export type DraftStatus = 'idle' | 'saving' | 'saved' | 'error';
 interface SectionShellProps {
   title: string;
   intro?: string;
-  dirty: boolean;
+  /** Fields whose draft value differs from what the section loaded with. */
+  changeCount: number;
   status: DraftStatus;
   errorMessage: string;
   updatedAt: string | null;
   onSave: () => void;
+  onUndo: () => void;
   children: ReactNode;
+}
+
+/**
+ * The rule-7 save bar: visible only while the draft differs from the loaded
+ * values (or while a save is in flight). Phone: fixed to the bottom of the
+ * viewport (canvas R3-settings-section.dc.html). Desktop: sticky at the
+ * bottom of the section.
+ */
+export function SaveBar({
+  changeCount,
+  status,
+  errorMessage,
+  onSave,
+  onUndo,
+}: {
+  changeCount: number;
+  status: DraftStatus;
+  errorMessage: string;
+  onSave: () => void;
+  onUndo: () => void;
+}) {
+  const plural = changeCount === 1 ? 'change' : 'changes';
+  return (
+    <div className="settings__save-bar" data-testid="settings-save-bar">
+      {status === 'error' ? (
+        <p className="settings__save-error" role="alert" data-testid="settings-save-error">
+          {errorMessage}
+        </p>
+      ) : null}
+      <span className="settings__save-count" data-testid="settings-save-count">
+        {String(changeCount)} unsaved {plural}
+      </span>
+      <button
+        type="button"
+        className="settings__save-undo"
+        onClick={onUndo}
+        data-testid="settings-save-undo"
+      >
+        Undo
+      </button>
+      <button
+        type="button"
+        className="settings__save-save"
+        onClick={onSave}
+        disabled={status === 'saving'}
+        data-testid="settings-save"
+      >
+        {status === 'saving' ? 'Saving…' : 'Save'}
+      </button>
+    </div>
+  );
 }
 
 export function SectionShell({
   title,
   intro,
-  dirty,
+  changeCount,
   status,
   errorMessage,
   updatedAt,
   onSave,
+  onUndo,
   children,
 }: SectionShellProps) {
+  const isPhone = useIsPhone();
+  const showBar = changeCount > 0 || status === 'saving';
   return (
     <section
-      className="settings__section"
+      className={`settings__section${showBar ? ' settings__section--bar' : ''}`}
       data-testid={`settings-${title.toLowerCase().replace(/[^a-z]+/g, '-')}`}
     >
-      <div className="settings__section-head">
-        <h2>{title}</h2>
-        {updatedAt !== null ? (
-          <span className="settings__updated">Updated {formatDate(updatedAt)}</span>
-        ) : null}
-      </div>
+      {isPhone ? null : (
+        <div className="settings__section-head">
+          <h2>{title}</h2>
+          {updatedAt !== null ? (
+            <span className="settings__updated">Updated {formatDate(updatedAt)}</span>
+          ) : null}
+        </div>
+      )}
       {intro !== undefined ? <p className="settings__intro">{intro}</p> : null}
+      {status === 'saved' ? (
+        <span className="settings__save-note" role="status" data-testid="settings-save-note">
+          Saved
+        </span>
+      ) : null}
       {children}
-      <div className="settings__save-row">
-        <Button variant="primary" onClick={onSave} disabled={!dirty || status === 'saving'}>
-          {status === 'saving' ? 'Saving…' : 'Save'}
-        </Button>
-        {status === 'saved' ? <span className="settings__save-note">Saved</span> : null}
-        {status === 'error' ? (
-          <span className="settings__save-error" role="alert">
-            {errorMessage}
-          </span>
-        ) : null}
-      </div>
+      {showBar ? (
+        <SaveBar
+          changeCount={changeCount}
+          status={status}
+          errorMessage={errorMessage}
+          onSave={onSave}
+          onUndo={onUndo}
+        />
+      ) : null}
     </section>
   );
 }
 
-/** Loads one section and manages the draft/Save lifecycle. */
-export function useSectionForm<T>(section: SettingSectionName, defaults: T) {
+/**
+ * Loads one section and manages the draft/Save lifecycle. The draft is
+ * compared key by key against the values the section loaded with, so the
+ * save bar counts real unsaved changes and Undo can restore the load state.
+ */
+export function useSectionForm<T extends object>(section: SettingSectionName, defaults: T) {
   const query = useSetting(section);
   const [draft, setDraft] = useState<T | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const [baseline, setBaseline] = useState<T | null>(null);
   const [status, setStatus] = useState<DraftStatus>('idle');
   const save = useSaveSetting(section);
   const lastSection = useRef<SettingSectionName | null>(null);
+  const editedRef = useRef(false);
 
   useEffect(() => {
     const data = query.data;
     if (data === undefined) return;
-    if (lastSection.current !== section || !dirty) {
-      setDraft({ ...defaults, ...(data.data as Partial<T>) });
-      setDirty(false);
+    // Reset on a new section, or when the load state arrives untouched.
+    if (lastSection.current !== section || !editedRef.current) {
+      const next: T = { ...defaults, ...(data.data as Partial<T>) };
+      setDraft(next);
+      setBaseline(next);
       lastSection.current = section;
     }
-  }, [query.data, section, defaults, dirty]);
+  }, [query.data, section, defaults]);
 
   function update(patch: Partial<T>): void {
     setDraft((prev) => (prev === null ? prev : { ...prev, ...patch }));
-    setDirty(true);
+    editedRef.current = true;
+    setStatus('idle');
+  }
+
+  function onUndo(): void {
+    if (baseline === null) return;
+    setDraft(baseline);
+    editedRef.current = false;
     setStatus('idle');
   }
 
@@ -101,17 +185,29 @@ export function useSectionForm<T>(section: SettingSectionName, defaults: T) {
     save.mutate(draft as Record<string, unknown>, {
       onSuccess: () => {
         setStatus('saved');
-        setDirty(false);
+        // The saved draft is the new baseline: the bar hides at once and the
+        // refetch that follows only confirms the server's copy.
+        setBaseline(draft);
+        editedRef.current = false;
       },
       onError: () => setStatus('error'),
     });
+  }
+
+  let changeCount = 0;
+  if (draft !== null && baseline !== null) {
+    for (const key of Object.keys(baseline) as (keyof T)[]) {
+      if (!Object.is(draft[key], baseline[key])) changeCount += 1;
+    }
   }
 
   return {
     query,
     draft,
     update,
-    dirty,
+    undo: onUndo,
+    changeCount,
+    dirty: changeCount > 0,
     status,
     errorMessage: save.error instanceof ApiError ? save.error.message : 'Saving failed. Try again.',
     onSave,

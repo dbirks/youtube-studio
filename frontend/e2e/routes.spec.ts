@@ -25,7 +25,7 @@ const BUILT_HEADINGS: Record<string, { desktop: string; phone: string }> = {
   '/projects/p1/versions': { desktop: 'Versions', phone: 'Versions' },
   '/projects/p1/publish': { desktop: 'Publish', phone: 'Publish' },
   '/publishing': { desktop: 'Publishing', phone: 'Publishing' },
-  '/settings': { desktop: 'Voices', phone: 'Voices' },
+  '/settings': { desktop: 'Voices', phone: 'Settings' },
   '/settings/guidance': { desktop: 'Guidance', phone: 'Guidance' },
   '/conversation': { desktop: 'Conversation', phone: 'Conversation' },
   '/projects/p1/narrate': { desktop: 'Record narration', phone: 'Record narration' },

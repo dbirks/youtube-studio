@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
+import { useIsPhone } from '../../shell/Header';
 import { Button, SectionLabel } from '../../ui';
 import { useMakeDefaultVoice, useSetting, useVoices, voiceSampleUrl } from './queries';
 import { type VoicesData, type VoicesResponse, voiceSlug } from './types';
@@ -25,6 +26,7 @@ function voiceKey(model: string, voice: string): string {
 }
 
 export function VoicesSection() {
+  const isPhone = useIsPhone();
   const voicesQuery = useVoices();
   // Glossary display comes from the voices setting; if it cannot load, the
   // audition list still works.
@@ -136,7 +138,7 @@ export function VoicesSection() {
   if (voicesQuery.isPending) {
     return (
       <section className="settings__section" data-testid="settings-voices">
-        <h2>Voices</h2>
+        {isPhone ? null : <h2>Voices</h2>}
         <p className="muted" data-testid="settings-voices-loading">
           Loading the voices the server offers…
         </p>
@@ -156,7 +158,7 @@ export function VoicesSection() {
       error instanceof ApiError ? error.message : 'The voice list could not be loaded right now.';
     return (
       <section className="settings__section" data-testid="settings-voices">
-        <h2>Voices</h2>
+        {isPhone ? null : <h2>Voices</h2>}
         <div
           className="settings__section-state"
           data-testid={`settings-voices-${down ? 'down' : 'error'}`}
@@ -179,9 +181,11 @@ export function VoicesSection() {
 
   return (
     <section className="settings__section" data-testid="settings-voices">
-      <div className="settings__section-head">
-        <h2>Voices</h2>
-      </div>
+      {isPhone ? null : (
+        <div className="settings__section-head">
+          <h2>Voices</h2>
+        </div>
+      )}
       <p className="settings__intro">
         Audition the voices the inference server offers and pick one. Every sample speaks the same
         sentence: “{data.sample_text}”

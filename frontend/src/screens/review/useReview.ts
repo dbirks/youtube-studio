@@ -223,7 +223,11 @@ export function useReviewModel(projectId: string): ReviewModel {
   const [timeMs, setTimeMs] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [panelSection, setPanelSection] = useState<PanelSection>('now');
-  const [sheetExpanded, setSheetExpanded] = useState(true);
+  /* The phone sheet starts small (handoff 20, round 5): David expected the
+     small sheet with play/pause and the mic by default; it used to start
+     expanded and got stuck open. The boolean is the sheet's one bit —
+     small (collapsed) vs tall (expanded), exactly two snap positions. */
+  const [sheetExpanded, setSheetExpanded] = useState(false);
   const [openRemarkId, setOpenRemarkId] = useState<string | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the playhead resets whenever the shown revision changes

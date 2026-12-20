@@ -16,6 +16,7 @@ import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError, isNetworkFailure, isNotFound } from '../../api/client';
 import { useProject, useRevision } from '../../api/queries';
 import type { Candidate, RevisionSummary } from '../../api/types';
+import { useIsPhone } from '../../shell/Header';
 import {
   Button,
   Icon,
@@ -35,6 +36,7 @@ import {
   ownerNoteWords,
   revisionStatus,
 } from './format';
+import { candidatePickerLabel } from './picker';
 import { useRestoreRevision } from './queries';
 import './versions.css';
 
@@ -98,6 +100,7 @@ function pickDefaultCandidate(candidates: Candidate[]): Candidate | null {
 
 export default function VersionsScreen() {
   useBodyScreen('versions');
+  const isPhone = useIsPhone();
   const { projectId = '' } = useParams();
   const projectQuery = useProject(projectId);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -117,6 +120,8 @@ export default function VersionsScreen() {
   const candidateParam = searchParams.get('candidate');
   const candidate =
     candidates.find((item) => item.id === candidateParam) ?? pickDefaultCandidate(candidates);
+  const candidateIndex = candidates.findIndex((item) => item.id === candidate?.id);
+  const candidatePosition = candidateIndex >= 0 ? candidateIndex + 1 : 1;
 
   const revisions = useMemo(
     () => (candidate === null ? [] : sortNewestFirst(candidate.revisions)),
@@ -153,7 +158,7 @@ export default function VersionsScreen() {
     const down = isEndpointDown(projectQuery.error);
     return (
       <div className="versions" data-testid={down ? 'versions-down' : 'versions-error'}>
-        <h1>Versions</h1>
+        {!isPhone ? <h1>Versions</h1> : null}
         <p className="muted versions__state-text">
           {down
             ? "Can't reach the studio server. Revisions are safe on the server; this page loads again when it is back."
@@ -215,27 +220,63 @@ export default function VersionsScreen() {
 
   return (
     <div className="versions" data-testid="versions">
-      <div className="versions__title-row">
-        <h1>{`${candidate?.title ?? 'Project'} · versions`}</h1>
-        <span className="mono versions__meta" data-testid="versions-meta">
-          {String(revisions.length)} revisions · nothing is ever overwritten
-        </span>
-      </div>
-      {candidates.length > 1 ? (
-        <fieldset className="versions__candidates" aria-label="Candidate">
-          {candidates.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`chip versions__candidate${candidate?.id === item.id ? ' chip--selected' : ''}`}
-              aria-pressed={candidate?.id === item.id}
-              onClick={() => selectCandidate(item.id)}
-            >
-              {item.title}
-            </button>
-          ))}
-        </fieldset>
-      ) : null}
+      {isPhone ? (
+        <>
+          {candidate !== null ? (
+            <div className="versions__video-picker">
+              <select
+                className="versions__video-picker-select"
+                data-testid="versions-video-picker"
+                aria-label="Video"
+                title={candidatePickerLabel(
+                  candidate.title,
+                  candidatePosition - 1,
+                  candidates.length,
+                )}
+                value={candidate.id}
+                onChange={(event) => selectCandidate(event.target.value)}
+              >
+                {candidates.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.title}
+                  </option>
+                ))}
+              </select>
+              <span className="versions__video-picker-count" aria-hidden="true">
+                {String(candidatePosition)} of {String(candidates.length)}
+              </span>
+              <Icon name="chevron-right" size={18} className="versions__picker-chevron" />
+            </div>
+          ) : null}
+          <span className="mono versions__meta versions__meta--phone" data-testid="versions-meta">
+            {String(revisions.length)} revisions · nothing is ever overwritten
+          </span>
+        </>
+      ) : (
+        <>
+          <div className="versions__title-row">
+            <h1>{`${candidate?.title ?? 'Project'} · versions`}</h1>
+            <span className="mono versions__meta" data-testid="versions-meta">
+              {String(revisions.length)} revisions · nothing is ever overwritten
+            </span>
+          </div>
+          {candidates.length > 1 ? (
+            <fieldset className="versions__candidates" aria-label="Candidate">
+              {candidates.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`chip versions__candidate${candidate?.id === item.id ? ' chip--selected' : ''}`}
+                  aria-pressed={candidate?.id === item.id}
+                  onClick={() => selectCandidate(item.id)}
+                >
+                  {item.title}
+                </button>
+              ))}
+            </fieldset>
+          ) : null}
+        </>
+      )}
 
       {revisions.length === 0 ? (
         <p className="muted" data-testid="versions-empty">
@@ -330,7 +371,7 @@ export default function VersionsScreen() {
             })}
           </div>
 
-          <div className="versions__preview">
+          <div className="versions__preview" hidden={isPhone}>
             <SectionLabel>
               {selected === null
                 ? 'PREVIEW'

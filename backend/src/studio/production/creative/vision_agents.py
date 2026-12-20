@@ -158,12 +158,12 @@ async def run_revision_compare(
                     "before_frame and after_frame must be supplied frame filenames: "
                     f"{sorted(filenames)}"
                 )
-            if outcome.quote != next(
+            # The quote is known from the request id: take it from there instead of asking the
+            # model to echo it exactly (seen live: a quote with odd punctuation, "Only show
+            # numbers. The narration says.", was retyped every retry and failed the revision).
+            outcome.quote = next(
                 request["quote"] for request in requests if str(request["id"]) == outcome.request_id
-            ):
-                raise ModelRetry(
-                    f"quote for {outcome.request_id} must be the owner's exact request quote"
-                )
+            )
         return out
 
     parts: list[Any] = [

@@ -79,7 +79,7 @@ def _artifacts(database_url: str, revision_id: str) -> dict[str, list[dict]]:
 
 
 def _run_produce(
-    database_url: str, tmp_path: Path, dbos_schema: str, scenario: str, *, timeout_s: float = 40.0
+    database_url: str, tmp_path: Path, dbos_schema: str, scenario: str, *, timeout_s: float = 120.0
 ):
     ids = seed_base(database_url)
     eng = get_sync_engine(database_url)

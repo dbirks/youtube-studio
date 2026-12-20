@@ -143,8 +143,13 @@ body[data-screen="conversation"] .shell-panel {
 }
 
 @media (max-width: 699px) {
+  body[data-screen="conversation"] .shell-main {
+    height: calc(100vh - var(--phone-header-height, var(--header-height)));
+    box-sizing: border-box;
+  }
   .conversation {
     padding: 12px;
+    box-sizing: border-box;
   }
   .conv__bubble,
   .conv__director {

@@ -323,19 +323,24 @@ test.describe('review: phone', () => {
     // No top bar on phone review; the back button sits on the video area
     // (visual review 3).
     await expect(page.getByTestId('shell-header')).toHaveCount(0);
-    await expect(page.getByLabel('Back')).toBeVisible();
+    await expect(page.getByLabel('Back', { exact: true })).toBeVisible();
     // Scene ticks on the scrubber (scenes 2–4 start after 0).
     await expect(page.locator('.scrubber__tick')).toHaveCount(3);
     await expect(page.getByTestId('phone-scene-label')).toHaveText(
       'Scene 1 of 4 · Remember every token',
     );
     await expect(page.getByTestId('phone-timecode')).toHaveText('0:00 / 0:06');
-    await expect(page.getByTestId('phone-pin-note')).toContainText('Remarks pin to 0:00');
-    // Nothing between the ticks and the scene row: the old "Growing shelf ·
-    // rev 3" line is gone and the scene row never touches the scrubber
-    // (visual review 4).
+    await expect(page.getByTestId('phone-pin-note')).toHaveCount(0); // small sheet: no pin line
+    // Round 5 (screen 20): the sheet opens small and carries the video
+    // thumbnails with the title and the "rev N · i of n ready" line — the
+    // switcher David could not find on the phone.
+    await expect(page.locator('[data-testid="phone-review"]')).toHaveAttribute(
+      'data-sheet',
+      'small',
+    );
+    await expect(page.getByTestId('phone-video-thumb')).toHaveCount(5);
+    await expect(page.getByTestId('phone-rev-line')).toHaveText('rev 3 · 3 of 5 ready');
     await expect(page.getByTestId('phone-candidate')).toHaveCount(0);
-    await expect(page.getByText(/· rev \d/)).toHaveCount(0);
     const scrubberBox = await page.locator('.phone-review__scrubber').boundingBox();
     const sceneRowBox = await page.locator('.phone-review__scene-row').boundingBox();
     expect(scrubberBox).not.toBeNull();
@@ -366,11 +371,17 @@ test.describe('review: phone', () => {
     await swipe(100, 260);
     await expect(review).toHaveAttribute('data-candidate', 'c1');
 
-    // Pull-up sheet: collapse via the handle, pull up again.
-    await page.getByLabel('Collapse sheet').click();
+    // Pull-up sheet: small by default (round 5, screen 20); the handle
+    // toggles between the two snap positions.
     await expect(page.locator('.phone-sheet__body')).toHaveCount(0);
     await page.getByLabel('Pull up sheet').click();
     await expect(page.locator('.phone-sheet__body')).toBeVisible();
+    await expect(page.locator('[data-testid="phone-review"]')).toHaveAttribute(
+      'data-sheet',
+      'tall',
+    );
+    await page.getByLabel('Collapse sheet').click();
+    await expect(page.locator('.phone-sheet__body')).toHaveCount(0);
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -386,15 +397,14 @@ test.describe('review: phone', () => {
     const videoBox = await page.locator('.phone-review__video-box').boundingBox();
     expect(sheetBox).not.toBeNull();
     expect(videoBox).not.toBeNull();
-    /* Usage review 2026-12 (design R2-phone-panel: sheet top 486 /
-     * bottom 0, video top 0). The sheet used to end at ~788, leaving a
-     * 56 px strip below — the container subtracted the header height that
-     * phone review does not have — and started at 560 instead of ~486.
-     * The safe-area inset lives inside the sheet's padding. */
+    /* Round 5 (screen 20): the sheet opens SMALL (about 240 px, content-
+     * driven) instead of the old expanded sheet that started at y≈486;
+     * it still reaches the bottom edge and the video still starts at the
+     * very top, filling the space above the sheet. */
     expect((sheetBox?.y ?? 0) + (sheetBox?.height ?? 0)).toBeGreaterThanOrEqual(843);
     expect(videoBox?.y ?? 99).toBeLessThanOrEqual(1);
-    expect(sheetBox?.y ?? 999).toBeGreaterThan(400);
-    expect(sheetBox?.y ?? 999).toBeLessThan(560);
+    expect(sheetBox?.y ?? 999).toBeGreaterThan(450);
+    expect(sheetBox?.y ?? 999).toBeLessThan(700);
     const paddingBottom = await page
       .locator('.phone-sheet')
       .evaluate((el) => getComputedStyle(el).paddingBottom);
@@ -431,7 +441,7 @@ test.describe('review: the feedback dock', () => {
     await expect(page.getByTestId('phone-review')).toBeVisible();
     const mic = page.getByTestId('phone-dock-mic');
     await expect(mic).toHaveAttribute('aria-label', 'Talk about this');
-    await expect(page.getByTestId('phone-pin-note')).toContainText('Remarks pin to 0:00');
+    await expect(page.getByTestId('phone-pin-note')).toHaveCount(0); // small sheet: no pin line
     await mic.click();
     await expect(page.getByTestId('phone-dock-status')).toContainText(/microphone/i, {
       timeout: 15_000,

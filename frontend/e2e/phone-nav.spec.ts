@@ -1,8 +1,8 @@
 /**
  * Phone navigation (walk item #3): Library and Settings are dead ends on a
  * 390px phone — no back, no menu. The phone header now has a back link
- * (Home for top-level pages) and a menu with Home, Library, Settings and
- * the current project, all at least 44px tall.
+ * (Home for top-level pages) and a menu with the round-5 destinations and
+ * the current project, as 56px rows.
  */
 
 import { expect, test } from '@playwright/test';
@@ -21,9 +21,9 @@ test('phone Library has a back link and a menu reaching Home, Library and Settin
   await expect(panel.getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/');
   await expect(panel.getByRole('link', { name: 'Library' })).toHaveAttribute('href', '/library');
   await expect(panel.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings');
-  // Every menu target is a 44px touch target.
+  // Every menu target is a 56px row (phone rule 10).
   for (const link of await panel.getByRole('link').all()) {
-    await expect(link).toHaveCSS('min-height', '44px');
+    await expect(link).toHaveCSS('min-height', '56px');
   }
   await panel.getByRole('link', { name: 'Settings' }).click();
   await expect(page).toHaveURL(/\/settings/);

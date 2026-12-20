@@ -345,3 +345,40 @@ Decisions made while building without David present, and what was observed. Newe
   (run-on sentences, config identifiers, "You asked for a plain verdict"): briefed publish-description. The revision
   that answered the spoken remark shows the side-by-side gates at 0:40 as asked, but 0:28-0:39.5 is an empty picture
   the final check did not flag and a repeated clause survived: briefed revise-checks (a revision gets the same checks).
+- 2026-12-19 23:40: 7fbbb83 is on main (gate E: backend 1467, vitest 266, e2e 394 passed / 19 skipped, databases
+  136/136) and deployed locally. Gate D had failed twice on real things, fixed before landing: a director reply linked
+  to its recording counted as a second voice note; a capture test closed its socket on a fixed 30 ms and raced a loaded
+  host. Spoken reviews sent to all four round-2 videos from Review with a fake mic: each dock showed the video, time,
+  scene and the director's reply. Reply text doubled a full stop ("stretch.'."): fixed with a test. Left as is: the
+  cleaned transcript can split a sentence ("Only show numbers. The narration says."); the revise step still read it
+  right.
+- 2026-12-20 00:10: round-2 revisions on 7fbbb83. "One Citation, One Origin" rev2 failed after rendering: the
+  before/after check asked the model to echo the owner's quote exactly, and a quote with odd punctuation ("Only show
+  numbers. The narration says.") was retyped on every retry. Fixed: the quote comes from the request; an unusable
+  comparison now keeps the video with "Not checked" instead of failing it. Retried on a local build with the fix.
+  Seen in frames: "Why a Lookup Beats a Calculation" rev3 fills the empty 0:28-0:39 with the token window and the row,
+  the repeated clause is gone; it labels an example row "row 4,281,903" (an invented index; illustrative, left).
+  "Where The Table Lives" rev2 is fully in frame but the example key reads "the of" (the scene planner invented it) and
+  0:23-0:29 barely moves (the new final check flagged it). "Key From Recent Tokens" rev2 shows the tokens from the
+  first second; 0:39-0:48 is sparse. Second remarks sent for those two. My own test driver had seeked before the video
+  loaded, so the first four remarks were filed at 0:00 (an artifact of the driver: a real seek goes through the app).
+- 2026-12-20 05:45: round-2 second pass, frames opened for all four. "One Citation, One Origin" rev2 (the retried
+  revision, on the comparison fix): invented row counts and the fragment label are gone; every spoken word matched.
+  "Key From Recent Tokens" rev3 shows the tokens being hashed at 0:42; the word check said "colon. That's" were missing,
+  but recognising 0:27-0:33 alone hears "...or a colon. That's a local pattern." (the full-length pass drops words).
+  "Where The Table Lives" rev3 uses the real key "the city"; 0:38-0:45 still stood still, so a third remark is running.
+  "Why a Lookup Beats a Calculation" rev3: the recogniser heard "EN gram" as n-gram twice in "Both the Engram system from
+  DeepSeek and the PLE system from Qwen use n-gram lookup"; the two words sound alike by nature, the sentence names
+  whose system each is and the picture labels them. Needs David's ear: is it clear to a listener?
+- 2026-12-20 06:30: design round 5 (ad99d73, phone fixes) is being built by four workers, started at the home-k8s
+  agent's request on David's behalf (the active /goal was not replaced; David sets goals). Done and checked against the
+  design PNGs: Library (27), headers/menu/Versions picker (rule 1, 10, 26), Settings index + section pages + save bar
+  (24, 25, rules 7, 8). Left as is: the phone Limits page also shows two real fields the design omits, including the
+  capture chunk size in raw bytes ("26214400"); a worker saw the e2e teardown's "database in use" once more despite the
+  retry (rerun clean, not reproduced; watch in the fresh-clone run).
+- 2026-12-20 06:50: round 2 settled, frames opened for all four in the local Docker app: "Why a Lookup Beats a
+  Calculation" rev3, "Where The Table Lives" rev4 (key "the city"; 0:38-0:45 now moves; final frame check passes),
+  "Key From Recent Tokens" rev3, "One Citation, One Origin" rev2. No name-tag piles, nothing cut off, Engram labelled
+  apart from n-gram (DeepSeek Engram vs Qwen's n-gram embedding tables). Open, all minor: the recogniser hears "EN gram"
+  as n-gram at times and "off-chip" as "off-ship"; a 0.32 s caption cue in Table Lives; an invented example row index in
+  Lookup. None approved or published: that is David's.

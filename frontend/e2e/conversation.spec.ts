@@ -132,14 +132,16 @@ test.describe('conversation', () => {
     await expect(page.getByTestId('conversation-empty')).toBeVisible();
   });
 
-  test('error state offers Try again and Back to Home', async ({ page }) => {
+  test('error state offers Try again without a second phone back link', async ({ page }) => {
     await mockApi(page, { state: 'down' });
     await page.goto('/conversation');
     const err = page.getByTestId('conversation-error');
     await expect(err).toBeVisible();
     await expect(err.getByRole('button', { name: 'Try again' })).toBeVisible();
     const back = err.getByRole('link', { name: 'Back to Home' });
-    await expect(back).toHaveAttribute('href', '/');
+    const isPhone = (page.viewportSize()?.width ?? 1440) < 700;
+    if (isPhone) await expect(back).toHaveCount(0);
+    else await expect(back).toHaveAttribute('href', '/');
   });
 
   test('project entry error state offers Try again and Back to Home', async ({ page }) => {
@@ -155,7 +157,6 @@ test.describe('conversation', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openConversation(page);
     for (const locator of [
-      page.locator('.conversation__back'),
       page.getByTestId('voice-note-play').first(),
       page.getByTestId('transcript-toggle').first(),
     ]) {

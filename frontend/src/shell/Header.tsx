@@ -92,8 +92,8 @@ function crumbLabel(crumb: Crumb, data: ShellData): string {
 
 /**
  * Phone menu: the side menu is hidden below 700px, so this is the only
- * way back to Home, Library, Settings and the current project. Every
- * target is at least 44px tall. Closes on navigation and on Escape.
+ * way to Home, Library, Publishing, Conversation, Settings and the current
+ * project. Rows are 56px tall. Closes on navigation and on Escape.
  */
 function PhoneMenu({ data, pathname }: { data: ShellData; pathname: string }) {
   const [open, setOpen] = useState(false);
@@ -108,17 +108,21 @@ function PhoneMenu({ data, pathname }: { data: ShellData; pathname: string }) {
     return () => document.removeEventListener('keydown', onKey);
   }, [open]);
   const projectMatch = /^\/projects\/([^/]+)/.exec(pathname);
-  const currentProject = projectMatch
-    ? data.activeProjects.find((item) => item.id === projectMatch[1])
-    : undefined;
+  const projectId = projectMatch?.[1];
+  const currentProject = projectId
+    ? data.activeProjects.find((item) => item.id === projectId)
+    : data.activeProjects[0];
+  const currentProjectId = projectId ?? currentProject?.id;
   const items: { to: string; label: string }[] = [
     { to: '/', label: 'Home' },
     { to: '/library', label: 'Library' },
+    { to: '/publishing', label: 'Publishing' },
+    { to: '/conversation', label: 'Conversation' },
     { to: '/settings', label: 'Settings' },
   ];
-  if (projectMatch) {
+  if (currentProjectId !== undefined) {
     items.push({
-      to: `/projects/${projectMatch[1]}/${currentProject?.hasVideo ? 'review' : 'research'}`,
+      to: `/projects/${currentProjectId}/${currentProject?.hasVideo ? 'review' : 'research'}`,
       label: currentProject?.name ?? 'Current project',
     });
   }
@@ -153,7 +157,8 @@ function PhoneMenu({ data, pathname }: { data: ShellData; pathname: string }) {
               className="phone-menu__link"
               onClick={() => setOpen(false)}
             >
-              {item.label}
+              <span className="phone-menu__label">{item.label}</span>
+              <Icon name="chevron-right" size={18} className="phone-menu__chevron" />
             </Link>
           ))}
         </nav>
@@ -174,8 +179,8 @@ export interface HeaderProps {
  *
  * Phone variants (visual review): Home shows only STUDIO and "N running"
  * (canvas R2-phone-home.dc.html); project Review has no top bar at all —
- * its back button sits on the video area. Elsewhere the breadcrumb
- * truncates and never overlaps the pill.
+ * its back button sits on the video area. Elsewhere the header carries the
+ * back target, page title, compact running count and menu.
  */
 export function Header({ data, crumbs, onShowShortcuts }: HeaderProps) {
   const isPhone = useIsPhone();
@@ -230,13 +235,21 @@ export function Header({ data, crumbs, onShowShortcuts }: HeaderProps) {
           </Link>
         ) : null}
         <span className="shell-header__phone-current" aria-current="page">
-          {current === undefined ? null : crumbLabel(current, data)}
+          {current === undefined
+            ? null
+            : /^\/projects\/[^/]+\/narrate$/.test(pathname)
+              ? 'Record narration'
+              : crumbLabel(current, data)}
         </span>
-        <div className="shell-header__spacer" />
         {running > 0 ? (
-          <Link to="/" className="running-pill" data-testid="running-pill">
+          <Link
+            to="/"
+            className="running-pill phone-running-count"
+            data-testid="running-pill"
+            aria-label={`${String(running)} running`}
+          >
             <span className="running-pill__dot" aria-hidden="true" />
-            {running} running
+            {running}
           </Link>
         ) : null}
         <PhoneMenu data={data} pathname={pathname} />

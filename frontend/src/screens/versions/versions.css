@@ -51,6 +51,47 @@
   border-color: var(--text);
 }
 
+/* Phone rule 3 / screen 26: one full-width video select, with the position
+   and chevron drawn beside it rather than a wrapping block of chips. */
+.versions__video-picker {
+  position: relative;
+  width: 100%;
+  flex: none;
+}
+.versions__video-picker-select {
+  appearance: none;
+  width: 100%;
+  height: 48px;
+  padding: 0 88px 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
+}
+.versions__video-picker-count {
+  position: absolute;
+  top: 0;
+  right: 40px;
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 13px;
+  pointer-events: none;
+}
+.versions__picker-chevron {
+  position: absolute;
+  top: 15px;
+  right: 12px;
+  color: var(--muted);
+  transform: rotate(90deg);
+  pointer-events: none;
+}
+
 /* Content: list + preview column (canvas: 340px) */
 .versions__content {
   display: flex;
@@ -217,6 +258,9 @@
 }
 
 /* Preview column */
+.versions__preview[hidden] {
+  display: none;
+}
 .versions__preview {
   flex: 0 0 340px;
   max-width: 100%;
@@ -291,6 +335,19 @@
 
 /* Phone: one column, no horizontal scroll, 44px targets */
 @media (max-width: 699px) {
+  .versions {
+    gap: 12px;
+  }
+  .versions__meta--phone {
+    font-size: 13px;
+  }
+  .versions__row {
+    padding: 12px;
+    border-radius: var(--radius-card);
+  }
+  .versions__row-date {
+    display: none;
+  }
   .versions__content {
     flex-direction: column;
     gap: 20px;

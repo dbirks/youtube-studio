@@ -1,35 +1,45 @@
 /**
- * Phone review (handoff 14, canvas R2-phone-panel.dc.html): video at the top
- * letterboxed on the grey, back button on the video area (the shell header
- * is gone on this screen), scrubber with scene ticks and "Scene 2 of 4 ·
- * name" plus timecode under it — nothing between the ticks and the scene
- * row — swipe left/right between candidates, and a pull-up sheet with the
- * same chips and the Now content plus the mic.
+ * Phone review (handoff 20–23, round 5): the video fills everything above
+ * a small sheet; the sheet (PhoneSheet.tsx) carries the video thumbnails,
+ * the scrubber with scene ticks and the transport. Back button on the
+ * video area (the shell header is gone on this screen), swipe left/right
+ * between candidates (kept from handoff 14), and a first-visit hint
+ * ("Swipe sideways or tap a thumbnail", screen 23) shown once and
+ * remembered in localStorage.
  */
 
-import { type RefObject, type TouchEvent, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type RefObject,
+  type TouchEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Link, useParams } from 'react-router';
 import { useRevisionRetry, useRevisionStop } from '../../api/queries';
 import type { CaptureController, CaptureSnapshot } from '../../capture/controller';
-import { CaptureStateBanners } from '../../capture/states';
 import { RevisionFailure } from '../../ui';
-import { formatClock } from '../capture/useCaptureController';
-import { formatTimecode, formatTimecodeRange } from '../home/format';
-import { serverLine } from './FeedbackDock';
 import { MissingVideo } from './MissingVideo';
-import { Scrubber } from './Scrubber';
-import {
-  PanelClaimsBody,
-  PanelDirectorBody,
-  PanelModelBody,
-  PanelScriptBody,
-  sceneFactText,
-} from './SidePanel';
+import { PhoneSheet } from './PhoneSheet';
 import { isStoppableRevision, isStoppedRevision, STOPPED_DETAIL } from './stop';
 import { usePlayheadClock } from './usePlayheadClock';
-import { PANEL_SECTIONS, type ReviewModel } from './useReview';
+import type { ReviewModel } from './useReview';
 
 const SWIPE_THRESHOLD_PX = 50;
+
+/** Screen 23: the switch hint shows once, then is remembered. */
+const HINT_KEY = 'studio:phone-review-hint:seen';
+
+function hintSeenInitially(): boolean {
+  try {
+    return window.localStorage.getItem(HINT_KEY) === '1';
+  } catch {
+    /* Storage blocked (private mode): do not nag, just skip the hint. */
+    return true;
+  }
+}
 
 export interface PhoneReviewProps {
   model: ReviewModel;
@@ -39,7 +49,7 @@ export interface PhoneReviewProps {
   onTogglePlay: () => void;
   controller: CaptureController;
   snapshot: CaptureSnapshot;
-  /** True while a review session is live (handoff 14: the mic in the sheet). */
+  /** True while a review session is live (handoff 22: the mic in the sheet). */
   recording: boolean;
   onTalkToggle: () => void;
 }
@@ -55,7 +65,7 @@ export function PhoneReview({
   recording,
   onTalkToggle,
 }: PhoneReviewProps) {
-  const { revision, durationMs, timeMs, activeScene, activeLine } = model;
+  const { revision, durationMs } = model;
   /* Only used by the no-video state: the research link needs the project id. */
   const { projectId = '' } = useParams<{ projectId: string }>();
 
@@ -68,7 +78,6 @@ export function PhoneReview({
     video.volume = recording ? 0.25 : 1;
   }, [recording, videoRef, revision?.state]);
 
-  const startTouchX = useRef<number | null>(null);
   /* A ready revision can still have no video file: the notice replaces the
      black player, and a file that fails to load gets the same notice
      (usage review 2026-12). The hooks sit above the no-video early
@@ -95,18 +104,59 @@ export function PhoneReview({
   );
   usePlayheadClock(videoRef, clockHandlers, revision?.state === 'ready', revision?.id ?? '');
 
-  const sceneIndex =
-    revision !== null && activeScene !== null
-      ? revision.scenes.findIndex((scene) => scene.id === activeScene.id)
-      : -1;
+  /* Screen 23: the first-visit hint. Marked seen on the first video
+     switch (thumbnail tap or swipe) or sheet interaction. */
+  const [hintSeen, setHintSeen] = useState(hintSeenInitially);
+  const markHintSeen = useCallback((): void => {
+    setHintSeen((seen) => {
+      if (!seen) {
+        try {
+          window.localStorage.setItem(HINT_KEY, '1');
+        } catch {
+          /* Storage blocked: the hint stays unremembered for this visit. */
+        }
+      }
+      return true;
+    });
+  }, []);
 
-  /* The sent/reply line for the sheet (small-ui-left item 4): the same
-     wording the desktop FeedbackDock shows — "Sent to the director." until
-     the director's reply arrives, then the reply itself. */
-  const sentLine = snapshot.state === 'sent' ? serverLine(snapshot) : null;
-  const hasReply =
-    snapshot.serverStatus?.reply !== null && snapshot.serverStatus?.reply !== undefined;
+  /* A thumbnail tap (or a same-video restart) starts the new video at
+     0:00 and plays it (handoff 20 + acceptance: "tapping the second
+     thumbnail plays the second video"). The ref bridges the click and
+     the re-render that swaps the video source. Switching candidates
+     re-fetches the revision, so the start waits for a playable revision:
+     consuming the ref while the revision query is still empty (the brief
+     no-video flash) would lose the start. */
+  const pendingStartRef = useRef(false);
+  useEffect(() => {
+    if (!pendingStartRef.current) return;
+    if (revision === null || revision.state !== 'ready') return;
+    const video = videoRef.current;
+    if (video === null) return;
+    pendingStartRef.current = false;
+    video.currentTime = 0;
+    void video.play().catch(() => {});
+  }, [revision, videoRef]);
 
+  const pickVideo = useCallback(
+    (candidateId: string): void => {
+      markHintSeen();
+      if (candidateId === model.candidateId) {
+        const video = videoRef.current;
+        if (video !== null) {
+          video.currentTime = 0;
+          void video.play().catch(() => {});
+        }
+        onTimeChange(0, 'seek');
+        return;
+      }
+      pendingStartRef.current = true;
+      model.selectCandidate(candidateId);
+    },
+    [markHintSeen, model, onTimeChange, videoRef],
+  );
+
+  const startTouchX = useRef<number | null>(null);
   const handleTouchStart = (event: TouchEvent<HTMLDivElement>): void => {
     const x = event.touches[0]?.clientX ?? event.changedTouches[0]?.clientX ?? null;
     startTouchX.current = x;
@@ -122,8 +172,14 @@ export function PhoneReview({
     if (start === null) return;
     const endX = event.changedTouches[0]?.clientX ?? lastTouchX.current ?? start;
     const dx = endX - start;
-    if (dx <= -SWIPE_THRESHOLD_PX) model.selectNeighbor(1);
-    if (dx >= SWIPE_THRESHOLD_PX) model.selectNeighbor(-1);
+    if (dx <= -SWIPE_THRESHOLD_PX) {
+      markHintSeen();
+      model.selectNeighbor(1);
+    }
+    if (dx >= SWIPE_THRESHOLD_PX) {
+      markHintSeen();
+      model.selectNeighbor(-1);
+    }
   };
 
   const seekTo = (ms: number): void => {
@@ -161,6 +217,7 @@ export function PhoneReview({
   const playable = revision.state === 'ready';
   const hasVideo = revision.video_url !== null && revision.video_url !== '';
   const showPlayer = playable && hasVideo && !videoErrored;
+  const showHint = !hintSeen && model.candidates.length > 1;
 
   return (
     <div
@@ -168,6 +225,7 @@ export function PhoneReview({
       data-testid="phone-review"
       data-candidate={model.candidate?.id ?? ''}
       data-revision-state={revision.state}
+      data-sheet={model.sheetExpanded ? 'tall' : 'small'}
     >
       <div
         className="phone-review__stage-wrap"
@@ -274,166 +332,25 @@ export function PhoneReview({
             )}
           </div>
         )}
-      </div>
-
-      {/* Only the parts that exist: no scrubber, ticks or scene times for a
-          video that does not exist (visual review 7). */}
-      {showPlayer ? (
-        <div className="phone-review__controls">
-          <Scrubber
-            timeMs={timeMs}
-            durationMs={durationMs}
-            onSeek={seekTo}
-            ariaLabel="Video position"
-            ticks={revision.scenes.map((scene) => ({ ms: scene.start_ms }))}
-            className="phone-review__scrubber"
-          />
-          <div className="phone-review__scene-row">
-            <span className="phone-review__scene" data-testid="phone-scene-label">
-              {/* Before the first scene there is nothing to say (usage
-                  review 2026-12): the row stays empty instead of
-                  claiming "No scene yet" while scenes exist later. */}
-              {sceneIndex >= 0
-                ? `Scene ${sceneIndex + 1} of ${revision.scenes.length} · ${activeScene?.title ?? ''}`
-                : null}
-            </span>
-            <span className="phone-review__time mono" data-testid="phone-timecode">
-              {formatTimecodeRange(timeMs, durationMs)}
-            </span>
-          </div>
-        </div>
-      ) : (
-        <div className="phone-review__controls phone-review__controls--static">
-          <span className="phone-review__state mono" data-testid="phone-revision-state">
-            rev {revision.number} ·{' '}
-            {revision.state === 'failed'
-              ? 'failed'
-              : revision.progress !== null
-                ? `${revision.state} ${Math.round(revision.progress * 100)}%`
-                : revision.state}
-          </span>
-        </div>
-      )}
-
-      <section className={`phone-sheet${model.sheetExpanded ? '' : ' phone-sheet--collapsed'}`}>
-        <button
-          type="button"
-          className="phone-sheet__handle"
-          aria-expanded={model.sheetExpanded}
-          aria-label={model.sheetExpanded ? 'Collapse sheet' : 'Pull up sheet'}
-          onClick={() => model.setSheetExpanded(!model.sheetExpanded)}
-        />
-        <div className="phone-sheet__chips" role="tablist" aria-label="Panel sections">
-          {PANEL_SECTIONS.map((section) => (
-            <button
-              key={section.id}
-              type="button"
-              role="tab"
-              aria-selected={model.panelSection === section.id}
-              className={`panel-chip${model.panelSection === section.id ? ' panel-chip--active' : ''}`}
-              onClick={() => {
-                model.setPanelSection(section.id);
-                if (!model.sheetExpanded) model.setSheetExpanded(true);
-              }}
-            >
-              {section.label}
-            </button>
-          ))}
-        </div>
-        {model.sheetExpanded ? (
-          <div className="phone-sheet__body">
-            <div className="phone-sheet__content" data-testid={`phone-panel-${model.panelSection}`}>
-              {model.panelSection === 'now' ? (
-                <>
-                  <div className="panel-block">
-                    <span className="section-label">SAYING</span>
-                    <p className="phone-sheet__saying">
-                      {activeLine !== null
-                        ? `“${(activeLine.written || activeLine.spoken).trim()}”`
-                        : '—'}
-                    </p>
-                  </div>
-                  {activeScene !== null && sceneFactText(activeScene.simplifies) !== '' ? (
-                    <div className="panel-block">
-                      <span className="section-label">WHERE THE PICTURE SIMPLIFIES</span>
-                      <p className="phone-sheet__simplifies text-2">
-                        {sceneFactText(activeScene.simplifies)}
-                      </p>
-                    </div>
-                  ) : null}
-                </>
-              ) : model.panelSection === 'model' ? (
-                <PanelModelBody revision={revision} />
-              ) : model.panelSection === 'claims' ? (
-                <PanelClaimsBody claims={revision.claims} />
-              ) : model.panelSection === 'script' ? (
-                <PanelScriptBody script={revision.script} activeLineId={activeLine?.id ?? null} />
-              ) : (
-                <PanelDirectorBody
-                  cards={model.projectQuery.data?.cards ?? []}
-                  messages={model.projectQuery.data?.messages ?? []}
-                />
-              )}
-            </div>
-            <div className="phone-sheet__mic-row">
-              <span className="muted" data-testid="phone-pin-note">
-                {recording
-                  ? `Recording · ${formatClock(snapshot.elapsedMs)} · saved through ${formatClock(snapshot.savedThroughMs)}`
-                  : `Remarks pin to ${formatTimecode(timeMs)} and this panel`}
-              </span>
-              <button
-                type="button"
-                className={`mic${recording ? ' mic--recording' : ''}`}
-                aria-label={recording ? 'Stop the review session' : 'Talk about this'}
-                data-testid="phone-dock-mic"
-                onClick={onTalkToggle}
-              >
-                <svg
-                  width="22"
-                  height="22"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="var(--on-record)"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  aria-hidden="true"
-                >
-                  <rect x="9" y="3" width="6" height="11" rx="3" />
-                  <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-                </svg>
-              </button>
-            </div>
-            {snapshot.state === 'error' && snapshot.error !== null ? (
-              <p className="dock__status muted" data-testid="phone-dock-status">
-                {snapshot.error}
-              </p>
-            ) : null}
-            {/* The sent/reply line the desktop dock shows (small-ui-left
-                item 4): phone used to show nothing after a remark was sent. */}
-            {sentLine !== null ? (
-              <p className="dock__status muted" data-testid="phone-dock-status">
-                {hasReply ? (
-                  <span className="dock__reply" data-testid="phone-dock-reply">
-                    {sentLine}
-                  </span>
-                ) : (
-                  sentLine
-                )}
-                {hasReply ? (
-                  <Link
-                    className="dock__reply-link"
-                    to="/conversation"
-                    data-testid="phone-dock-reply-link"
-                  >
-                    Open the conversation →
-                  </Link>
-                ) : null}
-              </p>
-            ) : null}
-            <CaptureStateBanners controller={controller} snapshot={snapshot} />
+        {showHint ? (
+          <div className="phone-review__hint-layer" data-testid="phone-review-hint">
+            <span className="phone-review__hint-text">Swipe sideways or tap a thumbnail</span>
+            <span className="phone-review__hint-tab" aria-hidden="true" />
           </div>
         ) : null}
-      </section>
+      </div>
+
+      <PhoneSheet
+        model={model}
+        recording={recording}
+        snapshot={snapshot}
+        controller={controller}
+        showPlayer={showPlayer}
+        onTogglePlay={onTogglePlay}
+        onSeek={seekTo}
+        onTalkToggle={onTalkToggle}
+        onPickVideo={pickVideo}
+      />
     </div>
   );
 }

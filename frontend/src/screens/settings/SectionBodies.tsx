@@ -61,11 +61,12 @@ export function ModelsSection() {
     <SectionShell
       title="Models and endpoints"
       intro="Where speech and word-check models run. Endpoints stay local unless you point them elsewhere."
-      dirty={form.dirty}
+      changeCount={form.changeCount}
       status={form.status}
       errorMessage={form.errorMessage}
       updatedAt={form.query.data?.updated_at ?? null}
       onSave={form.onSave}
+      onUndo={form.undo}
     >
       <TextField
         label="Inference endpoint"
@@ -122,11 +123,12 @@ export function ProactiveSection() {
     <SectionShell
       title="Proactive work"
       intro="The director can look for ideas on its own schedule. It never publishes; it only suggests."
-      dirty={form.dirty}
+      changeCount={form.changeCount}
       status={form.status}
       errorMessage={form.errorMessage}
       updatedAt={form.query.data?.updated_at ?? null}
       onSave={form.onSave}
+      onUndo={form.undo}
     >
       <label className="settings__check">
         <input
@@ -182,11 +184,12 @@ export function LimitsSection() {
     <SectionShell
       title="Limits and queues"
       intro="How much work runs at once and when recording pauses on silence."
-      dirty={form.dirty}
+      changeCount={form.changeCount}
       status={form.status}
       errorMessage={form.errorMessage}
       updatedAt={form.query.data?.updated_at ?? null}
       onSave={form.onSave}
+      onUndo={form.undo}
     >
       <NumberField
         label="Concurrent tasks at most"

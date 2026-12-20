@@ -70,7 +70,8 @@ test.describe('settings: menu and sections', () => {
     // another voice stops the first.
     const bella = page.getByTestId('settings-voice-play-kokoro-82m-af-bella');
     await bella.click();
-    await expect(bella).toHaveAttribute('data-state', 'loading');
+    // "loading" can last less than one poll (seen in a gate): accept it or "playing", then wait for playing.
+    await expect(bella).toHaveAttribute('data-state', /^(loading|playing)$/);
     await expect(bella).toHaveAttribute('data-state', 'playing');
     const heart = page.getByTestId('settings-voice-play-kokoro-82m-af-heart');
     await heart.click();
@@ -161,9 +162,14 @@ test.describe('settings: menu and sections', () => {
     await page.screenshot({ path: `${SCREENSHOTS}/settings-channel-desktop.png`, fullPage: true });
   });
 
-  test('phone: menu wraps, one column, no horizontal scroll', async ({ page }) => {
+  test('phone: a section page has no menu and does not repeat the title', async ({ page }) => {
     await openSettings(page, PHONE, 'guidance');
-    await expect(page.getByTestId('settings-menu')).toBeVisible();
+    // Round 5 (screen 24/25): the menu is desktop-only. The phone landing is
+    // the grouped index; each section is its own page whose header back goes
+    // to the index (rule 1: the body does not repeat the title).
+    await expect(page.getByTestId('settings-menu')).toHaveCount(0);
+    await expect(page.getByTestId('shell-header')).toContainText('Guidance');
+    await expect(page.locator('.settings__section-head h2')).toHaveCount(0);
     await expectNoHorizontalScroll(page);
     await page.screenshot({
       path: `${SCREENSHOTS}/settings-guidance-phone.png`,

@@ -82,14 +82,14 @@ test.describe('versions: ready project', () => {
     await page.screenshot({ path: `${SCREENSHOTS}/versions-ready-1280x800.png` });
   });
 
-  test('phone: one column, no horizontal scroll, 44px targets', async ({ page }) => {
+  test('phone: one picker, revision rows, no duplicate title or preview', async ({ page }) => {
     await openVersions(page, PHONE);
     await expect(page.getByTestId('versions')).toBeVisible();
     await expectNoHorizontalScroll(page);
-    // The newest revision has no restore; pick an older one to check targets.
-    await page.locator('[data-testid="versions-row"][data-revision-id="r1"]').click();
-    const button = await page.getByTestId('versions-restore').boundingBox();
-    expect(button?.height ?? 0).toBeGreaterThanOrEqual(44);
+    await expect(page.locator('h1')).toHaveCount(0);
+    await expect(page.getByTestId('versions-video-picker')).toBeVisible();
+    await expect(page.locator('.versions__preview')).toBeHidden();
+    await expect(page.getByTestId('versions-row')).toHaveCount(5);
     await page.screenshot({ path: `${SCREENSHOTS}/versions-ready-390x844.png` });
   });
 });

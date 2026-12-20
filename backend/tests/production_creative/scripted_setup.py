@@ -768,8 +768,16 @@ def make_model_factory(scenario: str = "happy"):
                     frames.setdefault(request_id, {})[side.lower()] = filename
                 statuses = ["done", "partly", "not_done"]
                 outcomes = []
+                if scenario == "revise_compare_unusable":
+                    # Never a valid answer: no outcomes at all, on every retry.
+                    return ModelResponse(
+                        parts=[ToolCallPart(tool_name, {"outcomes": [], "summary": "x"})]
+                    )
                 for index, (request_id, at_ms) in enumerate(request_ids):
                     quote = quotes[index] if index < len(quotes) else ""
+                    if scenario == "revise_compare_retyped_quote":
+                        # Seen live: the model tidies the owner's punctuation.
+                        quote = quote.replace(". ", " ").rstrip(".") + "!"
                     status = (
                         statuses[index % len(statuses)]
                         if scenario in ("revise_compare_mixed", "revise_compare_partly")

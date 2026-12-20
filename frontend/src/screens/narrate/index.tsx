@@ -28,6 +28,7 @@ import {
 import type { NarrationSegment, RevisionSummary } from '../../api/types';
 import { CaptureLiveBanners, CaptureSessionBanners } from '../../capture/states';
 import type { CaptureKind } from '../../capture/types';
+import { useIsPhone } from '../../shell/Header';
 import { ProjectNotFound } from '../../ui';
 import {
   formatClock,
@@ -111,6 +112,7 @@ function isEndpointDown(error: unknown): boolean {
 }
 
 export default function NarrateScreen() {
+  const isPhone = useIsPhone();
   const { projectId = '' } = useParams<{ projectId: string }>();
   const [searchParams] = useSearchParams();
   const projectQuery = useProject(projectId);
@@ -350,7 +352,7 @@ export default function NarrateScreen() {
       : isEndpointDown(revisionQuery.error);
     return (
       <div className="narrate" data-testid="narrate-error">
-        <h1>Record narration</h1>
+        {!isPhone ? <h1>Record narration</h1> : null}
         <p className="muted">
           {down
             ? "Can't reach the studio server. Your script and takes are safe; this page loads again when the server is back."
@@ -364,9 +366,11 @@ export default function NarrateScreen() {
           >
             Try again
           </button>
-          <Link className="btn btn--md btn--quiet" to={`/projects/${projectId}/review`}>
-            Back to Review
-          </Link>
+          {!isPhone ? (
+            <Link className="btn btn--md btn--quiet" to={`/projects/${projectId}/review`}>
+              Back to Review
+            </Link>
+          ) : null}
         </div>
       </div>
     );
@@ -374,14 +378,16 @@ export default function NarrateScreen() {
   if (revision === null) {
     return (
       <div className="narrate" data-testid="narrate-empty">
-        <h1>Record narration</h1>
+        {!isPhone ? <h1>Record narration</h1> : null}
         <p className="muted">
           No revision to narrate yet. The director writes the script first; then the teleprompter
           and the takes live here.
         </p>
-        <Link className="btn btn--md btn--secondary" to="/">
-          Back to Home
-        </Link>
+        {!isPhone ? (
+          <Link className="btn btn--md btn--secondary" to="/">
+            Back to Home
+          </Link>
+        ) : null}
       </div>
     );
   }
@@ -406,10 +412,12 @@ export default function NarrateScreen() {
   return (
     <div className="narrate" data-testid="narrate">
       <div className="narrate__head">
-        <Link to={`/projects/${projectId}/review`} className="narrate__back">
-          ← Review
-        </Link>
-        <h1>Record narration</h1>
+        {!isPhone ? (
+          <Link to={`/projects/${projectId}/review`} className="narrate__back">
+            ← Review
+          </Link>
+        ) : null}
+        {!isPhone ? <h1>Record narration</h1> : null}
         <span className="mono narrate__meta">
           {videoTitle} · rev {revision.number}
           {durationMs > 0 ? ` · ${formatTimecode(durationMs)}` : ''}

@@ -717,14 +717,17 @@ body[data-screen="review"] .shell-panel {
     padding: 0;
   }
 }
+/* Phone review (handoff 20–23, round 5): the video fills everything above
+   the sheet; the sheet has exactly two snap positions (small by default,
+   tall at ~60 %). Height is driven inline by PhoneSheet.tsx; the CSS only
+   styles and animates it. */
 .phone-review {
   display: flex;
   flex-direction: column;
   /* The phone review has no shell header (the back button sits on the
-     stage), so the screen fills the whole viewport: the sheet used to end
-     ~56 px above the bottom edge, leaving a strip (usage review
-     2026-12). */
-  min-height: 100dvh;
+     stage), so the screen fills the whole viewport. */
+  height: 100dvh;
+  overflow: hidden;
   position: relative;
   min-width: 0;
 }
@@ -743,13 +746,17 @@ body[data-screen="review"] .shell-panel {
 .phone-review__empty-col .phone-review__empty {
   padding: 0;
 }
+/* The video box resizes to the space above the sheet rather than sitting
+   under it (build note, handoff round 5): the stage is the flexible row
+   and the box keeps 9:16 inside it. */
 .phone-review__stage-wrap {
   position: relative;
+  flex: 1;
+  min-height: 0;
   display: flex;
   justify-content: center;
-  /* The design puts the video at the very top (R2-phone-panel: top 0);
-     an 8 px top padding sat the video 8 px lower than the design (usage
-     review 2026-12). */
+  align-items: center;
+  /* The design puts the video at the very top (R3-review-peek: top 0). */
   padding: 0 16px;
 }
 .phone-review__back {
@@ -768,7 +775,8 @@ body[data-screen="review"] .shell-panel {
   z-index: 2;
 }
 .phone-review__video-box {
-  width: min(240px, calc(100vw - 32px));
+  height: 100%;
+  max-width: 100%;
   aspect-ratio: 9 / 16;
   overflow: hidden;
   background: var(--bg);
@@ -781,6 +789,10 @@ body[data-screen="review"] .shell-panel {
   cursor: pointer;
 }
 .phone-review__video-box--static {
+  width: min(240px, 100%);
+  height: auto;
+  max-height: 100%;
+  aspect-ratio: 9 / 16;
   border: 1px dashed var(--line-strong);
   border-radius: 8px;
   display: flex;
@@ -808,20 +820,234 @@ body[data-screen="review"] .shell-panel {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.phone-review__controls {
-  padding: 6px 16px 0;
+/* Screen 23: the first-visit hint over the video plus the slim edge tab.
+   Pointer-transparent so swiping the video still switches candidates. */
+.phone-review__hint-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.phone-review__hint-text {
+  position: absolute;
+  left: 50%;
+  top: 45%;
+  transform: translateX(-50%);
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--raised);
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.phone-review__hint-tab {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 84px;
+  border-radius: 8px 0 0 8px;
+  background: var(--raised);
+  opacity: 0.6;
+}
+/* Tall position: the mini player keeps its scrubber between the video and
+   the sheet (canvas R3-review-expanded: scrubber block at top 298). */
+.phone-review__mini {
+  padding: 8px 16px 10px;
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
-/* Non-ready revisions keep only the parts that exist: a rev line, no ticks
-   or scene times (visual review 7). */
-.phone-review__controls--static {
-  padding-bottom: 8px;
+.phone-review__mini .phone-sheet__scrub {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
-.phone-review__state {
+.phone-sheet {
+  flex: none;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  border-radius: 16px 16px 0 0;
+  /* The safe-area inset lives INSIDE the sheet: the panel reaches the
+     bottom edge of the screen and the content stays above the home
+     indicator (usage review 2026-12). */
+  padding: 10px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  overflow: hidden;
+  position: relative;
+}
+/* Snap animation between the two positions; PhoneSheet.tsx drops the
+   class while dragging and entirely under prefers-reduced-motion. */
+.phone-sheet--snap {
+  transition: height 240ms ease;
+}
+.phone-sheet__inner {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.phone-sheet__handle {
+  align-self: center;
+  position: relative;
+  width: 64px;
+  min-height: 44px;
+  margin: -13px 0 -13px;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.phone-sheet__handle::before {
+  content: "";
+  width: 40px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+/* The draggable sheet header in the tall position (title + scene/time). */
+.phone-sheet__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.phone-sheet__title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.phone-sheet__scene {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+/* Screen 22, the talking row: what remarks pin to, with Pause. */
+.phone-talking {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--raised);
+}
+.phone-talking__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--record);
+  flex: none;
+}
+.phone-talking__text {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.phone-talking__text strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.phone-talking__pause {
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  color: var(--text-2);
+  text-decoration: underline;
+  padding: 10px 4px;
+  min-height: 44px;
+}
+/* Screen 20: the project's videos as thumbnails — the playing one ringed,
+   rendering ones dashed with %. The ::after gives the 30 px thumbs a
+   44 px-wide touch target without changing the drawn row (rule 9). */
+.phone-thumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.phone-thumb {
+  position: relative;
+  width: 30px;
+  height: 53px;
+  flex: none;
+  border: 0;
+  padding: 0;
+  border-radius: 6px;
+  background: var(--surface);
+  outline: 1px solid var(--line-strong);
+  opacity: 0.75;
+}
+.phone-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: 6px;
+}
+.phone-thumb--playing {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  opacity: 1;
+}
+.phone-thumb--pending {
+  outline: 1px dashed var(--line-strong);
+  opacity: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.phone-thumb::after {
+  content: "";
+  position: absolute;
+  inset: -4px -7px;
+}
+.phone-thumb__pending {
+  font-size: 10px;
+  color: var(--muted);
+}
+.phone-thumb__blank {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--raised);
+  border-radius: 6px;
+}
+.phone-thumbs__meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 4px;
+}
+.phone-thumbs__title {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.phone-thumbs__rev {
   font-size: 11px;
-  color: var(--label);
+  color: var(--muted);
+}
+/* The scrubber with scene ticks and the scene/time row (handoff 14, kept:
+   nothing between the ticks and the scene row — visual review 4). */
+.phone-sheet__scrub {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 .phone-review__scene-row {
   display: flex;
@@ -839,47 +1065,6 @@ body[data-screen="review"] .shell-panel {
   color: var(--muted);
   white-space: nowrap;
 }
-.phone-sheet {
-  margin-top: auto;
-  background: var(--panel);
-  border-top: 1px solid var(--line);
-  border-radius: 16px 16px 0 0;
-  /* The safe-area inset lives INSIDE the sheet: the panel reaches the
-     bottom edge of the screen and the content stays above the home
-     indicator (usage review 2026-12). */
-  padding: 10px 16px calc(24px + env(safe-area-inset-bottom, 0px));
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-/* Expanded, the sheet fills from the controls to the bottom edge (the
-   design pins it at top 486 / bottom 0); collapsed it stays a small bar
-   at the bottom. */
-.phone-sheet:not(.phone-sheet--collapsed) {
-  flex: 1;
-  margin-top: 0;
-}
-.phone-sheet--collapsed {
-  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-}
-.phone-sheet__handle {
-  align-self: center;
-  width: 72px;
-  min-height: 44px;
-  margin: -13px 0 -13px;
-  border: 0;
-  background: transparent;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.phone-sheet__handle::before {
-  content: "";
-  width: 40px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--line-strong);
-}
 .phone-sheet__chips {
   display: flex;
   gap: 6px;
@@ -891,7 +1076,6 @@ body[data-screen="review"] .shell-panel {
 .phone-sheet__body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
   flex: 1;
   min-height: 0;
 }
@@ -901,6 +1085,7 @@ body[data-screen="review"] .shell-panel {
   gap: 10px;
   overflow-y: auto;
   min-height: 0;
+  flex: 1;
 }
 .phone-sheet__saying {
   font-size: 16px;
@@ -912,20 +1097,104 @@ body[data-screen="review"] .shell-panel {
   line-height: 1.45;
   margin: 0;
 }
-.phone-sheet__mic-row {
-  /* Bottom of the expanded sheet, as in the design (R2-phone-panel). */
-  margin-top: auto;
+/* The transport: −5 s, play/pause, +5 s, mic (screens 20–22). While
+   talking it grows the level, elapsed and "saved through" cluster. */
+.phone-transport {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  margin-top: auto;
 }
-.phone-sheet__mic-row span {
+.phone-transport__seek {
+  width: 44px;
+  height: 44px;
+  border-radius: 22px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-2);
+  flex: none;
+}
+.phone-transport__play {
+  width: 52px;
+  height: 52px;
+  border-radius: 26px;
+  border: 0;
+  background: var(--text);
+  color: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.phone-transport button:disabled {
+  opacity: 0.4;
+}
+.phone-transport__spacer {
   flex: 1;
-  font-size: 13px;
+}
+.phone-transport__talk {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.phone-transport__talk-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.phone-transport__elapsed {
+  font-size: 12px;
+  color: var(--needs-you);
+}
+.phone-transport__saved {
+  font-size: 11px;
+  color: var(--muted);
+}
+.phone-level {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 18px;
+}
+.phone-level__bar {
+  width: 3px;
+  border-radius: 1px;
+  background: var(--ok);
+}
+.phone-level__bar--dim {
+  background: var(--line-strong);
+}
+.phone-level__text {
+  font-size: 12px;
+  color: var(--text-2);
 }
 .phone-sheet .mic {
   width: 56px;
   height: 56px;
+}
+/* The stop square on the recording mic (canvas R3-review-talking). */
+.phone-dock-mic__stop {
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  background: var(--on-record);
+}
+/* The anchor line when not talking (kept from handoff 14: "Remarks pin to
+   0:14 and this panel"). */
+.phone-pin-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .phone-sheet--snap {
+    transition: none;
+  }
 }
 
 /* Stop for a video being made (contract: POST /api/revisions/{id}/stop):

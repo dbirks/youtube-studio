@@ -57,11 +57,12 @@ export function ChannelSection() {
           ? 'The channel new videos go to, and the defaults every publish starts with.'
           : 'No channel is connected yet. Until then, publishing offers a download instead of an upload.'
       }
-      dirty={form.dirty}
+      changeCount={form.changeCount}
       status={form.status}
       errorMessage={form.errorMessage}
       updatedAt={form.query.data?.updated_at ?? null}
       onSave={form.onSave}
+      onUndo={form.undo}
     >
       <TextField
         label="Channel title"

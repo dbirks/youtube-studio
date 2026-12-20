@@ -26,6 +26,7 @@ import { ApiError, apiGet } from '../../api/client';
 import { useCaptureRetry } from '../../api/queries';
 import type { Message, MessagesResponse } from '../../api/types';
 import { CardView } from '../../cards';
+import { useIsPhone } from '../../shell/Header';
 import { Button } from '../../ui';
 import { formatClock, formatSpoken } from '../home/format';
 import './conversation.css';
@@ -222,6 +223,7 @@ function MessageRow({ message }: { message: Message }) {
 }
 
 export default function ConversationScreen() {
+  const isPhone = useIsPhone();
   const conversation = useConversation();
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrolledToBottom = useRef(false);
@@ -273,10 +275,12 @@ export default function ConversationScreen() {
   return (
     <div className="conversation" data-testid="conversation">
       <div className="conversation__head">
-        <Link to="/" className="conversation__back">
-          ← Home
-        </Link>
-        <h1>Conversation</h1>
+        {!isPhone ? (
+          <Link to="/" className="conversation__back">
+            ← Home
+          </Link>
+        ) : null}
+        {!isPhone ? <h1>Conversation</h1> : null}
         <p className="muted">
           Everything you and the director have exchanged. Older messages load as you scroll up.
         </p>
@@ -299,9 +303,11 @@ export default function ConversationScreen() {
             <Button variant="secondary" onClick={() => void conversation.refetch()}>
               Try again
             </Button>
-            <Link className="btn btn--md btn--quiet" to="/">
-              Back to Home
-            </Link>
+            {!isPhone ? (
+              <Link className="btn btn--md btn--quiet" to="/">
+                Back to Home
+              </Link>
+            ) : null}
           </div>
         </div>
       ) : null}

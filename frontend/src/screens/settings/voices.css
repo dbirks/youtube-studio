@@ -62,9 +62,12 @@
   font-size: 15px;
   font-weight: 600;
 }
+/* Rule 8 (handoff "Phone page rules"): a voice's language and description
+   are muted text. needs-you is only for things that need the owner; a sample
+   that failed to play is one of them. */
 .settings__voice-note {
   font-size: 12px;
-  color: var(--needs-you);
+  color: var(--muted);
 }
 .settings__voice[data-state="error"] .settings__voice-note {
   color: var(--needs-you);
